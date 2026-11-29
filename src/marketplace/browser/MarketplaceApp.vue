@@ -1254,14 +1254,30 @@
 	@container (max-width: 560px) {
 		.marketplace-toolbar {
 			flex-wrap: wrap;
-			padding: 14px 16px;
+			padding: 10px 16px;
 			gap: 8px;
 		}
 		.marketplace-toolbar :deep(.ui-toolbar__content) {
 			flex-basis: 100%;
 		}
 		.marketplace-toolbar :deep(.ui-toolbar__actions) {
-			margin-inline-start: auto;
+			flex-basis: 100%;
+		}
+		.marketplace-actions {
+			--ui-button-height: 44px;
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
+			width: 100%;
+			gap: 8px;
+		}
+		.marketplace-nav {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+		.marketplace-nav__item {
+			justify-content: center;
+			height: 36px;
+			padding-inline: 4px;
 		}
 		.marketplace-content {
 			padding: 0 16px 28px;

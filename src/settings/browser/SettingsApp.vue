@@ -208,7 +208,7 @@
 			<div class="settings-rows">
 				<UiFormRow
 					class="settings-compact-control"
-					:label="t('desktop.windowTitlebarSize')"
+					:label="t('desktop.windowTitlebarLabel')"
 					:icon="Monitor"
 					v-slot="field"
 				>
@@ -234,7 +234,7 @@
 				<div class="settings-row-divider" aria-hidden="true" />
 				<UiFormRow
 					class="settings-compact-control"
-					:label="t('desktop.escapeAction')"
+					:label="t('desktop.escapeActionLabel')"
 					:icon="Keyboard"
 					v-slot="field"
 				>
@@ -245,7 +245,7 @@
 						:aria-label="t('desktop.escapeAction')"
 						:options="[
 							{ value: 'minimize', label: t('desktop.minimize') },
-							{ value: 'close', label: t('closeApplication') },
+							{ value: 'close', label: t('desktop.escapeClose') },
 						]"
 						@update:model-value="
 							(escapeAction) =>
@@ -641,6 +641,26 @@
 			--settings-card-inline: 15px;
 			--settings-card-bottom: 14px;
 		}
+		.settings-rows {
+			gap: 8px;
+		}
+		.settings-compact-control {
+			--ui-form-control-width: 100%;
+			--ui-control-padding-inline: 6px;
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) min(44%, 140px);
+			gap: 8px;
+		}
+		.settings-compact-control :deep(label) {
+			gap: 6px;
+			font-size: 13px;
+		}
+		.settings-compact-control :deep(label > svg) {
+			flex: none;
+		}
+		.settings-compact-control :deep(.ui-form-row__control) {
+			margin-inline-start: 0;
+		}
 		.account-fields {
 			grid-template-columns: minmax(0, 1fr);
 		}
@@ -649,6 +669,10 @@
 		}
 		.theme-options {
 			gap: 8px;
+			margin-top: 10px;
+		}
+		.theme-option__label > svg {
+			display: none;
 		}
 		.theme-sample {
 			height: 52px;

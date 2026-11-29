@@ -443,7 +443,7 @@ test('恢复归档桌面的分页、跨页移动和内置窗口布局', async ({
 	await window.getByRole('switch', { name: 'Motion effects' }).click();
 	await expect(slider).toHaveAttribute('data-disabled', '');
 	await window.getByRole('combobox', { name: 'Escape key action' }).click();
-	await page.getByRole('option', { name: 'Close application' }).click();
+	await page.getByRole('option', { name: 'Close app', exact: true }).click();
 	await page.keyboard.press('Escape');
 	await expect(window).toHaveCount(0);
 

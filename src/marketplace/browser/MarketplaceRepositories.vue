@@ -125,7 +125,7 @@
 					type="url"
 					required
 					:aria-label="t('marketplace.repositoryURL')"
-					:placeholder="t('marketplace.repositoryPlaceholder')"
+					:placeholder="t('marketplace.repositoryURL')"
 					:disabled="!!pending"
 				/>
 				<template #actions>
@@ -225,6 +225,24 @@
 	.repository-edit {
 		display: grid;
 		gap: 16px;
+	}
+	@container (max-width: 460px) {
+		.repository-add [data-ui='toolbar'] {
+			--ui-toolbar-content-basis: 0px;
+			flex-wrap: nowrap;
+			gap: 8px;
+		}
+	}
+	@container (max-width: 360px) {
+		.marketplace-repositories :deep([data-ui='list-item']) {
+			display: grid;
+			grid-template-columns: auto minmax(0, 1fr);
+			row-gap: 4px;
+		}
+		.marketplace-repositories :deep(.ui-list-item__actions) {
+			grid-column: 2;
+			max-width: none;
+		}
 	}
 	p {
 		color: var(--ui-muted);

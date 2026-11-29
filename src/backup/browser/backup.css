@@ -136,11 +136,21 @@
 	opacity: 0.6;
 }
 @container (max-width: 460px) {
+	.nexus-backup__intro {
+		display: none;
+	}
+	.nexus-backup__panel {
+		--ui-section-padding: 16px;
+	}
 	.nexus-backup__form-row {
-		grid-template-columns: minmax(0, 1fr);
+		grid-template-columns: minmax(0, 1fr) minmax(94px, max-content);
+		gap: 8px;
 	}
 	.backup-action {
-		width: 100%;
+		min-inline-size: 0;
+	}
+	.nexus-backup__file-action > span {
+		display: none;
 	}
 }
 

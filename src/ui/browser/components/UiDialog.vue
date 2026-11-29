@@ -309,12 +309,26 @@
 	.ui-dialog__footer :deep([data-ui='button']) {
 		--ui-button-height: var(--ui-dialog-action-height, 40px);
 	}
-
 	html[data-layout-profile='compact'] .ui-dialog {
 		--ui-dialog-padding: 20px;
 		max-height: calc(100dvh - 32px);
 	}
 	html[data-layout-profile='compact'] .ui-dialog[data-size='fullscreen'] {
 		max-height: none;
+	}
+
+	@media (max-width: 699px) {
+		.ui-dialog__header {
+			gap: 12px;
+			padding-block: 6px;
+			padding-inline: min(var(--ui-dialog-padding, 26px), 16px);
+		}
+		.ui-dialog__title {
+			font-size: var(--ui-dialog-title-font-size, 17px);
+			line-height: 1.35;
+		}
+		.ui-dialog__close {
+			--ui-button-height: 34px;
+		}
 	}
 </style>

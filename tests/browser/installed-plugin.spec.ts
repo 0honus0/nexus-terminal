@@ -463,7 +463,7 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 		await expect(html).toHaveAttribute('data-ui-mode', 'light');
 
 		await settings.getByRole('combobox', { name: 'Escape key action' }).click();
-		await page.getByRole('option', { name: 'Close application' }).click();
+		await page.getByRole('option', { name: 'Close app', exact: true }).click();
 		await expect
 			.poll(
 				async () =>

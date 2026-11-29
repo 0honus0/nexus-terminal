@@ -77,7 +77,7 @@
 				v-model="search"
 				type="search"
 				:aria-label="t('logViewer.search')"
-				:placeholder="t('logViewer.search')"
+				:placeholder="t('logViewer.searchPlaceholder')"
 				><template #leading><Search :size="17" aria-hidden="true" /></template
 			></UiInput>
 			<template #actions
@@ -354,16 +354,21 @@
 	}
 	@container (max-width: 480px) {
 		.log-header {
-			padding: 18px 16px 14px;
-			flex-wrap: wrap;
+			padding: 12px 16px 10px;
 			gap: 8px;
 		}
 		.log-heading__icon {
 			display: none;
 		}
 		.log-toolbar {
-			padding: 0 16px 14px;
+			--ui-toolbar-content-basis: 0px;
+			flex-wrap: nowrap;
+			padding: 0 16px 10px;
 			gap: 8px;
+		}
+		.log-toolbar :deep([data-ui='select']) {
+			--ui-control-padding-inline: 8px;
+			width: 100px;
 		}
 		.log-list {
 			padding: 6px 12px 12px;
