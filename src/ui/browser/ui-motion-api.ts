@@ -21,11 +21,17 @@ function cssPropertyName(key: string) {
 
 /** Motion's native driver handles playback; Vue/REKA retain ownership of DOM and focus. */
 export function useUiMotion() {
-	const reduced = usePreferredReducedMotion();
-	const settings = inject(settingsKey, {
-		enabled: computed(() => reduced.value !== 'reduce'),
-		speed: computed(() => 1),
-	});
+	const settings = inject(
+		settingsKey,
+		() => {
+			const reduced = usePreferredReducedMotion();
+			return {
+				enabled: computed(() => reduced.value !== 'reduce'),
+				speed: computed(() => 1),
+			};
+		},
+		true,
+	);
 	const active = new Map<AnimationPlaybackControls, () => void>();
 
 	function play(

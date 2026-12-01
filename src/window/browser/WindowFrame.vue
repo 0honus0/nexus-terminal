@@ -165,7 +165,6 @@
 			:style="geometry"
 			:data-window-id="item.id"
 			:inert="item.minimized || item.closing"
-			:aria-hidden="item.minimized || item.closing || undefined"
 			role="region"
 			:aria-label="title"
 			tabindex="-1"
@@ -205,6 +204,7 @@
 						<UiButton
 							appearance="ghost"
 							icon-only
+							:title="t('desktop.minimize')"
 							:aria-label="t('desktop.minimize')"
 							@click="item.minimized = true"
 							><Minus :size="16"
@@ -213,6 +213,7 @@
 							v-if="!compact"
 							appearance="ghost"
 							icon-only
+							:title="t(item.maximized ? 'desktop.restore' : 'desktop.maximize')"
 							:aria-label="t(item.maximized ? 'desktop.restore' : 'desktop.maximize')"
 							@click="item.maximized = !item.maximized"
 							><component :is="item.maximized ? Copy : Square" :size="14"
@@ -221,6 +222,9 @@
 							appearance="ghost"
 							tone="danger"
 							icon-only
+							:loading="item.view?.closePending.value"
+							loading-animation="spinner"
+							:title="t('closeApplication')"
 							:aria-label="t('closeApplication')"
 							@click="windows.requestClose(item)"
 							><X :size="17"
@@ -293,35 +297,48 @@
 		justify-content: space-between;
 		gap: 12px;
 		height: calc(var(--_titlebar-height) + var(--_titlebar-safe-top));
-		padding: 0 10px 0 20px;
+		padding: 0 8px 0 14px;
 		background: var(--ui-window-header, light-dark(#eeebf2ee, #282431));
 		border-bottom: 1px solid var(--ui-border);
 		user-select: none;
 		touch-action: none;
 	}
 	.application-window__titlebar:has(.window-tabs) {
-		--ui-button-height: min(32px, calc(var(--_titlebar-height) - 10px));
+		--ui-button-height: min(36px, calc(var(--_titlebar-height) - 7px));
 		align-items: stretch;
-		gap: 8px;
-		padding: calc(4px + var(--_titlebar-safe-top)) 10px 3px;
-		background: linear-gradient(
-			to top,
-			var(--ui-surface) 3px,
-			var(--ui-window-header, light-dark(#e8e4f0, #1f1c29)) 3px
-		);
-		border-bottom: 0;
+		gap: 6px;
+		padding: calc(3px + var(--_titlebar-safe-top)) 6px 3px;
+		background: color-mix(in srgb, var(--ui-window-header, var(--ui-surface)) 88%, var(--ui-text));
+		border-color: color-mix(in srgb, var(--ui-text) 24%, var(--ui-surface));
 	}
 	.application-window__titlebar:has(.window-tabs) .application-window__controls {
 		align-self: center;
-		margin-bottom: 2px;
+	}
+	.application-window__titlebar:has(.window-actions) .application-window__controls {
+		position: relative;
+		padding-inline-start: 6px;
+	}
+	.application-window__titlebar:has(.window-actions) .application-window__controls::before {
+		content: '';
+		position: absolute;
+		inset-inline-start: 0;
+		inset-block: 22%;
+		border-inline-start: 1px solid color-mix(in srgb, var(--ui-text) 25%, transparent);
 	}
 	.application-window__identity {
 		display: flex;
 		align-items: center;
-		gap: 10px;
+		gap: 8px;
 		min-width: 0;
 		font-size: 13px;
-		font-weight: 650;
+		font-weight: 520;
+	}
+	.application-window__identity > svg {
+		box-sizing: content-box;
+		flex: none;
+		padding: 4px;
+		border-radius: 6px;
+		background: color-mix(in srgb, currentColor 10%, transparent);
 	}
 	.application-window__identity span {
 		overflow: hidden;
@@ -350,8 +367,9 @@
 		padding-right: max(10px, env(safe-area-inset-right));
 	}
 	.is-compact .application-window__titlebar:has(.window-tabs) {
-		padding-top: calc(4px + var(--_titlebar-safe-top));
-		padding-left: max(10px, env(safe-area-inset-left));
+		gap: 3px;
+		padding-inline: max(3px, env(safe-area-inset-left)) max(3px, env(safe-area-inset-right));
+		padding-top: calc(3px + var(--_titlebar-safe-top));
 	}
 	.is-compact .application-window__body {
 		padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);

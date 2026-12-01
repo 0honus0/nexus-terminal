@@ -120,11 +120,14 @@
 <template>
 	<main class="auth-screen">
 		<section class="auth-layout">
-			<div class="auth-story">
+			<header class="auth-masthead">
 				<div class="auth-brand">
 					<span class="auth-brand__mark" aria-hidden="true">N</span
 					><span>NEXUS<span class="auth-brand__suffix">TERMINAL</span></span>
 				</div>
+				<slot name="language" />
+			</header>
+			<div class="auth-story">
 				<div class="auth-story__intro">
 					<h2>{{ t('auth.heroTitle') }}</h2>
 					<p>{{ t('auth.heroDescription') }}</p>
@@ -144,14 +147,10 @@
 						</div>
 					</div>
 				</div>
-				<span class="auth-story__footer">NEXUS TERMINAL</span>
 			</div>
 			<div class="auth-panel">
 				<form class="auth-card" :aria-busy="loading" @submit.prevent="submit">
 					<header class="auth-card__header">
-						<span v-if="registering" class="auth-card__badge"
-							><LockKeyhole :size="18" aria-hidden="true" />{{ t('auth.setupLabel') }}</span
-						>
 						<h1>{{ t(registering ? 'auth.initialize' : 'auth.loginLabel') }}</h1>
 						<p v-if="registering">{{ t('auth.setupHint') }}</p>
 					</header>
@@ -263,6 +262,15 @@
 		border-radius: 28px;
 		background: var(--ui-surface);
 		box-shadow: 0 24px 80px color-mix(in srgb, var(--ui-text) 8%, transparent);
+	}
+	.auth-masthead {
+		grid-column: 1 / -1;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+		padding: 16px clamp(24px, 3vw, 40px);
+		border-bottom: 1px solid var(--ui-border);
 	}
 	.auth-story {
 		display: flex;
@@ -380,12 +388,6 @@
 	.auth-preview__lines i:last-child {
 		width: 50%;
 	}
-	.auth-story__footer {
-		margin-top: auto;
-		font-size: 9px;
-		letter-spacing: 0.15em;
-		color: var(--ui-muted);
-	}
 	.auth-panel {
 		display: grid;
 		align-content: center;
@@ -401,23 +403,14 @@
 	.auth-card__header {
 		margin-bottom: 8px;
 	}
-	.auth-card__badge {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		color: var(--ui-primary);
-		font-size: 11px;
-		font-weight: 500;
-		letter-spacing: 0.08em;
-	}
 	.auth-card h1 {
-		margin: 18px 0 10px;
+		margin: 0;
 		font-size: 30px;
 		font-weight: 550;
 		letter-spacing: -0.025em;
 	}
 	.auth-card__header p {
-		margin: 0;
+		margin: 9px 0 0;
 		color: var(--ui-muted);
 		font-size: 13px;
 		line-height: 1.8;
@@ -466,67 +459,42 @@
 		.auth-story {
 			display: none;
 		}
+		.auth-masthead {
+			padding: 14px clamp(18px, 5vw, 26px);
+			background: color-mix(in srgb, var(--ui-primary) 4%, var(--ui-surface));
+		}
+		.auth-brand {
+			gap: 9px;
+			font-size: 14px;
+		}
 		.auth-brand__mark {
-			width: 48px;
-			height: 48px;
-			border-radius: 16px;
-			font-size: 27px;
-			background: linear-gradient(
-				145deg,
-				color-mix(in srgb, var(--ui-primary) 78%, var(--ui-surface)),
-				var(--ui-primary)
-			);
-			box-shadow: 0 7px 20px color-mix(in srgb, var(--ui-primary) 18%, transparent);
+			width: 30px;
+			height: 30px;
+			border-radius: 9px;
+			font-size: 18px;
 		}
 		.auth-panel {
-			padding: 32px clamp(22px, 6vw, 32px) 28px;
+			padding: 24px clamp(18px, 5vw, 26px);
 		}
 		.auth-card {
-			gap: 20px;
+			gap: 18px;
 		}
 		.auth-card__header {
-			display: grid;
-			grid-template-columns: minmax(0, 1fr);
-			align-items: center;
-			column-gap: 18px;
-			row-gap: 5px;
-			margin-bottom: 12px;
+			margin-bottom: 2px;
 		}
 		.auth-card h1 {
-			grid-column: 1;
-			grid-row: 1;
-			margin: 0;
-			font-size: 28px;
-			text-align: center;
-		}
-		.auth-card__badge {
-			grid-column: 1 / -1;
-			grid-row: 2;
-			justify-self: center;
-			justify-content: center;
-			width: fit-content;
-			max-width: 100%;
-			margin-top: 12px;
-			padding: 6px 12px;
-			border-radius: 999px;
-			background: color-mix(in srgb, var(--ui-primary) 9%, transparent);
-			font-size: 11px;
-			font-weight: 500;
-			color: var(--ui-primary);
-			letter-spacing: 0.04em;
-		}
-		.auth-card__badge svg {
-			width: 14px;
-			height: 14px;
-		}
-		.auth-card__header p {
-			grid-column: 1 / -1;
-			margin-top: 12px;
+			font-size: 25px;
+			line-height: 1.3;
 		}
 		.auth-submit {
 			--ui-button-height: 46px;
 			min-height: 46px;
 			margin-top: 2px;
+		}
+	}
+	@media (max-height: 480px) {
+		.auth-screen {
+			padding-block: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-bottom));
 		}
 	}
 	@media (min-width: 761px) and (max-width: 1000px) {

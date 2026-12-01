@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { alg } from '@dagrejs/graphlib';
 import pLimit from 'p-limit';
 import { z } from 'zod';
 import type { AuthApi } from '../../auth/node/auth-api.js';
@@ -12,6 +13,7 @@ import type { PluginLogApi } from '../../log/log-plugin-api.js';
 import type { PluginScopeApi } from '../../plugin/plugin-api.js';
 import type { PluginStateApi } from '../../state/node/state-plugin-api.js';
 import {
+	buildPluginDependencyGraph,
 	inspectPluginPackage,
 	type InstalledPluginStartFailure,
 	type PluginRuntimeApi,
@@ -52,7 +54,12 @@ import { MarketplaceFrontends } from './marketplace-frontends.js';
 import { affectedInstalled, planMarketplaceInstall, type InstalledPackage } from './marketplace-install-planner.js';
 import { MarketplaceOperations, type MarketplaceOperationScope } from './marketplace-operations.js';
 import { MarketplacePackages } from './marketplace-packages.js';
-import { installedSource, MarketplaceStorage, type InstalledPlugin } from './marketplace-storage.js';
+import {
+	installedSource,
+	MarketplaceStorage,
+	type InstalledPlugin,
+	type MarketplacePackageChange,
+} from './marketplace-storage.js';
 
 const empty = z.strictObject({});
 
@@ -350,8 +357,9 @@ export class MarketplaceApi {
 	}
 
 	async describeBackup(owners: readonly BackupOwner[], signal: AbortSignal): Promise<BackupPackage[]> {
-		const records = new Map((await this.#storage.list()).map((item) => [item.pluginId, item]));
-		const { repositories } = await this.#catalog.snapshot();
+		const [installed, repositories] = await Promise.all([this.#storage.list(), this.#storage.listRepositories()]);
+		const records = new Map(installed.map((item) => [item.pluginId, item]));
+		const repositoryUrls = new Map(repositories.map(({ id, url }) => [id, url]));
 		const packages = new Map<string, BackupPackage>();
 		const remaining = [...owners];
 		while (remaining.length) {
@@ -364,7 +372,7 @@ export class MarketplaceApi {
 			const { manifest } = await inspectInstalled(record);
 			if (!manifest) continue;
 			const dependsOn = manifest.nexus.dependsOn ?? {};
-			const repositoryUrl = repositories.find(({ id }) => id === record.repositoryId)?.url;
+			const repositoryUrl = record.repositoryId ? repositoryUrls.get(record.repositoryId) : undefined;
 			packages.set(pluginId, { pluginId, pluginVersion, repositoryUrl, dependsOn, enabled: record.enabled });
 			for (const id of Object.keys(dependsOn)) {
 				const dependency = records.get(id);
@@ -489,9 +497,9 @@ export class MarketplaceApi {
 	readonly #planInstall: HttpRoute<
 		typeof MarketplacePlanInstallSchema,
 		typeof MarketplaceInstallPlanSchema
-	>['handler'] = (target, signal) => this.#makePlan(target, signal);
+	>['handler'] = async (target, signal) => (await this.#makePlan(target, signal)).plan;
 
-	async #makePlan(target: MarketplaceRepositorySource, signal: AbortSignal): Promise<MarketplaceInstallPlan> {
+	async #makePlan(target: MarketplaceRepositorySource, signal: AbortSignal) {
 		const [snapshot, records] = await Promise.all([this.#catalog.snapshot(), this.#storage.list()]);
 		signal.throwIfAborted();
 
@@ -507,7 +515,7 @@ export class MarketplaceApi {
 		);
 		signal.throwIfAborted();
 		this.#assertOpen();
-		return planMarketplaceInstall({ target, installed, ...snapshot });
+		return { plan: planMarketplaceInstall({ target, installed, ...snapshot }), installed };
 	}
 
 	readonly #listPlugins: HttpRoute<typeof empty, typeof MarketplacePluginListSchema>['handler'] = async (
@@ -592,14 +600,14 @@ export class MarketplaceApi {
 	async #install(confirmed: MarketplaceInstallPlan, scope: MarketplaceOperationScope): Promise<void> {
 		const signal = this.#scope.signal;
 		scope.step({ phase: 'validate', pluginId: confirmed.target.pluginId });
-		const current = await this.#makePlan(confirmed.target, signal);
+		const { plan: current, installed } = await this.#makePlan(confirmed.target, signal);
 		if (current.blockers.length || !current.steps.length || !isDeepStrictEqual(current, confirmed))
 			throw new CodedError('MARKETPLACE_INSTALL_PLAN_CHANGED');
 
 		const { pluginId } = current.target;
 		await this.#storage.startAttempt(current.target);
 		try {
-			await this.#applyInstall(current, scope);
+			await this.#applyInstall(current, installed, scope);
 		} catch (cause) {
 			if (!signal.aborted) await this.#storage.failAttempt(pluginId);
 			throw cause;
@@ -609,12 +617,27 @@ export class MarketplaceApi {
 
 	async #applyInstall(
 		current: MarketplaceInstallPlan,
+		installed: readonly InstalledPackage[],
 		{ commit, step: progress, completePackage }: MarketplaceOperationScope,
 	): Promise<void> {
 		const signal = this.#scope.signal;
-		const activate: InstalledPlugin[] = [];
-		let activationIssue: MarketplacePluginIssue | undefined;
-		let packagesApplied = false;
+		const previous = new Map(installed.map(({ record }) => [record.pluginId, record]));
+		const replaced = new Set(
+			current.steps.filter(({ action }) => action === 'update').map(({ package: p }) => p.name),
+		);
+		const affected = new Set([...replaced, ...(current.affected ?? [])]);
+		const stopGraph = buildPluginDependencyGraph(
+			installed.flatMap(({ record, manifest }) =>
+				affected.has(record.pluginId)
+					? [{ id: record.pluginId, dependsOn: manifest?.nexus.dependsOn ?? {} }]
+					: [],
+			),
+		);
+		const enableReused = current.steps.some((item) => item.action === 'install' || item.previous?.enabled);
+		const prepared: { directory: string; pluginId: string }[] = [];
+		const changes: MarketplacePackageChange[] = [];
+		const stopped: InstalledPlugin[] = [];
+		let saved: InstalledPlugin[];
 		try {
 			for (const step of current.steps) {
 				this.#assertOpen();
@@ -622,66 +645,79 @@ export class MarketplaceApi {
 					source,
 					package: { name: pluginId, version },
 				} = step;
-				progress({ phase: step.action === 'reuse' ? 'register' : 'download', pluginId });
+				const record = previous.get(pluginId);
 				if (step.action === 'reuse') {
-					const reused = await this.#installed(pluginId);
-					if (
-						!reused.enabled &&
-						current.steps.some((item) => item.action === 'install' || item.previous?.enabled)
-					) {
-						const enabled = await this.#storage.setEnabled(pluginId, true);
-						if (enabled) {
-							activate.push(enabled);
-							commit();
-						}
-					}
-					completePackage(pluginId);
+					if (!record) throw new CodedError('MARKETPLACE_INSTALL_PLAN_CHANGED');
+					if (enableReused && !record.enabled) changes.push({ pluginId, enabled: true });
 					continue;
 				}
-				if (source.kind !== 'repository') throw new CodedError('MARKETPLACE_INSTALL_PLAN_CHANGED');
-
-				const previous = await this.#storage.get(pluginId);
-				const runtime = this.#runtime.get(pluginId);
-				if (runtime && (!previous || !this.#runtime.getInstalled(previous)))
-					throw new CodedError('MARKETPLACE_RUNTIME_CONFLICT');
-				if (previous?.repositoryId && previous.repositoryId !== source.repositoryId)
+				if (
+					source.kind !== 'repository' ||
+					(record?.repositoryId && record.repositoryId !== source.repositoryId)
+				)
 					throw new CodedError('MARKETPLACE_INSTALL_PLAN_CHANGED');
-
+				this.#assertInstallRuntime(pluginId, record);
+				progress({ phase: 'download', pluginId });
 				const directory = await this.#packages.prepare(step, signal);
-				progress({ phase: 'register', pluginId });
-				let saved: InstalledPlugin;
+				prepared.push({ directory, pluginId });
+				changes.push({ target: { pluginId, version, directory }, source, enabled: record?.enabled ?? true });
+			}
+
+			// 按旧版本的依赖图先停消费者，再停提供方。整批产物校验完成前不打断运行时。
+			progress({ phase: 'register', pluginId: current.target.pluginId });
+			for (const pluginId of alg.postorder(stopGraph, stopGraph.nodes())) {
+				this.#assertOpen();
+				const record = previous.get(pluginId)!;
+				this.#assertInstallRuntime(pluginId, record);
+				stopped.push(record);
+				this.#frontends.remove(pluginId);
 				try {
-					this.#assertOpen();
-					if (previous) {
-						this.#frontends.remove(pluginId);
-						await this.#runtime.removeInstalled(previous);
-					}
-					this.#assertOpen();
-					saved = await this.#storage.commitPackage(
-						{ pluginId, version, directory },
-						source,
-						previous?.enabled ?? true,
-					);
-					commit();
+					if (replaced.has(pluginId)) await this.#runtime.removeInstalled(record);
+					else if (this.#runtime.getInstalled(record)) await this.#runtime.stop(pluginId);
 				} catch (cause) {
-					await this.#removePackage(directory, pluginId);
-					if (previous?.enabled && !signal.aborted) await this.#start([previous]);
-					throw cause;
+					throw new CodedError('MARKETPLACE_PLUGIN_STOP_FAILED', { cause });
 				}
-				this.#issues.delete(pluginId);
-				if (saved.enabled) activate.push(saved);
-				if (previous) await this.#removePackage(previous.directory, pluginId);
-				completePackage(pluginId);
 			}
-			packagesApplied = true;
-		} finally {
-			if (!signal.aborted && activate.length) {
-				if (packagesApplied) progress({ phase: 'activate', pluginId: current.target.pluginId });
-				await this.#start(activate);
+			this.#assertOpen();
+			for (const change of changes) {
+				const pluginId = 'target' in change ? change.target.pluginId : change.pluginId;
+				this.#assertInstallRuntime(pluginId, previous.get(pluginId));
 			}
+			saved = await this.#storage.commitPackages(changes, signal);
+		} catch (cause) {
+			for (const { directory, pluginId } of prepared) await this.#removePackage(directory, pluginId);
+			if (!signal.aborted && stopped.length)
+				await this.#start(stopped.filter(({ enabled }) => enabled)).catch(() => {
+					this.#log.report({ level: 'warn', code: 'MARKETPLACE_PLUGIN_START_FAILED' });
+				});
+			throw cause;
 		}
-		for (const { pluginId } of activate) activationIssue ??= this.#issues.get(pluginId);
+
+		commit();
+		for (const {
+			package: { name },
+		} of current.steps)
+			completePackage(name);
+		for (const pluginId of replaced) {
+			this.#issues.delete(pluginId);
+			await this.#removePackage(previous.get(pluginId)!.directory, pluginId);
+		}
+		if (signal.aborted) return;
+		const savedIds = new Set(saved.map(({ pluginId }) => pluginId));
+		const activate = [...saved, ...stopped.filter(({ pluginId }) => !savedIds.has(pluginId))].filter(
+			({ enabled }) => enabled,
+		);
+		if (activate.length) {
+			progress({ phase: 'activate', pluginId: current.target.pluginId });
+			await this.#start(activate);
+		}
+		const activationIssue = activate.map(({ pluginId }) => this.#issues.get(pluginId)).find(Boolean);
 		if (activationIssue) throw new CodedError(activationIssue);
+	}
+
+	#assertInstallRuntime(pluginId: string, existing?: InstalledPlugin): void {
+		if (this.#runtime.get(pluginId) && (!existing || !this.#runtime.getInstalled(existing)))
+			throw new CodedError('MARKETPLACE_RUNTIME_CONFLICT');
 	}
 
 	async #uninstallPlan(

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { PluginTestHost } from './plugin-test-host.js';
@@ -17,6 +18,53 @@ async function assertProblem(response: Response, status: number, code: string): 
 	assert.match(response.headers.get('content-type') ?? '', /^application\/problem\+json/u);
 	assert.deepEqual(await response.json(), { type: 'about:blank', status, code });
 }
+
+test('鉴权同步撤销路由时，关闭等待当前请求收尾', { timeout: 5000 }, async () => {
+	const scope = new PluginScope(() => {});
+	const entered = Promise.withResolvers<{ closing: Promise<void> }>();
+	const release = Promise.withResolvers<void>();
+	const http = new HttpApi({
+		port: 0,
+		services: {
+			log: { report() {} },
+			auth: {
+				async authenticate() {
+					entered.resolve({ closing: scope.close() });
+					await release.promise;
+					return true;
+				},
+			},
+		},
+	});
+	try {
+		const schema = z.strictObject({});
+		http.bind('@test/reentrant', scope).register([
+			{
+				method: 'get',
+				path: '/items',
+				input: schema,
+				output: schema,
+
+				handler() {
+					assert.fail('已撤销的请求不得进入业务处理');
+				},
+			},
+		]);
+		await http.initialize(new AbortController().signal);
+		const response = fetch(`${http.origin}/api/plugins/${encodeURIComponent('@test/reentrant')}/items`);
+		const { closing } = await entered.promise;
+		let settled = false;
+		void closing.then(() => (settled = true));
+		await setImmediate();
+		assert.equal(settled, false);
+		release.resolve();
+		await closing;
+		await assertProblem(await response, 503, 'HTTP_ROUTE_CLOSED');
+	} finally {
+		release.resolve();
+		await http.close();
+	}
+});
 
 test('插件的 SQL 查询路由随启动、停用和重载登记', async () => {
 	const dataDirectory = await mkdtemp(join(tmpdir(), 'nexus-plugin-http-'));
@@ -300,6 +348,7 @@ test('授权在读取请求体之前执行，公开回调按注册项处理跨�
 
 test('本体与插件批量登记时每条路由独立校验，重复路径使整批失败', async () => {
 	const scope = new PluginScope(() => {});
+	const replacement = new PluginScope(() => {});
 	const http = new HttpApi({
 		port: 0,
 		services: {
@@ -367,10 +416,30 @@ test('本体与插件批量登记时每条路由独立校验，重复路径使�
 		const response = await fetch(pluginUrl, { headers: { authorization: 'Bearer test' } });
 		assert.equal(response.status, 200);
 		assert.deepEqual(await response.json(), { name: '42' });
-		await scope.close();
+		const ended = scope.close();
+		http.bind('@test/batch', replacement).register([
+			{
+				...hostRoute,
+
+				handler: () => ({ name: 'replacement' }),
+			},
+		]);
+		await ended;
+		const replaced = await fetch(pluginUrl, { headers: { authorization: 'Bearer test' } });
+		assert.equal(replaced.status, 200);
+		assert.deepEqual(await replaced.json(), { name: 'replacement' });
+		const retiredPrivate = `${root}/plugins/%40test%2Fbatch/batch/private`;
+		await assertProblem(
+			await fetch(retiredPrivate, { headers: { authorization: 'Bearer test' } }),
+			400,
+			'HTTP_INVALID_REQUEST',
+		);
+		await replacement.close();
 		await assertProblem(await fetch(pluginUrl), 404, 'HTTP_NOT_FOUND');
-		await assertProblem(await fetch(`${root}/plugins/%40test%2Fbatch/batch/private`), 404, 'HTTP_NOT_FOUND');
+		await assertProblem(await fetch(retiredPrivate), 404, 'HTTP_NOT_FOUND');
+		assert.deepEqual(await (await fetch(`${root}/batch/42`)).json(), { name: '42' });
 	} finally {
+		await replacement.close();
 		await scope.close();
 		await http.close();
 	}
@@ -488,6 +557,59 @@ test('插件原生二进制上传、HEAD、Range 下载复用授权与撤销', {
 		await assertProblem(await fetch(`${prefix}/failing`, { headers }), 500, 'HTTP_INTERNAL_ERROR');
 		await scope.close();
 		await assertProblem(await fetch(url, { headers }), 404, 'HTTP_NOT_FOUND');
+	} finally {
+		await scope.close();
+		await http.close();
+	}
+});
+
+test('multipart 路由保留浏览器上传的原始流和 boundary', { timeout: 5000 }, async () => {
+	const scope = new PluginScope(() => {});
+	const http = new HttpApi({
+		port: 0,
+		services: {
+			log: { report() {} },
+			auth: { authenticate: async () => true },
+		},
+	});
+	let received: { body: Buffer; type: string | undefined } | undefined;
+	try {
+		await http.initialize(scope.signal);
+		http.bind('test', scope).register([
+			{
+				method: 'post',
+				path: '/folder',
+				input: z.object({}),
+				body: 'multipart',
+
+				async handler(_input, { body, headers, reply }) {
+					assert.ok(body);
+					const chunks: Buffer[] = [];
+					for await (const chunk of body) chunks.push(chunk);
+					received = { body: Buffer.concat(chunks), type: headers['content-type'] };
+					await reply({ status: 204 });
+				},
+			},
+		]);
+		const url = http.origin + '/api/plugins/test/folder';
+		for (const type of ['application/json', 'application/octet-stream', 'multipart/form-data']) {
+			await assertProblem(
+				await fetch(url, { method: 'POST', headers: { 'content-type': type }, body: '{}' }),
+				415,
+				'HTTP_UNSUPPORTED_MEDIA_TYPE',
+			);
+		}
+		assert.equal(received, undefined);
+		const form = new FormData();
+		form.append('manifest', '{"directory":"fixtures"}');
+		form.append('file', new Blob([Uint8Array.of(0, 255, 10)]), 'data.bin');
+		const request = new Request(url, { method: 'POST', body: form });
+		const expected = await request.clone().arrayBuffer();
+		assert.equal((await fetch(request)).status, 204);
+		assert.deepEqual(received, {
+			body: Buffer.from(expected),
+			type: request.headers.get('content-type'),
+		});
 	} finally {
 		await scope.close();
 		await http.close();

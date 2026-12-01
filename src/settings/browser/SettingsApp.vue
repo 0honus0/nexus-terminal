@@ -1,5 +1,6 @@
 <script setup lang="ts">
 	import {
+		Check,
 		Globe,
 		Image,
 		Keyboard,
@@ -46,7 +47,7 @@
 	const reducedMotion = usePreferredReducedMotion();
 	const motionEnabled = computed(() => state.value.motionEffects && reducedMotion.value !== 'reduce');
 	const { t, n } = useI18n({ useScope: 'global' });
-	const themeApi = useUiThemes().api;
+	const themeApi = useUiThemes();
 	const speedLabel = useId();
 	const passwordHint = useId();
 	const languages = [
@@ -135,8 +136,20 @@
 					:data-theme-option="value"
 					@click="preferences.update({ theme: value })"
 				>
-					<span class="theme-sample" :class="'theme-sample--' + value" aria-hidden="true"
-						><span /><span
+					<span class="theme-sample" aria-hidden="true">
+						<span
+							v-for="mode in value === 'system' ? ['light', 'dark'] : [value]"
+							:key="mode"
+							class="theme-sample__window"
+							:data-mode="mode"
+						>
+							<span class="theme-sample__titlebar" />
+							<span class="theme-sample__sidebar" />
+							<span class="theme-sample__content"><i /><i /><i /></span>
+						</span>
+					</span>
+					<span v-if="state.theme === value" class="settings-choice-check" aria-hidden="true"
+						><Check :size="12"
 					/></span>
 					<span class="theme-option__label"
 						><component :is="icon" :size="14" />{{ t('desktop.appearance.' + value) }}</span
@@ -159,6 +172,9 @@
 						@click="preferences.update({ wallpaper: preset })"
 					>
 						<span class="wallpaper-sample" :class="'wallpaper-sample--' + preset" aria-hidden="true" />
+						<span v-if="state.wallpaper === preset" class="settings-choice-check" aria-hidden="true"
+							><Check :size="12"
+						/></span>
 						<span class="wallpaper-option__label">{{ t('desktop.appearance.wallpapers.' + preset) }}</span>
 					</button>
 				</div>
@@ -361,7 +377,8 @@
 	.settings-card {
 		--settings-card-inline: 20px;
 		--settings-card-bottom: 18px;
-		--ui-section-title-size: 17px;
+		--ui-section-title-size: 16px;
+		--ui-layout-gap: 12px;
 		--ui-section-icon-color: var(--ui-primary);
 
 		padding: 0 var(--settings-card-inline) var(--settings-card-bottom);
@@ -375,10 +392,10 @@
 		padding: 10px var(--settings-card-inline);
 		border-block-end: 1px solid var(--ui-border);
 		border-radius: 15px 15px 0 0;
-		background: color-mix(in srgb, var(--ui-primary) 6%, var(--ui-surface));
+		background: color-mix(in srgb, var(--ui-muted) 4%, var(--ui-surface));
 	}
 	.settings-card :deep(.ui-section__heading h2) {
-		font-weight: 680;
+		font-weight: 520;
 	}
 	.settings-card :deep(.ui-section__heading h2 > svg) {
 		box-sizing: content-box;
@@ -407,7 +424,6 @@
 		display: grid;
 		grid-template-columns: repeat(3, minmax(0, 1fr));
 		gap: 10px;
-		margin-top: 14px;
 	}
 	.theme-option {
 		padding: 8px;
@@ -427,36 +443,71 @@
 		border-color: var(--ui-primary);
 		box-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-primary) 16%, transparent);
 	}
+	.theme-option,
+	.wallpaper-option {
+		position: relative;
+		min-width: 0;
+	}
+	.settings-choice-check {
+		position: absolute;
+		inset: 5px 5px auto auto;
+		display: grid;
+		place-items: center;
+		width: 17px;
+		height: 17px;
+		border: 1px solid var(--ui-surface);
+		border-radius: 50%;
+		background: var(--ui-primary);
+		color: var(--ui-primary-text);
+	}
 	.theme-sample {
-		height: 62px;
-		border-radius: 8px;
-		padding: 9px;
-		display: flex;
-		align-items: stretch;
-		gap: 6px;
-		background: #eae7f5;
+		display: block;
+		position: relative;
+		height: 58px;
+		border-radius: 6px;
+		overflow: hidden;
 	}
-	.theme-sample span:first-child {
-		width: 22%;
+	.theme-sample__window {
+		position: absolute;
+		inset: 0;
+		display: grid;
+		grid-template: 9px 1fr / 25% 1fr;
+		border: 1px solid light-dark(#d4cedf, #454052);
+		border-radius: inherit;
+		overflow: hidden;
+		background: light-dark(#faf9fc, #24212c);
+		color-scheme: light;
+	}
+	.theme-sample__window[data-mode='dark'] {
+		color-scheme: dark;
+	}
+	.theme-sample__window + .theme-sample__window {
+		clip-path: inset(0 0 0 50%);
+	}
+	.theme-sample__titlebar {
+		grid-column: 1 / -1;
+		background: light-dark(#e2deeb, #494353);
+	}
+	.theme-sample__sidebar {
+		background: light-dark(#eeeaf4, #373242);
+	}
+	.theme-sample__content {
+		display: grid;
+		align-content: center;
+		gap: 4px;
+		padding-inline: 12%;
+	}
+	.theme-sample__content i {
+		height: 3px;
 		border-radius: 3px;
-		background: #cdc5e5;
+		background: light-dark(#d5cfdf, #554f62);
 	}
-	.theme-sample span:last-child {
-		flex: 1;
-		border-radius: 3px;
-		background: #fcfbff;
+	.theme-sample__content i:first-child {
+		width: 60%;
+		background: light-dark(#8870ab, #bba2d9);
 	}
-	.theme-sample--dark {
-		background: #242234;
-	}
-	.theme-sample--dark span:first-child {
-		background: #49415f;
-	}
-	.theme-sample--dark span:last-child {
-		background: #363244;
-	}
-	.theme-sample--system {
-		background: linear-gradient(90deg, #eae7f5 50%, #242234 50%);
+	.theme-sample__content i:last-child {
+		width: 78%;
 	}
 	.theme-option__label {
 		display: flex;
@@ -468,8 +519,7 @@
 		font-weight: 500;
 	}
 	.wallpaper-group {
-		margin-top: 16px;
-		padding-top: 14px;
+		padding-top: 12px;
 		border-top: 1px solid color-mix(in srgb, var(--ui-border) 55%, transparent);
 		display: grid;
 		gap: 10px;
@@ -535,6 +585,7 @@
 	}
 	.wallpaper-option__label {
 		font-size: 11.5px;
+		align-self: center;
 		font-weight: 500;
 		text-align: center;
 		line-height: 1.25;
@@ -669,14 +720,12 @@
 		}
 		.theme-options {
 			gap: 8px;
-			margin-top: 10px;
 		}
 		.theme-option__label > svg {
 			display: none;
 		}
 		.theme-sample {
-			height: 52px;
-			padding: 7px;
+			height: 40px;
 		}
 		.wallpaper-options {
 			grid-template-columns: repeat(2, minmax(0, 1fr));

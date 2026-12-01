@@ -5,14 +5,10 @@ import { effectScope, nextTick, ref, shallowRef, watch } from 'vue';
 import { z } from 'zod';
 import { PluginScope } from '../../../src/plugin/plugin-api.js';
 import type { StateClient } from '../../../src/state/browser/state-api.js';
-import { HttpClientService } from '../../../src/http/browser/http-plugin-client-api.js';
-import { StateClientService } from '../../../src/state/browser/state-plugin-client-api.js';
-import { TaskService } from '../../../src/task/browser/task-plugin-api.js';
-import { WsClientService } from '../../../src/ws/browser/ws-plugin-client-api.js';
+import { PluginStateClient } from '../../../src/state/browser/state-plugin-client-api.js';
 import type { LogInput } from '../../../src/log/browser/log-api.js';
 import { PluginViewScope } from '../../../src/plugin/browser/plugin-view-api.js';
 import {
-	PluginAppService,
 	PluginRuntime,
 	type BrowserPluginTarget,
 	type PluginModuleApi,
@@ -20,7 +16,7 @@ import {
 
 declare module 'nexus-terminal/browser' {
 	interface PluginServicesApi {
-		'@test/provider': { service: { read(): string } };
+		'@test/provider': { service: { read(): string }; catalog: { readonly entries: readonly string[] } };
 	}
 }
 
@@ -52,15 +48,13 @@ function setup() {
 	};
 	const windows = new WindowLauncher();
 	const runtime = new PluginRuntime({
-		app: new PluginAppService({
-			http: new HttpClientService(),
+		services: {
 			log,
-			state: new StateClientService(() => undefined, log),
-			tasks: new TaskService(log),
-			ws: new WsClientService(),
+
+			state: () => undefined,
+
 			windows,
-		}),
-		services: { log },
+		},
 	});
 	return { runtime, events, windows };
 }
@@ -112,6 +106,40 @@ test('插件停用取消等待中的视图关闭检查，迟到后不调用下�
 	assert.deepEqual(disposed, ['forced', 'disposed']);
 });
 
+test('跨插件数组保留数组读操作、响应式更新与作用域撤销', { timeout: 5000 }, async (t) => {
+	const { runtime } = setup();
+	t.after(() => runtime.close());
+	const entries = ref(['one']);
+	const ready = gate<readonly string[]>();
+	const provider = fixture('@test/provider', {
+		activate(context) {
+			context.provide('catalog', { entries: entries.value });
+			context.self.readiness.set({ state: 'ready' });
+		},
+	});
+	const consumer = fixture(
+		'@test/reader',
+		{
+			activate(context) {
+				context.use({ catalog: ['@test/provider', 'catalog'] }, ({ plugin }) => {
+					ready.resolve(plugin.catalog.entries);
+				});
+			},
+		},
+		{ '@test/provider': '^1.0.0' },
+	);
+	await runtime.sync([consumer, provider]);
+	const exposed = await ready.promise;
+	assert.ok(Array.isArray(exposed));
+	assert.equal(JSON.stringify(exposed), '["one"]');
+	assert.deepEqual(Object.keys(exposed), ['0']);
+	entries.value.push('two');
+	assert.deepEqual([...exposed], ['one', 'two']);
+	assert.equal(Object.getOwnPropertyDescriptor(exposed, 'length')?.value, 2);
+	await runtime.sync([consumer]);
+	assert.throws(() => exposed.length, { code: 'PLUGIN_SERVICE_EXPIRED' });
+});
+
 test('后端待就绪仍可显示组件，依赖可用后交付服务并回收 Vue 副作用', { timeout: 5000 }, async (t) => {
 	const { runtime } = setup();
 	t.after(() => runtime.close());
@@ -134,8 +162,8 @@ test('后端待就绪仍可显示组件，依赖可用后交付服务并回收 V
 				consumerActivations++;
 				context.use({ provider: ['@test/provider', 'service'] }, (scope) => {
 					watch(count, (value) => saw.push(value), { flush: 'sync' });
-					scope.onDispose(() => disposed.resolve());
 					binding.resolve({ service: scope.plugin.provider, signal: scope.signal });
+					return scope.onDispose(() => disposed.resolve());
 				});
 			},
 		},
@@ -286,7 +314,7 @@ test('宿主状态主题在同一插件内复用订阅，并随视图和连接�
 		},
 	} satisfies Pick<StateClient, 'subscribe'>;
 	const current = shallowRef<Pick<StateClient, 'subscribe'> | undefined>(client);
-	const state = new StateClientService(() => current.value, { report() {} }).bind('@test/consumer', scopes);
+	const state = new PluginStateClient('@test/consumer', scopes, () => current.value, { report() {} });
 	const observed: number[] = [];
 	const view = new AbortController();
 	state.subscribe('items', z.number(), { updated: (value) => observed.push(value) }, view.signal);
@@ -345,7 +373,7 @@ test('首个状态订阅视图卸载后，其他视图继续接收共享主题',
 		},
 	} satisfies Pick<StateClient, 'subscribe'>;
 	const current = shallowRef<Pick<StateClient, 'subscribe'> | undefined>(client);
-	const state = new StateClientService(() => current.value, { report() {} }).bind('@test/consumer', plugin);
+	const state = new PluginStateClient('@test/consumer', plugin, () => current.value, { report() {} });
 	const observed: number[] = [];
 	tile.run(() => state.subscribe('items', z.number(), { updated() {} }, tileLifetime.signal));
 	window.run(() =>
@@ -392,11 +420,23 @@ test('与视图关联的重要任务等待完成，失败保留窗口，强制�
 		},
 		{ view: view.api },
 	);
+	let repeated: Promise<boolean> | undefined;
+	const stop = watch(
+		view.closePending,
+		(pending) => {
+			if (pending) repeated = view.requestClose();
+		},
+		{ flush: 'sync' },
+	);
 	const closing = view.requestClose();
+	assert.equal(repeated, closing);
+	assert.equal(view.closePending.value, true);
+	stop();
 	await nextTick();
 	waiting.resolve();
 	await assert.rejects(work, /test failure/u);
 	assert.equal(await closing, false);
+	assert.equal(view.closePending.value, false);
 	assert.equal(view.signal.aborted, false);
 
 	const entered = gate();
@@ -454,7 +494,7 @@ test('状态共享订阅切换后拒绝旧客户端的迟到通知', async (t) =
 		}) satisfies Pick<StateClient, 'subscribe'>;
 
 	const current = shallowRef<Pick<StateClient, 'subscribe'>>(fixtureClient());
-	const state = new StateClientService(() => current.value, { report() {} }).bind('@test/consumer', plugin);
+	const state = new PluginStateClient('@test/consumer', plugin, () => current.value, { report() {} });
 	const observed: number[] = [];
 	state.subscribe('items', z.number(), { updated: (value) => observed.push(value) });
 	callbacks[0]!(1);
@@ -483,7 +523,7 @@ test('首次共享状态订阅失败后不遗留监听作用域', async (t) => {
 		}) satisfies Pick<StateClient, 'subscribe'>;
 
 	const current = shallowRef<Pick<StateClient, 'subscribe'>>(makeClient());
-	const state = new StateClientService(() => current.value, { report() {} }).bind('@test/consumer', plugin);
+	const state = new PluginStateClient('@test/consumer', plugin, () => current.value, { report() {} });
 	assert.throws(() => state.subscribe('items', z.number(), { updated() {} }), /fixture subscribe failure/u);
 	const release = state.subscribe('items', z.number(), { updated() {} });
 	current.value = makeClient();

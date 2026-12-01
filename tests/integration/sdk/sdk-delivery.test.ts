@@ -14,6 +14,8 @@ import { chromium, expect } from '@playwright/test';
 import vue from '@vitejs/plugin-vue';
 import { list as listArchive } from 'tar';
 import { build, preview } from 'vite';
+import vuePackage from 'vue/package.json' with { type: 'json' };
+import vueI18nPackage from 'vue-i18n/package.json' with { type: 'json' };
 import pkg from '../../../package.json' with { type: 'json' };
 import { App } from '../../../src/app/node/app.js';
 import { HttpProblemSchema } from '../../../src/http/http-problem-http-types.js';
@@ -63,31 +65,67 @@ async function buildPlugin(directory: string): Promise<{ archive: Buffer; manife
 		devDependencies: {
 			'nexus-terminal': 'file:./sdk.tgz',
 			'@lucide/vue': pkg.devDependencies['@lucide/vue'],
+			'@types/node': pkg.devDependencies['@types/node'],
 			typescript: pkg.devDependencies.typescript,
-			vue: pkg.devDependencies.vue,
-			'vue-i18n': pkg.devDependencies['vue-i18n'],
+			vue: vuePackage.version,
+			'vue-i18n': vueI18nPackage.version,
 			kysely: pkg.dependencies.kysely,
 			zod: pkg.dependencies.zod,
 		},
 		nexus: { kind: 'application', entry: { backend: 'dist/node/index.js', frontend: 'dist/browser/index.js' } },
 	};
+	const compilerOptions = {
+		target: 'ES2022',
+		lib: ['ES2022', 'DOM', 'DOM.Iterable'],
+		types: ['node'],
+		strict: true,
+		noEmit: true,
+	};
 
 	const files = {
 		'package.json': JSON.stringify(manifest),
+		'src/sdk-entries.ts': publicEntries
+			.map((entry, index) => `export * as entry${index} from ${JSON.stringify(entry)};`)
+			.join('\n'),
+		'src/SdkLoading.vue': `<script setup lang="ts">
+import { UiLoadingTiles } from 'nexus-terminal/browser/ui';
+</script>
+<template>
+	<UiLoadingTiles label="Loading" :active="false">
+		<template #caption><span>Loading</span></template>
+	</UiLoadingTiles>
+</template>`,
+		'tsconfig.sdk.json': JSON.stringify({
+			compilerOptions: { ...compilerOptions, module: 'NodeNext' },
+			include: ['src/sdk-entries.ts'],
+		}),
+		'tsconfig.sdk-vue.json': JSON.stringify({
+			compilerOptions: { ...compilerOptions, module: 'ESNext', moduleResolution: 'Bundler' },
+			include: ['src/sdk-entries.ts', 'src/SdkLoading.vue'],
+		}),
+		// The runtime fixture also imports vue-i18n, whose declarations fail independently of the SDK.
 		'tsconfig.json': JSON.stringify({
-			compilerOptions: {
-				target: 'ES2022',
-				module: 'ESNext',
-				moduleResolution: 'Bundler',
-				strict: true,
-				skipLibCheck: true,
-				noEmit: true,
-			},
+			extends: './tsconfig.sdk-vue.json',
+			compilerOptions: { skipLibCheck: true },
 			include: ['src/**/*.ts', 'src/**/*.vue'],
 		}),
 	};
 	await Promise.all(Object.entries(files).map(([name, value]) => writeFile(join(directory, name), value)));
 	await command(directory, 'pnpm', 'install', '--ignore-scripts', '--no-frozen-lockfile');
+	await command(
+		directory,
+		process.execPath,
+		join(root, 'node_modules/typescript/bin/tsc'),
+		'-p',
+		'tsconfig.sdk.json',
+	);
+	await command(
+		directory,
+		process.execPath,
+		join(root, 'node_modules/vue-tsc/bin/vue-tsc.js'),
+		'-p',
+		'tsconfig.sdk-vue.json',
+	);
 	await command(directory, process.execPath, join(root, 'node_modules/vue-tsc/bin/vue-tsc.js'), '--noEmit');
 	const installedSdk = JSON.parse(
 		await readFile(join(directory, 'node_modules/nexus-terminal/package.json'), 'utf8'),

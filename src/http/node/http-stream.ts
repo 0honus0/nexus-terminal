@@ -1,6 +1,7 @@
 import { addAbortListener, once } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { finished, pipeline } from 'node:stream/promises';
+import { MIMEType } from 'node:util';
 import type { Request, Response } from 'express';
 import { CodedError } from '../../utils/error.js';
 import { HttpFailure } from './http-failure.js';
@@ -57,20 +58,28 @@ export async function handleHttpStream(
 	response: Response,
 	signal: AbortSignal,
 ): Promise<void> {
-	const binary = body === 'binary';
 	const headers = request.headers;
-	if (
-		binary &&
-		(headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !== 'application/octet-stream' ||
-			(headers['content-encoding'] !== undefined && headers['content-encoding'] !== 'identity'))
-	)
+	const type = headers['content-type'] ?? '';
+	if (body && headers['content-encoding'] !== undefined && headers['content-encoding'] !== 'identity')
 		throw new HttpFailure(415, 'HTTP_UNSUPPORTED_MEDIA_TYPE');
+	if (body === 'binary' && type.split(';', 1)[0].trim().toLowerCase() !== 'application/octet-stream')
+		throw new HttpFailure(415, 'HTTP_UNSUPPORTED_MEDIA_TYPE');
+	if (body === 'multipart') {
+		let mime: MIMEType;
+		try {
+			mime = new MIMEType(type);
+		} catch {
+			throw new HttpFailure(415, 'HTTP_UNSUPPORTED_MEDIA_TYPE');
+		}
+		if (mime.essence !== 'multipart/form-data' || !mime.params.get('boundary'))
+			throw new HttpFailure(415, 'HTTP_UNSUPPORTED_MEDIA_TYPE');
+	}
 
 	const input = await schema.safeParseAsync({ ...request.query, ...request.params });
 	signal.throwIfAborted();
 	if (!input.success) throw new HttpFailure(400, 'HTTP_INVALID_REQUEST');
 
-	const bodyStream = binary ? new PassThrough() : undefined;
+	const bodyStream = body ? new PassThrough() : undefined;
 	let replying: Promise<void> | undefined;
 	const context: HttpStreamContext = {
 		method: request.method,

@@ -157,6 +157,16 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
+	@container (max-width: 560px) {
+		.installed-card__name {
+			display: -webkit-box;
+			line-height: 1.3;
+			overflow-wrap: anywhere;
+			white-space: normal;
+			-webkit-box-orient: vertical;
+			-webkit-line-clamp: 2;
+		}
+	}
 	.installed-card__status {
 		box-sizing: border-box;
 		flex: 0 1 auto;

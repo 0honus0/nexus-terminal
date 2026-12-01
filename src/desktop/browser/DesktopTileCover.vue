@@ -1,0 +1,320 @@
+<script setup lang="ts">
+	import { Package } from '@lucide/vue';
+	import { computed, type Component } from 'vue';
+	import { UiActionCard } from '../../ui/browser/ui-components-api.js';
+	import type { DesktopTileProps } from './desktop-api.js';
+
+	const { size, icon = Package } = defineProps<{
+		size: DesktopTileProps['size'];
+		label: string;
+		shortLabel?: string;
+		icon?: Component;
+		art?: Component;
+		color?: string;
+	}>();
+	const emit = defineEmits<{ open: [event: MouseEvent] }>();
+	const single = computed(() => size.columns === 1 && size.rows === 1);
+</script>
+
+<template>
+	<UiActionCard
+		class="desktop-cover"
+		:data-summary="(!single && !!$slots.summary) || undefined"
+		:data-single="single || undefined"
+		:style="color ? { '--app-accent': color } : undefined"
+		:label="label"
+		:title="label"
+		@click="emit('open', $event)"
+	>
+		<span class="desktop-cover__layout">
+			<span class="desktop-cover__identity">
+				<span class="application-tile__icon" aria-hidden="true">
+					<component :is="icon" :stroke-width="1.65" />
+				</span>
+				<span class="desktop-cover__title">
+					<span :class="{ 'desktop-cover__full-title': shortLabel }">{{ label }}</span>
+					<span v-if="shortLabel" class="desktop-cover__short-title">{{ shortLabel }}</span>
+				</span>
+			</span>
+			<span v-if="!single && art" class="desktop-cover__art" aria-hidden="true">
+				<component :is="art" :stroke-width="1.15" />
+			</span>
+			<span v-if="!single && $slots.summary" class="desktop-cover__summary"><slot name="summary" /></span>
+		</span>
+	</UiActionCard>
+</template>
+
+<style scoped>
+	.desktop-cover {
+		--_accent: var(--app-accent, var(--ui-primary));
+		--_padding: clamp(7px, 7cqmin, 20px);
+		--_ink: var(--desktop-cover-text, var(--ui-text));
+		--_muted: var(--desktop-cover-muted, var(--ui-muted));
+		--_art: var(--desktop-cover-art, var(--_accent));
+		--_edge: color-mix(in srgb, var(--_ink) 14%, transparent);
+		color: var(--_ink);
+		background: var(--desktop-cover-background, color-mix(in srgb, var(--_accent) 12%, var(--ui-surface)));
+		box-shadow: inset 0 0 0 1px var(--_edge);
+	}
+	.desktop-cover__layout {
+		position: relative;
+		isolation: isolate;
+		display: flex;
+		flex-direction: column;
+		justify-content: space-between;
+		gap: clamp(5px, 5cqb, 12px);
+		width: 100%;
+		height: 100%;
+		padding: var(--_padding);
+	}
+	.desktop-cover__identity {
+		z-index: 1;
+		display: flex;
+		align-items: center;
+		gap: clamp(5px, 6cqmin, 11px);
+		min-width: 0;
+	}
+	.application-tile__icon {
+		display: grid;
+		flex: none;
+		place-items: center;
+		width: clamp(22px, 24cqmin, 42px);
+		aspect-ratio: 1;
+		border: 1px solid var(--_edge);
+		border-radius: clamp(6px, 9cqmin, 12px);
+		background: color-mix(in srgb, var(--_ink) 10%, transparent);
+		color: var(--_ink);
+		transition: filter var(--ui-motion-duration) ease;
+	}
+	.application-tile__icon > svg {
+		width: 62%;
+		height: 62%;
+	}
+	.desktop-cover:hover .application-tile__icon {
+		filter: brightness(1.06);
+	}
+	.desktop-cover__title {
+		display: -webkit-box;
+		min-width: 0;
+		max-width: 100%;
+		overflow: hidden;
+		font-size: clamp(11px, 8cqi, 16px);
+		font-weight: 650;
+		line-height: 1.3;
+		text-overflow: ellipsis;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+	}
+	.desktop-cover__short-title {
+		display: none;
+	}
+	.desktop-cover__art {
+		position: absolute;
+		inset-block-start: 50%;
+		inset-inline-end: var(--_padding);
+		display: grid;
+		place-items: center;
+		width: min(43cqi, 45cqb, 138px);
+		aspect-ratio: 1;
+		border: 1px solid color-mix(in srgb, var(--_art) 52%, transparent);
+		border-radius: 26%;
+		background: color-mix(in srgb, var(--_art) 16%, transparent);
+		color: var(--_art);
+		opacity: 0.45;
+		pointer-events: none;
+		transform: translateY(-50%) rotate(-9deg);
+	}
+	.desktop-cover__art > svg {
+		width: 65%;
+		height: 65%;
+	}
+	.desktop-cover__summary {
+		z-index: 1;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		gap: clamp(7px, 6cqi, 24px);
+		min-width: 0;
+	}
+	.desktop-cover__summary :deep(.desktop-cover__field) {
+		display: grid;
+		gap: 3px;
+		min-width: 0;
+		font-size: clamp(10px, 6cqi, 12px);
+		line-height: 1.2;
+		overflow-wrap: anywhere;
+	}
+	.desktop-cover__summary :deep(.desktop-cover__field > span) {
+		color: var(--_muted);
+	}
+	.desktop-cover__summary :deep(.desktop-cover__field > strong) {
+		font-size: clamp(13px, 7cqi, 21px);
+		font-weight: 630;
+	}
+	.desktop-cover:not([data-summary]) .desktop-cover__layout {
+		justify-content: center;
+	}
+	.desktop-cover:not([data-summary]):focus-visible {
+		--ui-action-card-radius: 19px;
+	}
+	.desktop-cover:not([data-summary]) .desktop-cover__identity {
+		flex-direction: column;
+		text-align: center;
+	}
+	.desktop-cover:not([data-summary]) .application-tile__icon {
+		width: clamp(24px, 47cqmin, 90px);
+		border-radius: clamp(7px, 13cqmin, 21px);
+		background: linear-gradient(150deg, color-mix(in srgb, var(--_accent) 66%, var(--ui-surface)), var(--_accent));
+		color: #fff;
+		box-shadow: inset 0 1px 1px #ffffff50;
+	}
+	.desktop-cover:not([data-summary]) .desktop-cover__art {
+		display: none;
+	}
+	@container (max-width: 190px) {
+		.desktop-cover__full-title {
+			display: none;
+		}
+		.desktop-cover__short-title {
+			display: inline;
+		}
+	}
+	@container (max-width: 109px) {
+		.desktop-cover {
+			--_padding: clamp(6px, 9cqi, 10px);
+		}
+		.desktop-cover__identity {
+			flex-direction: column;
+			align-items: start;
+		}
+		.desktop-cover:not([data-summary]) .desktop-cover__identity {
+			align-items: center;
+		}
+		.desktop-cover__title {
+			font-size: clamp(10px, 13cqi, 13px);
+		}
+		.desktop-cover__summary {
+			flex-direction: column;
+			align-items: flex-start;
+			gap: clamp(7px, 6cqb, 14px);
+		}
+	}
+	@container (max-width: 109px) and (max-height: 155px) {
+		.desktop-cover__art {
+			display: none;
+		}
+	}
+	@container (max-width: 109px) and (min-height: 156px) {
+		.desktop-cover__layout {
+			padding-block: clamp(9px, 6cqb, 18px);
+		}
+		.desktop-cover__identity,
+		.desktop-cover__summary {
+			align-items: center;
+			text-align: center;
+		}
+		.desktop-cover__art {
+			inset-inline: 0;
+			width: min(73cqi, 73px);
+			margin-inline: auto;
+		}
+		.desktop-cover__summary {
+			padding-block-start: clamp(6px, 4cqb, 12px);
+			border-block-start: 1px solid var(--_edge);
+		}
+	}
+	@container (min-width: 110px) and (min-height: 156px) {
+		.desktop-cover__art {
+			inset-inline: 0;
+			width: min(49cqi, 43cqb, 140px);
+			margin-inline: auto;
+		}
+	}
+	@container (min-width: 160px) and (min-height: 156px) {
+		.desktop-cover__summary {
+			padding: clamp(7px, 5cqi, 12px);
+			border: 1px solid var(--_edge);
+			border-radius: 10px;
+			background: color-mix(in srgb, var(--_ink) 5%, transparent);
+		}
+		.desktop-cover__summary:has(> :nth-child(2)) {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			align-items: center;
+			gap: 8px;
+		}
+		.desktop-cover__summary > :deep(:nth-child(2)) {
+			padding-inline-start: 8px;
+			border-inline-start: 1px solid var(--_edge);
+		}
+	}
+	@container (min-width: 160px) and (max-width: 210px) and (min-height: 156px) {
+		.desktop-cover__summary {
+			padding-inline: 7px;
+		}
+		.desktop-cover__summary:has(> :nth-child(2)) {
+			gap: 6px;
+		}
+		.desktop-cover__summary > :deep(:nth-child(2)) {
+			padding-inline-start: 6px;
+		}
+		.desktop-cover__summary :deep(.desktop-cover__field > strong) {
+			font-size: clamp(12px, 7cqi, 14px);
+		}
+	}
+	@container (max-width: 70px) {
+		.desktop-cover {
+			--_padding: 4px;
+		}
+		.desktop-cover__title {
+			letter-spacing: -0.02em;
+		}
+		.desktop-cover__summary :deep(.desktop-cover__field > strong) {
+			font-size: clamp(10px, 20cqi, 13px);
+		}
+	}
+	@container (min-width: 110px) and (max-height: 130px) {
+		.desktop-cover {
+			--_padding: clamp(7px, 10cqb, 13px);
+		}
+		.desktop-cover__art {
+			width: min(29cqi, 62cqb, 88px);
+		}
+		.desktop-cover:not([data-summary]):not([data-single]) .desktop-cover__identity {
+			flex-direction: row;
+			justify-content: center;
+			text-align: start;
+		}
+		.desktop-cover:not([data-summary]):not([data-single]) .application-tile__icon {
+			width: clamp(22px, min(34cqi, 44cqb), 52px);
+		}
+	}
+	@container (max-height: 82px) {
+		.desktop-cover:not([data-summary]) .application-tile__icon {
+			width: clamp(16px, 40cqb, 28px);
+			border-radius: 7px;
+		}
+		.desktop-cover__layout {
+			gap: 3px;
+		}
+	}
+	@container (max-height: 64px) {
+		.desktop-cover {
+			--_padding: 4px;
+		}
+		.desktop-cover__layout {
+			justify-content: center;
+		}
+		.desktop-cover__summary,
+		.desktop-cover__art {
+			display: none;
+		}
+		.desktop-cover__title {
+			-webkit-line-clamp: 1;
+		}
+		.desktop-cover[data-summary] .desktop-cover__identity {
+			align-items: center;
+			justify-content: center;
+		}
+	}
+</style>

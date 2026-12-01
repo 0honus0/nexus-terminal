@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { resolve } from 'node:path';
 import { WebSocket } from 'ws';
 import {
 	PluginRuntimeListSchema,
@@ -8,19 +9,18 @@ import {
 } from '../../../src/plugin/plugin-state-types.js';
 import { StateMessageSchema } from '../../../src/state/state-ws-types.js';
 import type { AppOptions } from '../../../src/app/node/app.js';
-import { assembleAppServices } from '../../../src/app/node/app-services.js';
+import { AppServices } from '../../../src/app/node/app-services.js';
 import { PluginAppService, PluginRuntime, type PluginAppApi } from '../../../src/plugin/plugin-api.node.js';
 
 /** 运行时测试直接使用真实宿主服务，测试可控制插件实例而不扩大 App 的接口。 */
 export class PluginTestHost {
-	readonly services: ReturnType<typeof assembleAppServices>['services'];
+	readonly services: AppServices;
 	readonly #app: PluginAppService<PluginAppApi>;
 	#runtime: PluginRuntime | undefined;
 
 	constructor(options: AppOptions) {
-		const { services, pluginCapabilities } = assembleAppServices(options);
-		this.services = services;
-		this.#app = new PluginAppService(pluginCapabilities);
+		this.services = new AppServices(resolve(options.dataDirectory), options);
+		this.#app = new PluginAppService(this.services.pluginCapabilities);
 	}
 
 	get runtime(): PluginRuntime {

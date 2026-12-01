@@ -68,29 +68,23 @@ export class LogApi {
 	}
 
 	bind(pluginId: string, scope: PluginScopeApi): PluginBrowserLogApi {
-		const { signal } = scope;
-		const owner = Symbol(pluginId);
-		scope.onDispose(() => {
-			this.#notices.value = this.#notices.value.filter((notice) => notice.owner !== owner);
-			this.#messages.delete(owner);
-		});
+		return new PluginBrowserLog(this, pluginId, scope);
+	}
 
-		return Object.freeze<PluginBrowserLogApi>({
-			report: (event) => {
-				const input = scopePluginLogInput(event, PluginBrowserLogInputSchema, pluginId, signal);
-				if (input) this.#report(input, owner);
-			},
+	registerOwnedMessages(owner: symbol, messages: PluginLogMessages): () => void {
+		this.#messages.set(owner, messages);
+		return () => {
+			if (this.#messages.get(owner) === messages) this.#messages.delete(owner);
+		};
+	}
 
-			registerMessages: (messages) => {
-				signal.throwIfAborted();
-				const parsed = PluginLogMessagesSchema.parse(messages);
-				signal.throwIfAborted();
-				this.#messages.set(owner, parsed);
-				return () => {
-					if (this.#messages.get(owner) === parsed) this.#messages.delete(owner);
-				};
-			},
-		});
+	releaseOwner(owner: symbol): void {
+		this.#notices.value = this.#notices.value.filter((notice) => notice.owner !== owner);
+		this.#messages.delete(owner);
+	}
+
+	reportOwned(owner: symbol, event: LogInput): void {
+		this.#report(event, owner);
 	}
 
 	noticeMessage({ owner, code }: LogNotice, locale: string): string | undefined {
@@ -127,6 +121,35 @@ export class LogApi {
 			this.#writer.write(level, fields);
 		});
 	}
+}
+
+/** 插件日志由运行实例持有；卸载只释放该实例的通知和文案。 */
+class PluginBrowserLog implements PluginBrowserLogApi {
+	readonly #log: LogApi;
+	readonly #pluginId: string;
+	readonly #signal: AbortSignal;
+	readonly #owner: symbol;
+
+	constructor(log: LogApi, pluginId: string, scope: PluginScopeApi) {
+		this.#log = log;
+		this.#pluginId = pluginId;
+		this.#signal = scope.signal;
+		this.#owner = Symbol(pluginId);
+		scope.onDispose(() => log.releaseOwner(this.#owner));
+		Object.freeze(this);
+	}
+
+	readonly report = (event: PluginBrowserLogInput): void => {
+		const input = scopePluginLogInput(event, PluginBrowserLogInputSchema, this.#pluginId, this.#signal);
+		if (input) this.#log.reportOwned(this.#owner, input);
+	};
+
+	readonly registerMessages = (messages: PluginLogMessages): (() => void) => {
+		this.#signal.throwIfAborted();
+		const parsed = PluginLogMessagesSchema.parse(messages);
+		this.#signal.throwIfAborted();
+		return this.#log.registerOwnedMessages(this.#owner, parsed);
+	};
 }
 
 /** 最近 500 条本实例会话记录；刷新清空，不持久化、不补交、不存译文。 */

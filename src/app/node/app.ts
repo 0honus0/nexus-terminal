@@ -5,14 +5,9 @@ import { resolve } from 'node:path';
 import type { Level } from 'pino';
 import type { LogApi } from '../../log/node/log-api.js';
 import { MarketplacePlugin } from '../../marketplace/node/marketplace-plugin-api.js';
-import {
-	PluginAppService,
-	PluginRuntime,
-	type BuiltinPlugin,
-	type PluginCapabilities,
-} from '../../plugin/plugin-api.node.js';
+import { PluginAppService, PluginRuntime, type BuiltinPlugin } from '../../plugin/plugin-api.node.js';
 import { CodedError } from '../../utils/error.js';
-import { assembleAppServices, type AppServices } from './app-services.js';
+import { AppServices } from './app-services.js';
 
 export interface AppOptions {
 	readonly dataDirectory: string;
@@ -40,9 +35,6 @@ export class App {
 	readonly #directory: string;
 	readonly #controller = new AbortController();
 
-	// 只在装配运行时时使用。插件入口收到的是按实例绑定后的 ctx.app。
-	readonly #pluginCapabilities: PluginCapabilities;
-
 	#plugins: AppPlugins | undefined;
 
 	// 同一次启动供所有调用方等待。失败原因保留下来，阻止 App 在回滚后继续接收工作。
@@ -55,13 +47,10 @@ export class App {
 	#closing: { reason: Error; pending: Promise<void> } | undefined;
 
 	constructor(options: AppOptions) {
-		const { services, pluginCapabilities } = assembleAppServices(options);
-
 		this.#directory = resolve(options.dataDirectory);
-		this.#services = services;
+		const services = (this.#services = new AppServices(this.#directory, options));
 		this.#log = services.get('log');
 		this.services = Object.freeze({ get: services.get.bind(services) });
-		this.#pluginCapabilities = pluginCapabilities;
 	}
 
 	/** 等待宿主服务和运行时就绪。重复调用共享启动任务，关闭时也用它等待启动收尾。 */
@@ -109,19 +98,6 @@ export class App {
 		return (this.#closing ??= { reason, pending: Promise.resolve().then(() => this.#close(reason)) }).pending;
 	}
 
-	/** 同一组件可以参与多个启动阶段，宿主显式登记它在哪些阶段运行。 */
-	#registerPlugins(runtime: PluginRuntime, backupData: BackupDataApi): AppPlugins {
-		const marketplace = new MarketplacePlugin({
-			directory: resolve(this.#directory, 'plugin-packages'),
-			services: { runtime, auth: this.services.get('auth'), hostHttp: this.services.get('http'), backupData },
-		});
-		return {
-			runtime,
-			builtins: [marketplace, new SettingsPlugin(backupData), new BackupPlugin(backupData, marketplace)],
-			installedSources: [marketplace],
-		};
-	}
-
 	async #restoreInstalledPlugins(sources: AppPlugins['installedSources']): Promise<void> {
 		// 来源按登记顺序交付安装记录，等待每批处理完成后再接受下一批。
 		for (const source of sources) {
@@ -145,11 +121,19 @@ export class App {
 			await backupData.initialize(this.#controller.signal);
 			this.#assertOpen();
 			const runtime = new PluginRuntime({
-				app: new PluginAppService(this.#pluginCapabilities),
+				app: new PluginAppService(this.#services.pluginCapabilities),
 				services: this.services,
 				backupData,
 			});
-			this.#plugins = this.#registerPlugins(runtime, backupData);
+			const marketplace = new MarketplacePlugin({
+				directory: resolve(this.#directory, 'plugin-packages'),
+				services: { runtime, auth: this.services.get('auth'), hostHttp: this.services.get('http'), backupData },
+			});
+			this.#plugins = {
+				runtime,
+				builtins: [marketplace, new SettingsPlugin(backupData), new BackupPlugin(backupData, marketplace)],
+				installedSources: [marketplace],
+			};
 
 			this.#log.report({ source: 'app', level: 'info', code: 'APP_INITIALIZED' });
 		} catch (cause) {

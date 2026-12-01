@@ -68,17 +68,16 @@ export class AuthStorage {
 	getOrCreateSessionSecret(): Promise<string> {
 		return this.#database.withClient(async (client) => {
 			const db = client.$extendTables<AuthTables>();
-			await db
+			const query = db.selectFrom('nexus_auth_secret').select('value').where('id', '=', 'session');
+			const stored = await query.executeTakeFirst();
+			if (stored) return stored.value;
+			const created = await db
 				.insertInto('nexus_auth_secret')
 				.values({ id: 'session', value: randomBytes(32).toString('base64') })
 				.onConflict((conflict) => conflict.column('id').doNothing())
-				.execute();
-			const secret = await db
-				.selectFrom('nexus_auth_secret')
-				.select('value')
-				.where('id', '=', 'session')
-				.executeTakeFirstOrThrow();
-			return secret.value;
+				.returning('value')
+				.executeTakeFirst();
+			return (created ?? (await query.executeTakeFirstOrThrow())).value;
 		});
 	}
 
@@ -157,25 +156,38 @@ export class AuthSessionStore extends Store {
 					.$extendTables<AuthTables>()
 					.transaction()
 					.execute(async (tx) => {
-						const owner = await tx
-							.selectFrom('nexus_account')
-							.select('version')
-							.where('id', '=', 'owner')
-							.executeTakeFirst();
-						// 改密后迟到的请求不能把已经撤销的版本重新写入。
-						if (!owner || owner.version !== value.identityVersion)
+						const version = value.identityVersion;
+						if (typeof version !== 'number' || !Number.isSafeInteger(version))
 							throw new CodedError('AUTH_SESSION_EXPIRED');
 						const now = Date.now();
 						const expires = value.cookie.expires
 							? new Date(value.cookie.expires).getTime()
 							: now + authSessionMaxAge;
 						await tx.deleteFrom('nexus_http_session').where('expires', '<=', now).execute();
-						const row = { id, expires, value: JSON.stringify(value) };
-						await tx
+						// 将版本检查和写入合并，迟到的旧版本会话无法重新写入。
+						const saved = await tx
 							.insertInto('nexus_http_session')
-							.values(row)
-							.onConflict((conflict) => conflict.column('id').doUpdateSet(row))
-							.execute();
+							.columns(['id', 'expires', 'value'])
+							.expression((eb) =>
+								eb
+									.selectFrom('nexus_account')
+									.select([
+										eb.val(id).as('id'),
+										eb.val(expires).as('expires'),
+										eb.val(JSON.stringify(value)).as('value'),
+									])
+									.where('id', '=', 'owner')
+									.where('version', '=', version),
+							)
+							.onConflict((conflict) =>
+								conflict.column('id').doUpdateSet((eb) => ({
+									expires: eb.ref('excluded.expires'),
+									value: eb.ref('excluded.value'),
+								})),
+							)
+							.returning('id')
+							.executeTakeFirst();
+						if (!saved) throw new CodedError('AUTH_SESSION_EXPIRED');
 					}),
 			)
 			.then(

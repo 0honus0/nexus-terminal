@@ -3,7 +3,6 @@
 	import { useUiMotion } from '../ui-motion-api.js';
 	const props = withDefaults(defineProps<UiTransitionProps>(), { preset: 'panel', appear: true });
 	const { play } = useUiMotion();
-	const hidden = new WeakMap<HTMLElement, string | null>();
 
 	function frames(leaving = false): Keyframe[] {
 		if (props.preset === 'sheet') {
@@ -29,12 +28,6 @@
 	function enter(target: Element, done: () => void) {
 		const element = target as HTMLElement;
 		element.inert = false;
-		if (hidden.has(element)) {
-			const previous = hidden.get(element);
-			if (previous === null) element.removeAttribute('aria-hidden');
-			else element.setAttribute('aria-hidden', previous!);
-			hidden.delete(element);
-		}
 		if (props.preset === 'none') {
 			done();
 			return;
@@ -44,10 +37,8 @@
 
 	function leave(target: Element, done: () => void) {
 		const element = target as HTMLElement;
-		// Closing DOM may remain for the animation, but must no longer accept input.
+		// The exit keeps painting while inert removes the subtree from input and accessibility.
 		element.inert = true;
-		if (!hidden.has(element)) hidden.set(element, element.getAttribute('aria-hidden'));
-		element.setAttribute('aria-hidden', 'true');
 		if (props.preset === 'none') {
 			done();
 			return;

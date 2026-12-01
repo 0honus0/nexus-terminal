@@ -36,6 +36,8 @@ const extensions = new Set([
 	'.css',
 	'.json',
 	'.wasm',
+	'.bcmap',
+	'.pfb',
 	'.woff',
 	'.woff2',
 	'.ttf',
@@ -267,8 +269,10 @@ export class MarketplaceFrontends {
 		context,
 	) => {
 		const entry = this.#entries.get(pluginId)?.assets;
-		const extension = extname(asset.at(-1)!).toLowerCase();
-		const mime = extensions.has(extension) && contentType(extension);
+		const name = asset.at(-1)!;
+		const extension = extname(name).toLowerCase();
+		const mime =
+			extensions.has(extension) && (extension === '.bcmap' ? 'application/octet-stream' : contentType(extension));
 		if (
 			!entry ||
 			entry.revision !== revision ||
@@ -295,10 +299,18 @@ export class MarketplaceFrontends {
 				)
 				.digest('hex');
 			const etag = `W/"${fingerprint}"`;
+			const wasmWorker =
+				!entry.singleFile &&
+				asset.length === 1 &&
+				name.endsWith('.wasm.worker.mjs') &&
+				dirname(file) === entry.root &&
+				basename(file) === name;
 			const headers = {
 				'content-type': mime,
 				'cache-control': 'private, no-cache',
-				'content-security-policy': "sandbox; default-src 'none'",
+				'content-security-policy': wasmWorker
+					? "sandbox; default-src 'none'; script-src 'wasm-unsafe-eval'"
+					: "sandbox; default-src 'none'",
 				etag,
 			};
 			// 缓存只能在当前会话通过路由鉴权且文件仍可交付时复用。

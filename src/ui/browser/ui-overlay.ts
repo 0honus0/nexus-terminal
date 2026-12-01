@@ -1,4 +1,5 @@
 import { onScopeDispose, watch, type Ref } from 'vue';
+import { useDismissLayer } from './ui-dismiss-layer-api.js';
 
 interface TransientOverlay {
 	dismiss(): void;
@@ -32,6 +33,13 @@ export function useTransientOverlay(open: Ref<boolean>, disabled?: Readonly<Ref<
 			} else if (active === overlay) active = undefined;
 		},
 		{ immediate: true, flush: 'sync' },
+	);
+	useDismissLayer(
+		() => open.value && !disabled?.value,
+		() => {
+			open.value = false;
+			return true;
+		},
 	);
 	onScopeDispose(() => {
 		if (active === overlay) active = undefined;

@@ -2,7 +2,6 @@ import { CodedError } from '../../utils/error.js';
 import {
 	computed,
 	inject,
-	onScopeDispose,
 	provide,
 	ref,
 	shallowReactive,
@@ -36,124 +35,119 @@ export interface UiThemeApi {
 	cancelPreview(): void;
 }
 
-/** 宿主内部主题登记器，不通过插件 SDK 暴露；插件在 contributes.themes 提供描述。 */
-export interface UiApi {
-	registerTheme(theme: UiTheme): UiRemoveRegistration;
-}
-
 /** 变量覆盖与主题选择分开；作用域退出清除自身覆盖，不操作组件或其他来源的样式。 */
-export function createUiThemes(root: HTMLElement, selected: Ref<string>) {
-	const themes = shallowReactive(new Map<string, { pluginId: string; theme: UiTheme }>());
-	const preview = ref<string | null>(null);
-	const owned = new Map<string, { value: string; priority: string; applied: string }>();
-	let mode: { before: string | undefined; applied: string } | undefined;
-	let closed = false;
+export class UiThemes implements UiThemeApi {
+	readonly #root: HTMLElement;
+	readonly #selected: Ref<string>;
+	readonly #registered = shallowReactive(new Map<string, { pluginId: string; theme: UiTheme }>());
+	readonly #preview = ref<string | null>(null);
+	readonly #owned = new Map<string, { value: string; priority: string; applied: string }>();
+	readonly #stop: () => void;
+	#mode: { before: string | undefined; applied: string } | undefined;
+	#closed = false;
 
-	function release(): void {
-		for (const [name, { value, priority, applied }] of owned) {
-			if (root.style.getPropertyValue(name) !== applied || root.style.getPropertyPriority(name)) continue;
-			if (value) root.style.setProperty(name, value, priority);
-			else root.style.removeProperty(name);
-		}
-		owned.clear();
-		if (mode && root.dataset.uiThemeMode === mode.applied) {
-			if (mode.before === undefined) delete root.dataset.uiThemeMode;
-			else root.dataset.uiThemeMode = mode.before;
-		}
-		mode = undefined;
+	readonly themes = computed(() =>
+		[...this.#registered].map(([id, { pluginId, theme }]) => ({
+			id,
+			pluginId,
+			label: toValue(theme.label),
+			mode: theme.mode,
+			builtin: false,
+		})),
+	);
+	readonly state = computed(() => {
+		const selectedThemeId = this.#selected.value;
+		const previewThemeId = this.#preview.value;
+		const current = previewThemeId ?? selectedThemeId;
+		return { selectedThemeId, previewThemeId, activeThemeId: this.#registered.has(current) ? current : '' };
+	});
+
+	constructor(root: HTMLElement, selected: Ref<string>) {
+		this.#root = root;
+		this.#selected = selected;
+		this.#stop = watchEffect(() => {
+			const theme = this.#registered.get(this.#preview.value ?? selected.value)?.theme;
+			this.#release();
+			if (!theme) return;
+			for (const [name, token] of Object.entries(theme.tokens)) {
+				const value = root.style.getPropertyValue(name);
+				const priority = root.style.getPropertyPriority(name);
+				root.style.setProperty(name, token);
+				this.#owned.set(name, { value, priority, applied: root.style.getPropertyValue(name) });
+			}
+			// mode 默认值由设置模块提供；外部主题只在选中期间覆盖它。
+			this.#mode = { before: root.dataset.uiThemeMode, applied: theme.mode };
+			root.dataset.uiThemeMode = theme.mode;
+		});
 	}
 
-	const stop = watchEffect(() => {
-		const theme = themes.get(preview.value ?? selected.value)?.theme;
-		release();
-		if (!theme) return;
-		for (const [name, token] of Object.entries(theme.tokens)) {
-			const value = root.style.getPropertyValue(name);
-			const priority = root.style.getPropertyPriority(name);
-			root.style.setProperty(name, token);
-			owned.set(name, { value, priority, applied: root.style.getPropertyValue(name) });
+	async selectTheme(id: string): Promise<void> {
+		if (id && !this.#registered.has(id)) throw new CodedError<UiErrorCode>('UI_THEME_UNAVAILABLE');
+		this.#selected.value = id;
+		this.#preview.value = null;
+	}
+
+	previewTheme(id: string): void {
+		if (!this.#registered.has(id)) throw new CodedError<UiErrorCode>('UI_THEME_UNAVAILABLE');
+		this.#preview.value = id;
+	}
+
+	cancelPreview(): void {
+		this.#preview.value = null;
+	}
+
+	/** 宿主按插件身份登记主题，插件只提供贡献声明。 */
+	registerTheme(pluginId: string, { id: themeId, label, mode, tokens }: UiTheme): UiRemoveRegistration {
+		if (this.#closed) throw new CodedError<UiErrorCode>('UI_THEME_NOT_INSTALLED');
+		const id = JSON.stringify([pluginId, themeId]);
+		if (this.#registered.has(id)) throw new CodedError<UiErrorCode>('UI_THEME_DUPLICATE');
+		const snapshot = Object.freeze({ ...tokens });
+		for (const [key, value] of Object.entries(snapshot))
+			if (!key.startsWith('--ui-') || typeof value !== 'string')
+				throw new CodedError<UiErrorCode>('UI_THEME_INVALID_TOKEN');
+		const registration = { pluginId, theme: { id: themeId, label, mode, tokens: snapshot } };
+		this.#registered.set(id, registration);
+		return () => {
+			if (this.#registered.get(id) === registration) {
+				this.#registered.delete(id);
+				if (this.#preview.value === id) this.#preview.value = null;
+			}
+		};
+	}
+
+	close(): void {
+		if (this.#closed) return;
+		this.#closed = true;
+		this.#stop();
+		this.#release();
+		this.#registered.clear();
+	}
+
+	#release(): void {
+		const { style, dataset } = this.#root;
+		for (const [name, { value, priority, applied }] of this.#owned) {
+			if (style.getPropertyValue(name) !== applied || style.getPropertyPriority(name)) continue;
+			if (value) style.setProperty(name, value, priority);
+			else style.removeProperty(name);
 		}
-		// mode 默认值由设置模块提供；外部主题只在选中期间覆盖它。
-		mode = { before: root.dataset.uiThemeMode, applied: theme.mode };
-		root.dataset.uiThemeMode = theme.mode;
-	});
-	const api: UiThemeApi = {
-		themes: computed(() =>
-			[...themes].map(([id, { pluginId, theme }]) => ({
-				id,
-				pluginId,
-				label: toValue(theme.label),
-				mode: theme.mode,
-				builtin: false,
-			})),
-		),
-		state: computed(() => ({
-			selectedThemeId: selected.value,
-			activeThemeId: themes.has(preview.value ?? selected.value) ? (preview.value ?? selected.value) : '',
-			previewThemeId: preview.value,
-		})),
-
-		async selectTheme(id) {
-			if (id && !themes.has(id)) throw new CodedError<UiErrorCode>('UI_THEME_UNAVAILABLE');
-			selected.value = id;
-			preview.value = null;
-		},
-
-		previewTheme(id) {
-			if (!themes.has(id)) throw new CodedError<UiErrorCode>('UI_THEME_UNAVAILABLE');
-			preview.value = id;
-		},
-
-		cancelPreview() {
-			preview.value = null;
-		},
-	};
-	return {
-		api,
-
-		scope(pluginId: string): UiApi {
-			return {
-				registerTheme({ id: themeId, label, mode, tokens }) {
-					if (closed) throw new CodedError<UiErrorCode>('UI_THEME_NOT_INSTALLED');
-					const id = JSON.stringify([pluginId, themeId]);
-					if (themes.has(id)) throw new CodedError<UiErrorCode>('UI_THEME_DUPLICATE');
-					const snapshot = Object.freeze({ ...tokens });
-					for (const [key, value] of Object.entries(snapshot))
-						if (!key.startsWith('--ui-') || typeof value !== 'string')
-							throw new CodedError<UiErrorCode>('UI_THEME_INVALID_TOKEN');
-					const registration = { pluginId, theme: { id: themeId, label, mode, tokens: snapshot } };
-					themes.set(id, registration);
-					return () => {
-						if (themes.get(id) === registration) {
-							themes.delete(id);
-							if (preview.value === id) preview.value = null;
-						}
-					};
-				},
-			};
-		},
-
-		close() {
-			if (closed) return;
-			closed = true;
-			stop();
-			release();
-			themes.clear();
-		},
-	};
+		this.#owned.clear();
+		const mode = this.#mode;
+		if (mode && dataset.uiThemeMode === mode.applied) {
+			if (mode.before === undefined) delete dataset.uiThemeMode;
+			else dataset.uiThemeMode = mode.before;
+		}
+		this.#mode = undefined;
+	}
 }
 
-const themesKey: InjectionKey<ReturnType<typeof createUiThemes>> = Symbol('app.ui.themes');
+const themesKey: InjectionKey<UiThemeApi> = Symbol('app.ui.themes');
 
-/** 本体只装配一份主题状态，内置贡献与已安装插件共享，内部注册器不经 SDK 提供。 */
-export function provideUiThemes(root: HTMLElement, selected: Ref<string>) {
-	const themes = createUiThemes(root, selected);
+/** 本体只装配一份主题状态，组件通过注入使用同一个实例。 */
+export function provideUiThemes(themes: UiThemeApi): void {
 	provide(themesKey, themes);
-	onScopeDispose(themes.close);
-	return themes;
 }
 
-export function useUiThemes() {
+export function useUiThemes(): UiThemeApi {
 	const themes = inject(themesKey);
 	if (!themes) throw new CodedError<UiErrorCode>('UI_THEME_NOT_INSTALLED');
 	return themes;

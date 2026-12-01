@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { Locator } from '@playwright/test';
 import { version as hostVersion } from '../../package.json' with { type: 'json' };
+import { LayoutProfileSchema } from '../../src/layout/layout-api.js';
 import { marketplaceFrontendBase } from '../../src/marketplace/marketplace-http-types.js';
+import type { MarketplaceInstallPlan } from '../../src/marketplace/marketplace-install-types.js';
 import { MarketplacePluginId, type MarketplaceOperation } from '../../src/marketplace/marketplace-types.js';
 import type { PluginRuntimeInfo } from '../../src/plugin/plugin-state-types.js';
 import { expect, test } from './plugin-host-fixture.js';
@@ -34,7 +36,182 @@ for (const entryFails of [false, true]) {
 	});
 }
 
+for (const firstReadFailed of [false, true]) {
+	test(`登录页沿用首次会话读取并继续轮询（首次读取失败：${firstReadFailed}）`, async ({ page }) => {
+		const releasePrelogin = Promise.withResolvers<void>();
+		const releasePoll = Promise.withResolvers<void>();
+		const initialReads = firstReadFailed ? 2 : 1;
+		let reads = 0;
+		let preloginReads = 0;
+		await page.route('**/api/auth/state', async (route) => {
+			if (++reads === 1 && firstReadFailed)
+				return route.fulfill({
+					status: 503,
+					json: { type: 'about:blank', status: 503, code: 'AUTH_REQUEST_FAILED' },
+				});
+			if (reads === initialReads + 1) await releasePoll.promise;
+			return route.fulfill({ json: { initialized: true, account: null, methods: [] } });
+		});
+		await page.route('**/api/marketplace/frontends/prelogin', async (route) => {
+			if (++preloginReads === 1) await releasePrelogin.promise;
+			return route.fulfill({ json: { items: [] } });
+		});
+
+		try {
+			await page.goto('/');
+			if (firstReadFailed) {
+				const retry = page.getByRole('button', { name: 'Try again', exact: true });
+				await expect(retry).toBeVisible();
+				expect(reads).toBe(1);
+				expect(preloginReads).toBe(0);
+				await retry.click();
+			}
+
+			await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+			await expect.poll(() => preloginReads).toBe(1);
+			expect(reads).toBe(initialReads);
+			releasePrelogin.resolve();
+			await expect.poll(() => reads, { timeout: 8000 }).toBe(initialReads + 1);
+			await expect.poll(() => preloginReads).toBe(2);
+		} finally {
+			releasePrelogin.resolve();
+			releasePoll.resolve();
+		}
+	});
+}
+
 const installedPluginsPath = `**/api/plugins/${encodeURIComponent(MarketplacePluginId)}/manager/plugins`;
+
+test('联动更新预览展示每个版本变更，并在确认后提交整个计划', async ({ page, host }) => {
+	host.setPluginVersion(null);
+	const repository = { id: randomUUID(), url: 'https://example.com/catalog.json', label: 'Official', official: true };
+	const entries = [
+		{ id: '@example/transport', name: 'Transport', old: '1.2.3', next: '2.0.0' },
+		{ id: '@example/workspace', name: 'Workspace', old: '1.5.0', next: '2.1.0' },
+		{ id: '@example/consumer', name: 'Consumer', old: '0.8.0', next: '1.0.0' },
+	];
+	const steps = entries.map(({ id, name, old, next }) => {
+		const source = { kind: 'repository', repositoryId: repository.id, pluginId: id, version: next } as const;
+		return {
+			package: {
+				name: id,
+				displayName: name,
+				version: next,
+				type: 'module',
+				peerDependencies: { 'nexus-terminal': '^' + hostVersion },
+				nexus: { kind: 'application', entry: { frontend: 'index.js' } },
+			},
+			source,
+			repository,
+			action: 'update',
+			previous: { source: { ...source, version: old }, version: old, enabled: true, revision: 'a'.repeat(64) },
+		} satisfies MarketplaceInstallPlan['steps'][number];
+	});
+	const target = steps[1]!.source;
+	const plan: MarketplaceInstallPlan = { target, steps, blockers: [], affected: ['@example/monitor'] };
+	await page.route('**/api/plugins/*/repositories', (route) => route.fulfill({ json: { items: [repository] } }));
+	await page.route('**/api/plugins/*/repositories/*/refresh', (route) => route.fulfill({ status: 204 }));
+	await page.route('**/api/plugins/*/plugins', (route) =>
+		route.fulfill({
+			json: {
+				items: steps.map(({ package: manifest }) => ({
+					id: manifest.name,
+					versions: [{ repositoryId: repository.id, package: manifest, distributions: [] }],
+				})),
+			},
+		}),
+	);
+	await page.route(installedPluginsPath, (route) =>
+		route.fulfill({
+			json: {
+				items: steps.map(({ package: manifest, previous }) => ({
+					pluginId: manifest.name,
+					version: previous.version,
+					displayName: manifest.displayName,
+					kind: 'application',
+					hasBackend: false,
+					source: previous.source,
+					enabled: true,
+					runtime: null,
+					issue: null,
+				})),
+			},
+		}),
+	);
+	let blocked = true;
+	await page.route('**/api/plugins/*/manager/install-plan', (route) => {
+		expect(route.request().postDataJSON()).toEqual(target);
+		const response = blocked
+			? {
+					target,
+					steps: [],
+					blockers: [
+						{
+							code: 'PLUGIN_DEPENDENCY_VERSION_MISMATCH',
+							pluginId: entries[0]!.id,
+							required: '^2.0.0',
+							actual: entries[0]!.old,
+							path: [entries[2]!.id, entries[0]!.id],
+						},
+					],
+				}
+			: plan;
+		return route.fulfill({ json: response });
+	});
+	const submissions: MarketplaceInstallPlan[] = [];
+	await page.route('**/api/plugins/*/manager/install', (route) => {
+		const submitted = route.request().postDataJSON();
+		submissions.push(submitted.plan);
+		return route.fulfill({
+			status: 202,
+			json: {
+				id: randomUUID(),
+				observationId: submitted.observationId,
+				change: { action: 'install', pluginId: target.pluginId, target, revision: 'b'.repeat(64) },
+				state: 'succeeded',
+				createdAt: new Date().toISOString(),
+				committed: true,
+				completedPackages: entries.map(({ id }) => id),
+			},
+		});
+	});
+
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Plugin Marketplace', exact: true }).click();
+	await page.getByRole('button', { name: 'Manage installed plugins', exact: true }).click();
+	await page.getByRole('button', { name: 'Update Workspace to 2.1.0', exact: true }).click();
+	const dialog = page.getByRole('dialog', { name: 'Plugin installation', exact: true });
+	const confirm = dialog.getByRole('button', { name: 'Apply all', exact: true });
+	const body = dialog.getByRole('region', { name: 'Resolve dependencies', exact: true });
+	const blocker = body.getByRole('listitem').filter({ hasText: 'The dependency version does not match.' });
+	await expect(blocker).toContainText('@example/transport');
+	await expect(blocker).toContainText('Required version');
+	await expect(blocker).toContainText('^2.0.0');
+	await expect(blocker).toContainText('Actual version');
+	await expect(blocker).toContainText('1.2.3');
+	await expect(blocker).toContainText('@example/consumer');
+	await expect(confirm).toHaveCount(0);
+	expect(submissions).toHaveLength(0);
+
+	blocked = false;
+	await dialog.getByRole('button', { name: 'Preview again', exact: true }).click();
+	await expect(confirm).toBeEnabled();
+	await expect(body.getByText('Affected plugins restart. Save your work first.')).toBeVisible();
+	for (const width of [1280, 390, 320]) {
+		await page.setViewportSize({ width, height: 740 });
+		await expect(confirm).toBeInViewport({ ratio: 1 });
+		for (const { name, old, next } of entries) {
+			const row = body.getByRole('listitem').filter({ has: page.getByText(name, { exact: true }) });
+			await expect(row).toContainText('Current version');
+			await expect(row.getByText(old, { exact: true })).toBeVisible();
+			await expect(row).toContainText('Target version');
+			await expect(row.getByText(next, { exact: true })).toBeVisible();
+			expect(await row.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+		}
+	}
+	await confirm.click();
+	await expect.poll(() => submissions).toEqual([plan]);
+});
 
 test('桌面首次渲染时市场卡片已有安装数量和正确尺寸', async ({ page, host: _host }) => {
 	const requested = Promise.withResolvers<void>();
@@ -245,9 +422,25 @@ test('Vue 贡献随插件启停，关闭应用只清理当前视图', async ({ p
 });
 
 test('插件 Toast 使用当前语言，停用后撤销该实例的提示', async ({ page, host }) => {
+	const transitionWarnings: string[] = [];
+	page.on('console', (message) => {
+		const text = message.text();
+		if (message.type() === 'warning' && text.includes('renders non-element root') && text.includes('ToastRoot'))
+			transitionWarnings.push(text);
+	});
 	await page.goto('/?plugin-notices');
 	const widget = page.getByRole('region', { name: 'Counter Widget' });
 	await expect(widget.getByText('Count: 0')).toBeVisible();
+	const animatedDurations = await page.evaluateHandle(() => {
+		const durations: number[] = [];
+		const animate = Element.prototype.animate;
+		Element.prototype.animate = function (keyframes, options) {
+			const animation = animate.call(this, keyframes, options);
+			if (this.matches('[data-ui="toast"]')) durations.push(Number(animation.effect?.getTiming().duration));
+			return animation;
+		};
+		return durations;
+	});
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
 	const language = page.getByRole('combobox', { name: 'Language' });
 	await expect(language).toBeVisible();
@@ -258,9 +451,11 @@ test('插件 Toast 使用当前语言，停用后撤销该实例的提示', asyn
 	await increment();
 	const toast = page.locator('[data-ui="toast"]');
 	await expect(toast.getByText('Saved 1 item(s).')).toBeVisible();
+	expect(await animatedDurations.jsonValue()).toContain(320);
 
 	const toastSize = () =>
-		toast.evaluate((element) => {
+		toast.evaluate(async (element) => {
+			await Promise.allSettled(element.getAnimations().map((animation) => animation.finished));
 			const body = element.querySelector('.ui-toast__message')!.getBoundingClientRect();
 			return {
 				textWidth: body.width,
@@ -273,6 +468,7 @@ test('插件 Toast 使用当前语言，停用后撤销该实例的提示', asyn
 	await increment();
 	await expect(toast.locator('.ui-toast__page [aria-hidden="true"]').last()).toHaveText('1/2');
 	const multiple = await toastSize();
+	expect(await animatedDurations.jsonValue()).toContain(190);
 	for (const key of ['textWidth', 'textHeight', 'cardHeight'] as const)
 		expect(multiple[key]).toBeCloseTo(single[key], 2);
 	const [above, between, below] = await toast.evaluate((element) => {
@@ -287,8 +483,23 @@ test('插件 Toast 使用当前语言，停用后撤销该实例的提示', asyn
 	await page.getByRole('option', { name: '简体中文' }).click();
 	await expect(toast.getByText('已保存 2 项。')).toBeVisible();
 
+	await toast.focus();
+	await page.keyboard.press('ArrowUp');
+	await expect(toast.getByText('已保存 1 项。')).toBeVisible();
+	await expect(toast).toBeFocused();
+	expect(await animatedDurations.jsonValue()).toEqual(expect.arrayContaining([130, 200]));
+
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await expect(page.locator('html')).toHaveAttribute('data-ui-motion', 'reduced');
+	const beforeDismiss = await animatedDurations.jsonValue();
+	await page.keyboard.press('Escape');
+	await expect(toast.getByText('已保存 2 项。')).toBeVisible();
+	await expect(toast).toBeFocused();
+	expect(await animatedDurations.jsonValue()).toEqual(beforeDismiss);
+
 	host.setPluginVersion(null);
 	await expect(toast.getByText('已保存 2 项。')).toHaveCount(0);
+	expect(transitionWarnings).toEqual([]);
 });
 
 test('内置应用与外部插件管理弹窗使用统一宽度', async ({ page, host: _host }) => {
@@ -337,7 +548,7 @@ test('内置应用与外部插件管理弹窗使用统一宽度', async ({ page,
 
 test('桌面随窗口高度缩放，第五行磁贴无需滚动即可访问', async ({ page, host: _host }) => {
 	const saved = Object.fromEntries(
-		['compact', 'medium', 'wide'].map((profile) => [
+		LayoutProfileSchema.options.map((profile) => [
 			profile,
 			{
 				pages: [{ id: 'home', tiles: [{ key: 'builtin:log', label: 'Logs', x: 0, y: 4, w: 1, h: 1 }] }],
@@ -402,7 +613,7 @@ test('窗口布局只读取当前分档的位置', async ({ page, host: _host })
 		localStorage.setItem(
 			'nexus.windows.bounds',
 			JSON.stringify({
-				medium: { 'builtin:log': bounds(620), 'builtin:marketplace': bounds(720) },
+				compact: { 'builtin:log': bounds(620), 'builtin:marketplace': bounds(720) },
 				wide: { 'builtin:marketplace': bounds(760) },
 			}),
 		);
@@ -415,6 +626,19 @@ test('窗口布局只读取当前分档的位置', async ({ page, host: _host })
 	await page.getByRole('button', { name: 'Plugin Marketplace', exact: true }).click();
 	const market = page.getByRole('region', { name: 'Plugin Marketplace', exact: true });
 	await expect.poll(async () => (await market.boundingBox())?.width).toBe(760);
+});
+
+test('窗口布局拒绝旧分档记录并使用默认位置', async ({ page, host: _host }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.setViewportSize({ width: 1440, height: 1000 });
+	await page.addInitScript(() => {
+		const bounds = { x: 120, y: 40, width: 760, height: 420 };
+		localStorage.setItem('nexus.windows.bounds', JSON.stringify({ medium: {}, wide: { 'builtin:log': bounds } }));
+	});
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Logs', exact: true }).click();
+	const logs = page.getByRole('region', { name: 'Logs', exact: true });
+	await expect.poll(async () => (await logs.boundingBox())?.width).toBe(900);
 });
 
 test('恢复归档桌面的分页、跨页移动和内置窗口布局', async ({ page, host: _host }) => {
@@ -572,6 +796,91 @@ test('窗口尺寸、最大化、最小化和分档恢复不丢失应用状态',
 	await expect.poll(() => window.boundingBox()).toEqual(resized);
 	await expect(window.getByText('Count: 0')).toBeVisible();
 	expect(await readBounds()).toEqual(saved);
+});
+
+test.describe('窄屏触屏历史导航', () => {
+	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+	test.beforeEach(async ({ page, host: _host }) => {
+		await page.route('**/before-nexus', (route) =>
+			route.fulfill({ contentType: 'text/html', body: '<h1>Previous page</h1>' }),
+		);
+		await page.goto('/before-nexus');
+		await page.goto('/');
+	});
+
+	test('浏览器返回依次关闭弹窗、最小化应用并离开桌面', async ({ page }) => {
+		const tile = page.getByRole('button', { name: 'Plugin Marketplace', exact: true });
+		const market = page.getByRole('region', { name: 'Plugin Marketplace', exact: true });
+		await tile.tap();
+		await market.getByRole('button', { name: 'Manage installed plugins' }).tap();
+		await market.getByRole('searchbox').fill('Logs');
+		await market.getByRole('button', { name: 'Manage Logs', exact: true }).tap();
+		const details = page.getByRole('dialog', { name: 'Logs', exact: true });
+		await expect(details).toBeVisible();
+
+		await page.goBack();
+		await expect(details).toBeHidden();
+		await expect(market).toBeVisible();
+		await expect(market.getByRole('searchbox')).toHaveValue('Logs');
+		await page.goBack();
+		await expect(market).toBeHidden();
+		await expect(tile).toBeVisible();
+
+		await tile.tap();
+		await expect(market.getByRole('searchbox')).toHaveValue('Logs');
+		await page.goBack();
+		await expect(tile).toBeVisible();
+		await page.goBack();
+		await expect(page.getByRole('heading', { name: 'Previous page' })).toBeVisible();
+	});
+
+	test('手动关闭选择框和应用后浏览器可以直接离开桌面', async ({ page }) => {
+		const baseState = await page.evaluate(() => history.state);
+		await page.getByRole('button', { name: 'Settings', exact: true }).tap();
+		const settings = page.getByRole('region', { name: 'Settings', exact: true });
+		const select = settings.getByRole('combobox', { name: 'Escape key action' });
+		const option = page.getByRole('option', { name: 'Close app' });
+		await select.tap();
+		await expect(option).toBeVisible();
+		await page.goBack();
+		await expect(option).toBeHidden();
+		await expect(settings).toBeVisible();
+
+		await select.tap();
+		await expect(option).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(option).toBeHidden();
+		await expect(settings).toBeVisible();
+		await settings.getByRole('button', { name: 'Close application' }).tap();
+		await expect(settings).toBeHidden();
+		await expect.poll(() => page.evaluate(() => history.state)).toEqual(baseState);
+		await page.goBack();
+		await expect(page.getByRole('heading', { name: 'Previous page' })).toBeVisible();
+	});
+
+	test('转到宽屏时保留应用窗口并清理窄屏历史', async ({ page }) => {
+		const baseState = await page.evaluate(() => history.state);
+		await page.getByRole('button', { name: 'Settings', exact: true }).tap();
+		const settings = page.getByRole('region', { name: 'Settings', exact: true });
+		await expect(settings).toBeVisible();
+		await page.setViewportSize({ width: 1024, height: 844 });
+		await expect.poll(() => page.evaluate(() => history.state)).toEqual(baseState);
+		await expect(settings).toBeVisible();
+		await page.goBack();
+		await expect(page.getByRole('heading', { name: 'Previous page' })).toBeVisible();
+	});
+
+	test('重新加载窗口后的桌面可以直接返回上一页', async ({ page }) => {
+		const tile = page.getByRole('button', { name: 'Settings', exact: true });
+		await tile.tap();
+		await expect(page.getByRole('region', { name: 'Settings', exact: true })).toBeVisible();
+		await page.reload();
+		await expect(tile).toBeVisible();
+		await expect.poll(() => page.evaluate(() => history.state)).toBeNull();
+		await page.goBack();
+		await expect(page.getByRole('heading', { name: 'Previous page' })).toBeVisible();
+	});
 });
 
 test('窄屏窗口跟随键盘遮挡后的可视区域并在收起时恢复', async ({ page, host: _host }) => {
@@ -761,6 +1070,50 @@ test('选择框保留淡入，下拉菜单默认直接展开并支持显式淡�
 	expect(warnings).toEqual([]);
 });
 
+test('窗口缩放动画期间选择框弹层保持触发器的布局宽度', async ({ page, host: _host }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.addInitScript(() => {
+		const errors: string[] = [];
+		Object.assign(window, { resizeObserverErrors: errors });
+		window.addEventListener('error', ({ message }) => {
+			if (message?.startsWith('ResizeObserver loop')) errors.push(message);
+		});
+	});
+	await page.goto('/?host-controls');
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	const settings = page.getByRole('region', { name: 'Settings', exact: true, includeHidden: true });
+	const language = page.getByRole('combobox', { name: 'Language', includeHidden: true });
+	const options = page.getByRole('listbox');
+	await settings.evaluate((element) => {
+		element.style.scale = '0.9';
+	});
+	const width = await language.evaluate((element: HTMLElement) => element.offsetWidth);
+	await language.press('ArrowDown');
+	await expect(options).toHaveCSS('min-width', `${width}px`);
+
+	await settings.evaluate(async (element) => {
+		for (const scale of [0.92, 0.94, 0.96, 0.98, 1]) {
+			await new Promise<void>((resolve) => {
+				requestAnimationFrame(() => {
+					element.style.scale = String(scale);
+					resolve();
+				});
+			});
+		}
+	});
+	await expect(options).toHaveCSS('min-width', `${width}px`);
+	await language.evaluate((element) => {
+		element.style.width = '180px';
+	});
+	await expect(options).toHaveCSS('min-width', '180px');
+	await page.keyboard.press('Escape');
+	await expect(language).toBeFocused();
+	const errors = await page.evaluate(
+		() => (window as Window & { resizeObserverErrors?: string[] }).resizeObserverErrors,
+	);
+	expect(errors).toEqual([]);
+});
+
 test('系统减少动态效果时保留动画偏好，速度控件在动画可用时恢复', async ({ page, host: _host }) => {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await page.goto('/');
@@ -890,6 +1243,7 @@ test('发现仅显示未安装的应用和扩展', async ({ page, host: _host })
 					versions: [
 						{
 							repositoryId: repository.id,
+							distributions: [],
 							package: {
 								name: id,
 								displayName: name,
@@ -973,9 +1327,10 @@ test('刷新显示可更新版本，已安装卡片的更新和打开等宽并�
 						versions: [
 							{
 								repositoryId: official.id,
+								distributions: [],
 								package: { ...manifest, version: refreshed > 1 ? newVersion : installedVersion },
 							},
-							{ repositoryId: other.id, package: { ...manifest, version: '2.0.0' } },
+							{ repositoryId: other.id, package: { ...manifest, version: '2.0.0' }, distributions: [] },
 						],
 					},
 				],
@@ -1099,6 +1454,11 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 		{ id: sourceId, label: 'First source', url: 'https://one.example/catalog.json', official: false },
 		{ id: alternateId, label: 'Second source', url: 'https://two.example/catalog.json', official: false },
 	] as const;
+	const versions = repositories.map(({ id, url }) => ({
+		package: manifest,
+		repositoryId: id,
+		distributions: [{ tarball: new URL(`remote-tools-${manifest.version}.tgz`, url).href }],
+	}));
 
 	let activeRepositories: readonly { id: string; label: string; url: string; official: boolean }[] = repositories;
 	await page.route('**/api/plugins/*/repositories', async (route) => {
@@ -1120,11 +1480,7 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 				items: [
 					{
 						id: pluginId,
-						versions: repositories.map(({ id }) => ({
-							package: manifest,
-							repositoryId: id,
-							distributions: [],
-						})),
+						versions,
 					},
 				],
 			},
@@ -1137,7 +1493,15 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 			json: {
 				target: source,
 				blockers: [],
-				steps: [{ package: manifest, action: 'install', source, repository: repositories[1] }],
+				steps: [
+					{
+						package: manifest,
+						action: 'install',
+						source,
+						repository: repositories[1],
+						distribution: versions[1].distributions[0],
+					},
+				],
 			},
 		});
 	});
@@ -1147,6 +1511,11 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 		const { plan, observationId } = route.request().postDataJSON();
 		expect(plan.target.repositoryId).toBe(alternateId);
 		expect(plan.steps).toHaveLength(1);
+		expect(plan.steps[0]).toMatchObject({
+			package: { name: pluginId, version: manifest.version },
+			repository: repositories[1],
+			distribution: versions[1].distributions[0],
+		});
 		accepted = true;
 		await route.fulfill({
 			status: 202,
@@ -1216,7 +1585,11 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 	await page.getByRole('option', { name: '1.1.0 · Second source' }).click();
 	await details.getByRole('button', { name: '安装', exact: true }).click();
 	const installation = page.getByRole('dialog', { name: '插件安装' });
-	await expect(installation.getByText('1.1.0 · Second source', { exact: false })).toBeVisible();
+	const plannedPackage = installation
+		.getByRole('listitem')
+		.filter({ has: page.getByText(pluginId, { exact: true }) });
+	await expect(plannedPackage.getByText(manifest.version, { exact: true })).toBeVisible();
+	await expect(plannedPackage.getByText(repositories[1].label, { exact: true })).toBeVisible();
 	await installation.getByRole('button', { name: '安装', exact: true }).click();
 	await installation.getByRole('button', { name: '完成', exact: true }).click();
 	await expect(market.getByRole('button', { name: '管理已安装插件' })).toHaveAttribute('aria-pressed', 'true');
@@ -1230,6 +1603,69 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 	await repositoriesSection.getByRole('textbox', { name: '仓库目录地址' }).fill('https://three.example/catalog.json');
 	await repositoriesSection.getByRole('button', { name: '添加仓库' }).click();
 	await expect(repositoriesSection.getByText('Third source')).toBeVisible();
+});
+
+test('插件详情转入已安装管理后，关闭对话框将焦点交给已安装卡片', async ({ page, host }) => {
+	const pluginId = '@example/remote-tools';
+	const version = '1.0.0';
+	const repositoryId = randomUUID();
+	const target = { kind: 'repository', repositoryId, pluginId, version } as const;
+	const manifest = {
+		name: pluginId,
+		displayName: 'Remote Tools',
+		version,
+		type: 'module',
+		peerDependencies: { 'nexus-terminal': '^' + hostVersion },
+		nexus: { kind: 'application', entry: { frontend: 'index.js' } },
+	};
+	let installed = false;
+	await page.route('**/api/plugins/*/plugins', (route) =>
+		route.fulfill({
+			json: { items: [{ id: pluginId, versions: [{ repositoryId, package: manifest, distributions: [] }] }] },
+		}),
+	);
+	await page.route(installedPluginsPath, (route) =>
+		route.fulfill({
+			json: {
+				items: installed
+					? [
+							{
+								pluginId,
+								version,
+								displayName: manifest.displayName,
+								kind: 'application',
+								hasBackend: false,
+								source: target,
+								enabled: true,
+								issue: null,
+								runtime: null,
+							},
+						]
+					: [],
+			},
+		}),
+	);
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Plugin Marketplace', exact: true }).click();
+	await page.getByRole('button', { name: 'View Remote Tools', exact: true }).press('Enter');
+	const details = page.getByRole('dialog', { name: 'Plugin details', exact: true });
+	await expect(details).toBeVisible();
+	installed = true;
+	host.setOperations([
+		{
+			id: randomUUID(),
+			change: { action: 'install', pluginId, target, revision: 'a'.repeat(64) },
+			state: 'succeeded',
+			createdAt: new Date().toISOString(),
+			committed: true,
+			completedPackages: [pluginId],
+		},
+	]);
+	await details.getByRole('button', { name: 'Manage installed plugin', exact: true }).press('Enter');
+	const management = page.getByRole('dialog', { name: 'Manage installed plugin', exact: true });
+	await expect(management).toBeVisible();
+	await management.getByRole('button', { name: 'Close application', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'Manage Remote Tools', exact: true })).toBeFocused();
 });
 
 test('普通 HTTP 下应用窗口仍可运行 SDK 任务和宿主 HTTP 与 WS 请求', async ({ page, host: _host }) => {
@@ -1271,6 +1707,34 @@ test('普通 HTTP 下应用窗口仍可运行 SDK 任务和宿主 HTTP 与 WS �
 	await expect(page.locator('html')).toHaveAttribute('data-background-completed', '');
 	await application.getByRole('button', { name: 'Close application' }).click();
 	await expect(application).toHaveCount(0);
+});
+
+test('日志在 1×1 和 3×3 格位均可从默认封面打开', async ({ page, host: _host }) => {
+	await page.setViewportSize({ width: 320, height: 740 });
+	await page.addInitScript(() => {
+		const size = Number(new URLSearchParams(location.search).get('log-size'));
+		const layout = {
+			pages: [{ id: 'home', tiles: [{ key: 'builtin:log', label: 'Logs', x: 0, y: 0, w: size, h: size }] }],
+			hidden: [],
+			current: 'home',
+		};
+		localStorage.setItem('nexus.desktop.pages', JSON.stringify({ compact: layout, wide: layout }));
+	});
+
+	for (const size of [1, 3]) {
+		await page.goto('/?log-size=' + size);
+		const tile = page.locator('[data-tile="builtin:log"]');
+		await expect
+			.poll(() =>
+				tile.evaluate((element) => ['gs-w', 'gs-h'].map((name) => Number(element.getAttribute(name) ?? 1))),
+			)
+			.toEqual([size, size]);
+		await tile.getByRole('button', { name: 'Logs', exact: true }).click();
+		const window = page.getByRole('region', { name: 'Logs', exact: true });
+		await expect(window.getByRole('heading', { name: 'Current browser session' })).toBeVisible();
+		await window.getByRole('button', { name: 'Close application' }).click();
+		await expect(window).toBeHidden();
+	}
 });
 
 test('市场管理页展示内置应用，隐藏卡片后仍可打开和恢复显示', async ({ page, host: _host }) => {
@@ -1831,7 +2295,12 @@ for (const later of [false, true]) {
 			route.fulfill({
 				json: {
 					items: catalogReady
-						? [{ id: pluginId, versions: [{ repositoryId: repository.id, package: pack }] }]
+						? [
+								{
+									id: pluginId,
+									versions: [{ repositoryId: repository.id, package: pack, distributions: [] }],
+								},
+							]
 						: [],
 				},
 			}),

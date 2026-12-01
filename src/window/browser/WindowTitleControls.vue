@@ -2,12 +2,13 @@
 	import { LoaderCircle, Plus, X } from '@lucide/vue';
 	import { TabsList, TabsRoot, TabsTrigger } from 'reka-ui';
 	import { useI18n } from 'vue-i18n';
-	import { nextTick, onScopeDispose, ref, watch } from 'vue';
+	import { computed, nextTick, onScopeDispose, ref, watch } from 'vue';
 	import { UiButton, UiContextMenu, UiDropdownMenu } from '../../ui/browser/ui-components-api.js';
 	import type { WindowChrome } from './window-chrome.js';
 
 	const { chrome, title } = defineProps<{ chrome: WindowChrome; title: string }>();
 	const { t } = useI18n({ useScope: 'global' });
+	const tabs = computed(() => chrome.tabs.value);
 	const tabsList = ref<{ $el?: HTMLElement }>();
 
 	watch(
@@ -93,12 +94,12 @@
 
 <template>
 	<TabsRoot
-		v-for="tabs in chrome.tabs.value ? [chrome.tabs.value] : []"
+		v-if="tabs"
 		:key="tabs.id"
 		:model-value="tabs.activeId"
 		activation-mode="manual"
 		class="window-tabs"
-		@update:model-value="(value) => chrome.tab(tabs.id, 'select', String(value))"
+		@update:model-value="(value) => chrome.tab(tabs!.id, 'select', String(value))"
 	>
 		<TabsList
 			ref="tabsList"
@@ -113,7 +114,7 @@
 				:key="tab.id"
 				:items="tab.menu ?? []"
 				:disabled="tab.disabled || !tab.menu?.length"
-				@select="(id) => chrome.tab(tabs.id, 'menu', tab.id, id)"
+				@select="(id) => chrome.tab(tabs!.id, 'menu', tab.id, id)"
 			>
 				<div
 					class="window-tab"
@@ -130,7 +131,7 @@
 							(event: MouseEvent) => {
 								if (event.detail) {
 									(event.currentTarget as HTMLElement).focus({ preventScroll: true });
-									chrome.tab(tabs.id, 'select', tab.id);
+									chrome.tab(tabs!.id, 'select', tab.id);
 								}
 							}
 						"
@@ -151,7 +152,7 @@
 						icon-only
 						:disabled="tab.disabled"
 						:aria-label="t('desktop.closeTab', { title: tab.label })"
-						@click="chrome.tab(tabs.id, 'close', tab.id)"
+						@click="chrome.tab(tabs!.id, 'close', tab.id)"
 						><X :size="13"
 					/></UiButton>
 				</div>
@@ -163,11 +164,12 @@
 			density="compact"
 			icon-only
 			:aria-label="tabs.addLabel"
-			@click="chrome.tab(tabs.id, 'add')"
+			:title="tabs.addLabel"
+			@click="chrome.tab(tabs!.id, 'add')"
 			><Plus :size="16"
 		/></UiButton>
 	</TabsRoot>
-	<slot v-if="!chrome.tabs.value" />
+	<slot v-else />
 	<div v-if="chrome.actions.value.length" class="window-actions">
 		<template v-for="{ registration, action, key, busy } in chrome.actions.value" :key="key">
 			<UiDropdownMenu
@@ -181,6 +183,7 @@
 					density="compact"
 					:icon-only="!!action.icon"
 					:aria-label="action.label"
+					:title="action.label"
 					:disabled="action.disabled || busy"
 					><component :is="action.icon" v-if="action.icon" :size="16" /><template v-else>{{
 						action.label
@@ -193,6 +196,7 @@
 				density="compact"
 				:icon-only="!!action.icon"
 				:aria-label="action.label"
+				:title="action.label"
 				:disabled="action.disabled || busy"
 				@click="chrome.action(registration, action.id)"
 			>
@@ -211,6 +215,7 @@
 		flex: 1;
 		gap: 2px;
 		min-width: 0;
+		container-type: inline-size;
 	}
 	.window-tabs__list {
 		display: flex;
@@ -219,7 +224,7 @@
 		min-width: 0;
 		flex-wrap: nowrap;
 		overflow: auto hidden;
-		padding: 0 10px;
+		padding: 1px 2px;
 		scrollbar-width: none;
 		overscroll-behavior-x: contain;
 		touch-action: none;
@@ -235,15 +240,13 @@
 		display: flex;
 		align-items: center;
 		flex: none;
-		max-width: min(210px, 60vw);
+		max-width: clamp(76px, calc(100cqi - var(--ui-button-height) - 6px), 210px);
+		border: 1px solid transparent;
+		border-radius: 7px;
 		color: var(--ui-muted);
 		transition:
 			background var(--ui-motion-duration, 150ms) ease,
 			color var(--ui-motion-duration, 150ms) ease;
-	}
-	.window-tab:not(:has([data-state='active'])) {
-		margin: 2px 0 4px;
-		border-radius: 9px;
 	}
 	.window-tab + .window-tab:not(:has([data-state='active']))::before {
 		content: '';
@@ -298,31 +301,10 @@
 		background: color-mix(in srgb, var(--_tab-tone) 18%, transparent);
 	}
 	.window-tab:has([data-state='active']) {
-		z-index: 2;
-		margin: 0;
-		border-radius: 10px 10px 0 0;
+		border-color: color-mix(in srgb, var(--ui-text) 16%, transparent);
 		background: var(--ui-surface);
+		box-shadow: 0 1px 2px color-mix(in srgb, var(--ui-text) 9%, transparent);
 		color: var(--ui-text);
-	}
-	.window-tab:has([data-state='active'])::before,
-	.window-tab:has([data-state='active'])::after {
-		content: '';
-		position: absolute;
-		bottom: 0;
-		width: 11px;
-		height: 10px;
-		background: var(--ui-surface);
-		pointer-events: none;
-	}
-	.window-tab:has([data-state='active'])::before {
-		left: -10px;
-		-webkit-mask-image: radial-gradient(circle 10px at 0 0, transparent 9.6px, #000 10.1px);
-		mask-image: radial-gradient(circle 10px at 0 0, transparent 9.6px, #000 10.1px);
-	}
-	.window-tab:has([data-state='active'])::after {
-		right: -10px;
-		-webkit-mask-image: radial-gradient(circle 10px at 100% 0, transparent 9.6px, #000 10.1px);
-		mask-image: radial-gradient(circle 10px at 100% 0, transparent 9.6px, #000 10.1px);
 	}
 	.window-tab[data-tone='warning']:has([data-state='active']),
 	.window-tab[data-tone='danger']:has([data-state='active']),
@@ -343,19 +325,15 @@
 	.window-tab__spinner {
 		color: var(--_tab-tone);
 		flex: none;
-		animation: window-tab-spin 1s linear infinite;
 	}
 	@keyframes window-tab-spin {
 		to {
 			transform: rotate(360deg);
 		}
 	}
-	:global(html[data-ui-motion='reduced']) .window-tab__spinner {
-		animation: none;
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.window-tab__spinner {
-			animation: none;
+	@media (prefers-reduced-motion: no-preference) {
+		html:not([data-ui-motion='reduced']) .window-tab__spinner {
+			animation: window-tab-spin 1s linear infinite;
 		}
 	}
 	.window-tab__trigger {
@@ -366,7 +344,8 @@
 		background: none;
 		border: 0;
 		color: inherit;
-		padding: 0 12px;
+		height: 100%;
+		padding: 0 9px;
 		font: inherit;
 		font-size: 13px;
 		line-height: 18px;
@@ -389,7 +368,8 @@
 	}
 	.window-tab > :deep([data-ui='button']) {
 		flex: none;
-		margin-inline-end: 5px;
+		--ui-button-height: min(28px, calc(var(--_titlebar-height) - 12px));
+		margin-inline-end: 1px;
 		border-radius: 999px;
 		opacity: 0.56;
 		transition: opacity var(--ui-motion-duration, 120ms) ease;
@@ -402,7 +382,6 @@
 	.window-tabs > :deep([data-ui='button']) {
 		flex: none;
 		align-self: center;
-		margin-bottom: 2px;
 		border-radius: 999px;
 		color: var(--ui-muted);
 	}
@@ -420,7 +399,8 @@
 		margin-inline-start: auto;
 		flex: none;
 	}
-	:global(.application-window__titlebar:has(.window-tabs)) .window-actions {
-		margin-bottom: 2px;
+	.window-actions :deep([data-ui='button'][data-state='open']) {
+		background: var(--ui-surface);
+		box-shadow: inset 0 0 0 1px var(--ui-border);
 	}
 </style>

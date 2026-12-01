@@ -80,8 +80,8 @@ export interface HttpStreamContext {
 export interface HttpStreamRoute<Input extends z.ZodObject> extends Omit<HttpRouteBase<Input>, 'method'> {
 	readonly method: HttpRouteBase<Input>['method'] | 'head';
 	readonly output?: never;
-	/** 路径及查询交给 input 检查，二进制内容从 context.body 读取。 */
-	readonly body?: 'binary';
+	/** 路径及查询交给 input 检查，二进制或 multipart 原始内容从 context.body 读取。 */
+	readonly body?: 'binary' | 'multipart';
 	readonly handler: (input: z.output<NoInfer<Input>>, context: HttpStreamContext) => Promise<void>;
 }
 

@@ -66,8 +66,6 @@ type ReportFailure = (
 	cause: unknown,
 ) => void;
 
-type CreateScope = (report: (cause: unknown) => void) => PluginScope;
-
 /** 边从提供方指向消费者。调用方决定哪些包参与当前计划。 */
 export function buildPluginDependencyGraph<Plugin extends Pick<PluginIdentity, 'id' | 'dependsOn'>>(
 	plugins: Iterable<Plugin>,
@@ -90,19 +88,15 @@ export class PluginDependencies {
 	readonly #owners = new Map<string, PluginDependencyOwner>();
 	readonly #report: ReportFailure;
 	readonly #onChange: () => void;
-	readonly #createScope: CreateScope;
+	readonly #Scope: typeof PluginScope;
 	#topology: PluginOwnerTopology | undefined;
 	#pending: Promise<void> | undefined;
 	#changed = false;
 
-	constructor(
-		report: ReportFailure,
-		onChange: () => void,
-		createScope: CreateScope = (report) => new PluginScope(report),
-	) {
+	constructor(report: ReportFailure, onChange: () => void, Scope: typeof PluginScope = PluginScope) {
 		this.#report = report;
 		this.#onChange = onChange;
-		this.#createScope = createScope;
+		this.#Scope = Scope;
 	}
 
 	register(
@@ -349,7 +343,7 @@ export class PluginDependencies {
 	}
 
 	#bind(owner: PluginDependencyOwner, use: ServiceUse, services: readonly ServiceRegistration[]): void {
-		const scope = this.#createScope((cause) => this.#report(owner.id, 'PLUGIN_DEPENDENCY_CLEANUP_FAILED', cause));
+		const scope = new this.#Scope((cause) => this.#report(owner.id, 'PLUGIN_DEPENDENCY_CLEANUP_FAILED', cause));
 
 		const isCurrent = () => this.#isCurrent(owner, use, binding);
 
@@ -369,16 +363,22 @@ export class PluginDependencies {
 						]),
 					),
 				);
+				const unregisterHandles = new WeakSet<Cleanup>();
 				const context: DependencyScope = {
 					plugin,
 					signal: scope.signal,
 
 					provide: (name: string, value: unknown) => this.provide(owner, scope, name, value, isCurrent),
 
-					onDispose: (cleanup) => scope.onDispose(cleanup),
+					onDispose(cleanup) {
+						const unregister = scope.onDispose(cleanup);
+						unregisterHandles.add(unregister);
+						return unregister;
+					},
 				};
 				const cleanup = await scope.run(() => use.setup(context));
-				if (typeof cleanup === 'function') scope.onDispose(cleanup);
+				// A concise setup may return scope.onDispose(...). Its cleanup is already registered.
+				if (typeof cleanup === 'function' && !unregisterHandles.has(cleanup)) scope.onDispose(cleanup);
 			})
 			.catch((cause: unknown) => {
 				if (!isCurrent()) return;
@@ -475,7 +475,9 @@ function bindService(value: unknown, guard: () => void): unknown {
 		if (!member || typeof member !== 'object') return member;
 		const existing = cache.get(member);
 		if (existing) return existing;
-		const proxy = new Proxy(Object.create(null) as object, {
+		// Array.isArray and JSON serialization use the proxy target’s internal array brand.
+		const shadow: object = Array.isArray(member) ? [] : Object.create(null);
+		const proxy = new Proxy(shadow, {
 			get(_target, key) {
 				guard();
 				return bind(Reflect.get(member, key, member), member);
@@ -496,8 +498,12 @@ function bindService(value: unknown, guard: () => void): unknown {
 				return Reflect.ownKeys(member);
 			},
 
-			getOwnPropertyDescriptor(_target, key) {
+			getOwnPropertyDescriptor(target, key) {
 				guard();
+				if (key === 'length' && Array.isArray(target)) {
+					// Array targets always own a non-configurable, writable length property.
+					return { configurable: false, enumerable: false, writable: true, value: Reflect.get(member, key) };
+				}
 				const descriptor = Reflect.getOwnPropertyDescriptor(member, key);
 				if (!descriptor) return;
 				return {

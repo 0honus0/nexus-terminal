@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { PluginScope } from '../../../src/plugin/plugin-api.js';
-import { WsClientService } from '../../../src/ws/browser/ws-plugin-client-api.js';
-import { HttpClientService } from '../../../src/http/browser/http-plugin-client-api.js';
-import { TaskService } from '../../../src/task/browser/task-plugin-api.js';
+import { PluginWsClient } from '../../../src/ws/browser/ws-plugin-client-api.js';
+import { PluginHttpClient } from '../../../src/http/browser/http-plugin-client-api.js';
+import { PluginTasks } from '../../../src/task/browser/task-plugin-api.js';
 import type { PluginViewApi } from '../../../src/plugin/browser/plugin-view-api.js';
 import type { UseWebSocketOptions } from '@vueuse/core';
 
@@ -37,9 +37,10 @@ it('ignores socket events after explicit close and from a replaced socket', asyn
 		const first = {} as WebSocket;
 		const next = {} as WebSocket;
 		mock.ws.value = first;
-		const stream = new WsClientService()
-			.bind('@test/fixture', scope)
-			.connect('echo', { onError, onDisconnected, onMessage });
+		const { connect } = new PluginWsClient('@test/fixture', scope);
+		const stream = connect('echo', { onError, onDisconnected, onMessage });
+		const { close, send } = stream;
+		expect(Object.isFrozen(stream)).toBe(true);
 		mock.ws.value = next;
 		mock.options!.onError!(first, new Event('error'));
 		mock.options!.onDisconnected!(first, new CloseEvent('close'));
@@ -47,14 +48,14 @@ it('ignores socket events after explicit close and from a replaced socket', asyn
 		expect(onMessage).toHaveBeenCalledOnce();
 		expect(onError).not.toHaveBeenCalled();
 		expect(onDisconnected).not.toHaveBeenCalled();
-		stream.close();
+		close();
 		mock.options!.onError!(next, new Event('error'));
 		mock.options!.onDisconnected!(next, new CloseEvent('close'));
 		mock.options!.onMessage!(next, new MessageEvent('message', { data: 'late' }));
 		expect(onMessage).toHaveBeenCalledOnce();
 		expect(onError).not.toHaveBeenCalled();
 		expect(onDisconnected).not.toHaveBeenCalled();
-		expect(stream.send('late')).toBe(false);
+		expect(send('late')).toBe(false);
 	} finally {
 		await scope.close();
 	}
@@ -72,8 +73,10 @@ it('cancels a late response body after the owning scope is disposed', async () =
 			return pending.promise;
 		}),
 	);
-	const client = new HttpClientService().bind('@test/fixture', scope);
-	const read = client.request('fixture');
+	const client = new PluginHttpClient('@test/fixture', scope.signal);
+	const { request } = client;
+	expect(Object.isFrozen(client)).toBe(true);
+	const read = request('fixture');
 	const rejected = expect(read).rejects.toMatchObject({ code: 'PLUGIN_CONTEXT_EXPIRED' });
 	await entered.promise;
 	await scope.close();
@@ -93,9 +96,8 @@ it('does not start a task when its view close guard cannot be registered', async
 	} as unknown as PluginViewApi;
 	const work = vi.fn(() => 42);
 	try {
-		await expect(new TaskService({ report() {} }).bind('@test/fixture', scope).run(work, { view })).rejects.toThrow(
-			'fixture close guard failure',
-		);
+		const { run } = new PluginTasks('@test/fixture', scope, { report() {} });
+		await expect(run(work, { view })).rejects.toThrow('fixture close guard failure');
 		expect(work).not.toHaveBeenCalled();
 	} finally {
 		await scope.close();

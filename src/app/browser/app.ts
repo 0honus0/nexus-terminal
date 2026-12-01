@@ -3,11 +3,7 @@ import { shallowRef, watch, type WatchHandle } from 'vue';
 import { AuthApi } from '../../auth/browser/auth-api.js';
 import { LogApi, LogWriter } from '../../log/browser/log-api.js';
 import { MarketplaceFrontendSource } from '../../marketplace/browser/marketplace-frontend-api.js';
-import { PluginAppService, PluginRuntime } from '../../plugin/plugin-api.browser.js';
-import { HttpClientService } from '../../http/browser/http-plugin-client-api.js';
-import { StateClientService } from '../../state/browser/state-plugin-client-api.js';
-import { TaskService } from '../../task/browser/task-plugin-api.js';
-import { WsClientService } from '../../ws/browser/ws-plugin-client-api.js';
+import { PluginRuntime } from '../../plugin/plugin-api.browser.js';
 import { StateClient } from '../../state/browser/state-api.js';
 
 /** 浏览器本体负责装配。各插件只取得绑定到当前实例的 ctx.app。 */
@@ -17,15 +13,13 @@ export class App {
 	readonly auth = new AuthApi(this.#controller.signal, this.log);
 	readonly windows = new WindowLauncher();
 	readonly #plugins = new PluginRuntime({
-		app: new PluginAppService({
-			http: new HttpClientService(),
+		services: {
 			log: this.log,
-			state: new StateClientService(() => this.#state.value, this.log),
-			tasks: new TaskService(this.log),
-			ws: new WsClientService(),
+
+			state: () => this.#state.value,
+
 			windows: this.windows,
-		}),
-		services: { log: this.log },
+		},
 	});
 	readonly #source = new MarketplaceFrontendSource({
 		log: this.log,
@@ -163,14 +157,18 @@ export class App {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
 
-		const refresh = async () => {
-			const results = await Promise.allSettled([this.auth.refresh(signal), this.#source.refreshPrelogin(signal)]);
+		const refresh = async (readAuth: boolean) => {
+			const results = await Promise.allSettled([
+				readAuth ? this.auth.refresh(signal) : undefined,
+				this.#source.refreshPrelogin(signal),
+			]);
 			if (signal.aborted) return;
 			if (results.some(({ status }) => status === 'rejected'))
 				this.log.report({ source: 'app', level: 'warn', code: 'APP_PRELOGIN_REFRESH_FAILED' });
-			timer = setTimeout(() => void refresh(), 3000);
+			timer = setTimeout(() => void refresh(true), 3000);
 		};
 
-		await refresh();
+		// 第一次进入登录页已有新读取的会话。撤销会话后仍要重新核对。
+		await refresh(reset);
 	}
 }

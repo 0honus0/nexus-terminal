@@ -1,3 +1,6 @@
+/// <reference lib="esnext.temporal" preserve="true" />
+/// <reference types="web-bluetooth" preserve="true" />
+
 export {
 	LogLevelSchema,
 	LogParamsSchema,

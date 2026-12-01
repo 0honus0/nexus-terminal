@@ -1,5 +1,6 @@
 <script setup lang="ts">
-	import { computed } from 'vue';
+	import { computed, ref } from 'vue';
+	import { unrefElement, useElementSize } from '@vueuse/core';
 	import { useUiMotion } from '../ui-motion-api.js';
 	import { useTransientOverlay } from '../ui-overlay.js';
 	import type { UiSelectProps } from '../ui-component-types.js';
@@ -20,6 +21,15 @@
 	defineOptions({ inheritAttrs: false });
 	const value = defineModel<string>();
 	const open = defineModel<boolean>('open', { default: false });
+	const trigger = ref<InstanceType<typeof SelectTrigger>>();
+	// Keep the popup width independent of transforms on the trigger's ancestors.
+	const { width: triggerWidth } = useElementSize(() => (open.value ? trigger.value : undefined), undefined, {
+		box: 'border-box',
+	});
+	const popupMinWidth = computed(() => {
+		const element = unrefElement(trigger);
+		return (triggerWidth.value || (element instanceof HTMLElement ? element.offsetWidth : 0)) + 'px';
+	});
 	const { play } = useUiMotion();
 	const visibleClip = 'inset(-48px)';
 	const props = withDefaults(defineProps<UiSelectProps>(), {
@@ -68,7 +78,6 @@
 			return;
 		}
 		wrapper.setAttribute('inert', '');
-		wrapper.setAttribute('aria-hidden', 'true');
 		play(
 			content,
 			[
@@ -90,6 +99,7 @@
 		:disabled="unavailable"
 	>
 		<SelectTrigger
+			ref="trigger"
 			v-bind="$attrs"
 			data-ui="select"
 			:data-density="props.density"
@@ -107,6 +117,7 @@
 					force-mount
 					data-ui="select-content"
 					class="ui-select-content"
+					:style="{ minWidth: popupMinWidth }"
 					position="popper"
 					:body-lock="false"
 					:disable-outside-pointer-events="false"
@@ -201,7 +212,6 @@
 	:global(.ui-select-content) {
 		z-index: var(--ui-select-z-index, 110);
 		width: max-content;
-		min-width: var(--reka-select-trigger-width);
 		max-width: min(calc(100vw - 24px), var(--reka-select-content-available-width));
 		max-height: min(320px, var(--reka-select-content-available-height));
 		overflow: hidden;

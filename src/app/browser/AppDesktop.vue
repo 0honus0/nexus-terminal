@@ -241,7 +241,7 @@
 		</template>
 
 		<template #window="{ application, minimized, openApplication }">
-			<LogApp v-if="application.key === 'builtin:log'" :history="log.history" />
+			<LogApp v-if="application.key === 'builtin:log'" :history="log.history" :minimized="minimized" />
 			<SettingsApp
 				v-else-if="application.key === 'builtin:settings'"
 				v-model:preview-speed="previewSpeed"

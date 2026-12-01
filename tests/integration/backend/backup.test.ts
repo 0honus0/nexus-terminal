@@ -31,7 +31,7 @@ import { MarketplaceOperationSchema, MarketplacePluginId } from '../../../src/ma
 import { inspectPluginPackage } from '../../../src/plugin/plugin-api.node.js';
 import { PluginScope } from '../../../src/plugin/plugin-api.js';
 import { settingsBase, SettingsSnapshotSchema } from '../../../src/settings/settings-http-types.js';
-import { SettingsPluginId } from '../../../src/settings/settings-types.js';
+import { defaultSettings, SettingsPluginId } from '../../../src/settings/settings-types.js';
 import { readPluginRuntime } from './plugin-test-host.js';
 import { StateMessageSchema } from '../../../src/state/state-ws-types.js';
 
@@ -123,6 +123,10 @@ test('备份已停用插件，跨宿主重加密密文，恢复完成后重新�
 	const from = await setup(source, 'source data');
 	const to = await setup(target, 'target data');
 
+	assert.deepEqual(SettingsSnapshotSchema.parse(await (await from.call(settingsBase)).json()), {
+		revision: 0,
+		preferences: defaultSettings,
+	});
 	const initialized = SettingsSnapshotSchema.parse(await (await from.call(settingsBase, { locale: 'zh' })).json());
 	assert.equal(initialized.revision, 1);
 	assert.equal(initialized.preferences.locale, 'zh');
@@ -130,10 +134,13 @@ test('备份已停用插件，跨宿主重加密密文，恢复完成后重新�
 		await (await from.call(settingsBase, { locale: 'en' })).json(),
 	);
 	assert.deepEqual(lateInitializer, initialized);
+	const repeated = await from.call(settingsBase, { locale: 'zh' }, 'PATCH');
+	assert.equal(repeated.status, 200);
+	assert.deepEqual(SettingsSnapshotSchema.parse(await repeated.json()), initialized);
 
 	const updated = await from.call(
 		settingsBase,
-		{ animationSpeed: 1.9, motionEffects: false, theme: 'dark' },
+		{ animationSpeed: 1.9, motionEffects: false, theme: 'dark', windowTitlebarSize: 'compact' },
 		'PATCH',
 	);
 	assert.equal(updated.status, 200);
@@ -227,6 +234,7 @@ test('备份已停用插件，跨宿主重加密密文，恢复完成后重新�
 	assert.equal(settingsAfter.preferences.motionEffects, false);
 	assert.equal(settingsAfter.preferences.theme, 'dark');
 	assert.equal(settingsAfter.preferences.locale, 'zh');
+	assert.equal(settingsAfter.preferences.windowTitlebarSize, 'compact');
 	const late = SettingsSnapshotSchema.parse(await (await to.call(settingsBase, { locale: 'en' })).json());
 	assert.deepEqual(late, settingsAfter);
 });
@@ -313,6 +321,64 @@ test('恢复普通外键时允许前向引用，无效引用回滚，并拦截�
 	assert.deepEqual(saved.entries.find(({ table }) => table.table === 'retained')?.rows, [
 		{ id: 'local', parent: 'original' },
 	]);
+});
+
+test('备份按批匹配复合主键，沿用 SQLite 排序规则、亲和性和重复检测', async (t) => {
+	const root = await mkdtemp(join(tmpdir(), 'nexus-backup-keys-'));
+	const app = new App({ dataDirectory: root, logLevel: 'fatal' });
+	const scope = new PluginScope(() => {});
+	t.after(async () => {
+		await scope.close();
+		await app.close();
+		await rm(root, { recursive: true, force: true });
+	});
+	await app.initialize();
+	const database = app.services.get('database');
+	const backup = new BackupDataApi({ database, crypto: app.services.get('crypto') });
+	await backup.initialize(scope.signal);
+
+	const prefix = pluginTablePrefix(pluginId);
+	const items = sql.id(prefix + 'items');
+	const aliases = sql.id(prefix + 'aliases');
+	await database.withClient(async (db) => {
+		await sql`create table ${items} (name text collate nocase, slot integer, label text, primary key(name, slot))`.execute(
+			db,
+		);
+		await sql`with recursive ids(slot) as (select 1 union all select slot + 1 from ids where slot < 334)
+			insert into ${items} select 'Saved', slot, 'before' from ids`.execute(db);
+		await sql`create table ${aliases} (name text collate nocase)`.execute(db);
+		await sql`create unique index ${sql.id(prefix + 'alias_key')} on ${aliases}(name collate binary)`.execute(db);
+		await sql`insert into ${aliases} values ('Saved'), ('saved')`.execute(db);
+	});
+	const itemTable: BackupTable = {
+		table: 'items',
+		version: 1,
+		keys: ['name', 'slot'],
+		fields: { name: 'plain', slot: 'plain', label: 'plain' },
+	};
+	const aliasTable: BackupTable = { table: 'aliases', version: 1, keys: ['name'], fields: { name: 'plain' } };
+	await backup.register(pluginId, '1.0.0', [itemTable, aliasTable], scope.signal);
+
+	const rows = Array.from({ length: 334 }, (_, index) => ({
+		name: 'saved',
+		slot: String(index + 1).padStart(3, '0'),
+		label: 'after',
+	}));
+
+	function archive(table: BackupTable, cells: Record<string, string | number>[]) {
+		return backup.parse({ packages: [], entries: [{ pluginId, pluginVersion: '1.0.0', table, rows: cells }] });
+	}
+
+	const duplicate = archive(itemTable, [...rows, { name: 'SAVED', slot: 1, label: 'duplicate' }]);
+	await assert.rejects(backup.preview(duplicate, scope), { code: 'BACKUP_DUPLICATE_KEY' });
+	const ambiguous = archive(aliasTable, [{ name: 'SAVED' }]);
+	await assert.rejects(backup.preview(ambiguous, scope), { code: 'BACKUP_ROW_KEY_INVALID' });
+	await backup.restore(archive(itemTable, rows), scope);
+	const result = (await backup.export(scope)).entries.find(({ table }) => table.table === itemTable.table);
+	assert.deepEqual(
+		result?.rows,
+		rows.map((_, index) => ({ name: 'Saved', slot: index + 1, label: 'after' })),
+	);
 });
 
 test('缺少插件时预览只读，确认后安装准确版本并在数据写入后激活', { timeout: 25000 }, async (t) => {

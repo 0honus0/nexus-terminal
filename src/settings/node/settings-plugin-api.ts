@@ -25,7 +25,6 @@ export class SettingsPlugin implements BuiltinPlugin {
 	async activate(context: PluginContextApi): Promise<void> {
 		const { database, http, state } = context.app;
 		const storage = new SettingsStorage(database);
-		await storage.initialize();
 
 		let current = await storage.read();
 		context.signal.throwIfAborted();

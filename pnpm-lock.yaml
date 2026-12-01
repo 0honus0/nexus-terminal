@@ -193,6 +193,9 @@ importers:
       kysely-generic-sqlite:
         specifier: ^2.0.1
         version: 2.0.1(kysely@0.29.9)
+      lru-cache:
+        specifier: 11.5.3
+        version: 11.5.3
       mime-types:
         specifier: ^3.0.2
         version: 3.0.2
@@ -266,6 +269,9 @@ importers:
       '@types/validate-npm-package-name':
         specifier: ^4.0.2
         version: 4.0.2
+      '@types/web-bluetooth':
+        specifier: ^0.0.21
+        version: 0.0.21
       '@types/ws':
         specifier: ^8.18.2
         version: 8.18.2

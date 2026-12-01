@@ -1,6 +1,6 @@
 {
   "name": "@nexus-terminal/format",
-  "version": "1.0.0",
+  "version": "0.0.1",
   "private": true,
   "type": "module",
   "description": "Shared formatting rules and commands for the host and plugin projects",

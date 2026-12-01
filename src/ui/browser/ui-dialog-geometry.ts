@@ -1,12 +1,12 @@
 import { computed, shallowRef, watch, type Ref } from 'vue';
-import { useStorage, useWindowSize } from '@vueuse/core';
+import { createSharedComposable, useStorage, useWindowSize } from '@vueuse/core';
 import interact from 'interactjs';
 import { z } from 'zod';
 import { LayoutProfileSchema, resolveLayoutProfile } from '../../layout/layout-api.js';
 import type { UiDialogProps } from './ui-component-types.js';
 import { uiResizeEdges } from './ui-resize.js';
 
-const DialogBoundsSchema = z.object({
+const DialogBoundsSchema = z.strictObject({
 	x: z.number().finite(),
 	y: z.number().finite(),
 	width: z.number().positive().finite(),
@@ -16,6 +16,8 @@ const DialogPlacementsSchema = z.partialRecord(LayoutProfileSchema, DialogBounds
 
 type Bounds = z.infer<typeof DialogBoundsSchema>;
 
+const useDialogViewport = createSharedComposable(() => useWindowSize({ includeScrollbar: false }));
+
 /** 只管理弹窗几何，不读取 App Store；Reka 仍拥有挂载、焦点和关闭生命周期。 */
 export function useDialogGeometry(
 	props: Readonly<UiDialogProps>,
@@ -23,7 +25,7 @@ export function useDialogGeometry(
 	element: Readonly<Ref<HTMLElement | undefined>>,
 	onStorageError: (cause: unknown) => void,
 ) {
-	const { width, height } = useWindowSize({ includeScrollbar: false });
+	const { width, height } = useDialogViewport();
 	const profile = computed(() => resolveLayoutProfile(width.value));
 	const enabled = computed(() => props.size !== 'fullscreen' && !!(props.draggable || props.resizable));
 	const bounds = shallowRef<Bounds>();

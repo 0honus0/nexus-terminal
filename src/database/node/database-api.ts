@@ -195,15 +195,25 @@ export class DatabaseApi {
 
 	bind(ownerId: string, scope: PluginScopeApi): PluginDatabaseApi {
 		scope.signal.throwIfAborted();
-		const connection = this.#pluginConnection(pluginTablePrefix(ownerId));
+		this.#host.assertReady();
+		const connection = new DatabaseConnection({
+			filename: this.#filename,
+			tablePrefix: pluginTablePrefix(ownerId),
+		});
 		scope.onDispose(() => this.#releasePlugin(connection));
+		this.#plugins.add(connection);
 		return new PluginDatabase(connection, scope.signal);
 	}
 
 	/** 宿主可在运行时之外准备同一插件的表结构。 */
 	async migratePlugin(ownerId: string, migrations: MigrationProvider, signal: AbortSignal): Promise<void> {
 		signal.throwIfAborted();
-		const connection = this.#pluginConnection(pluginTablePrefix(ownerId));
+		this.#host.assertReady();
+		const connection = new DatabaseConnection({
+			filename: this.#filename,
+			tablePrefix: pluginTablePrefix(ownerId),
+		});
+		this.#plugins.add(connection);
 		try {
 			await connection.initialize(signal);
 			await connection.migrate(migrations, signal);
@@ -250,13 +260,6 @@ export class DatabaseApi {
 
 	close(): Promise<void> {
 		return (this.#closing ??= this.#close());
-	}
-
-	#pluginConnection(tablePrefix: string): DatabaseConnection {
-		this.#host.assertReady();
-		const connection = new DatabaseConnection({ filename: this.#filename, tablePrefix });
-		this.#plugins.add(connection);
-		return connection;
 	}
 
 	async #releasePlugin(connection: DatabaseConnection): Promise<void> {

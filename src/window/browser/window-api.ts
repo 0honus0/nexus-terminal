@@ -1,9 +1,9 @@
-import { computed, shallowReactive, shallowRef, type Component } from 'vue';
+import { computed, shallowReactive, shallowRef, type Component, type ComputedRef } from 'vue';
 import { useStorage } from '@vueuse/core';
 import { z } from 'zod';
-import { resolveLayoutProfile } from '../../layout/layout-api.js';
+import { LayoutProfileSchema, resolveLayoutProfile } from '../../layout/layout-api.js';
 import type { LogApi } from '../../log/browser/log-api.js';
-import { PluginViewScope } from '../../plugin/browser/plugin-view-api.js';
+import { PluginViewScope, type PluginViewApi } from '../../plugin/browser/plugin-view-api.js';
 import type { PluginComponentEntry } from '../../plugin/plugin-api.browser.js';
 
 import { WindowChrome } from './window-chrome.js';
@@ -18,9 +18,7 @@ const BoundsSchema = z.strictObject({
 	height: z.number().positive(),
 });
 
-const ProfilePlacementsSchema = z.record(z.string(), BoundsSchema).optional();
-
-const PlacementsSchema = z.object({ compact: ProfilePlacementsSchema, wide: ProfilePlacementsSchema });
+const PlacementsSchema = z.partialRecord(LayoutProfileSchema, z.record(z.string(), BoundsSchema));
 
 export type WindowBounds = z.infer<typeof BoundsSchema>;
 
@@ -70,7 +68,7 @@ export class WindowApi {
 
 	constructor(log: Pick<LogApi, 'report'>) {
 		this.#log = log;
-		this.#positions = useStorage('nexus.windows.bounds', {} as z.infer<typeof PlacementsSchema>, undefined, {
+		this.#positions = useStorage<z.infer<typeof PlacementsSchema>>('nexus.windows.bounds', {}, undefined, {
 			writeDefaults: false,
 			listenToStorageChanges: false,
 			serializer: {
@@ -121,37 +119,7 @@ export class WindowApi {
 			});
 		const chrome = view && new WindowChrome(view.api, this.#log);
 		const pluginApi: PluginWindowApi | undefined =
-			view &&
-			chrome &&
-			Object.freeze({
-				...view.api,
-				state: computed<PluginWindowState>(() => ({
-					focused: this.active.value === item,
-					mode: item.minimized ? 'minimized' : item.maximized ? 'maximized' : 'normal',
-				})),
-				registerTabs: chrome.registerTabs.bind(chrome),
-				registerActions: chrome.registerActions.bind(chrome),
-
-				focus: () => {
-					if (!view.signal.aborted) this.focus(item);
-				},
-
-				minimize: () => {
-					if (!view.signal.aborted) item.minimized = true;
-				},
-
-				maximize: () => {
-					if (view.signal.aborted) return;
-					item.maximized = true;
-					this.focus(item);
-				},
-
-				restore: () => {
-					if (view.signal.aborted) return;
-					item.maximized = false;
-					this.focus(item);
-				},
-			});
+			view && chrome && new PluginWindowHandle(view.api, chrome, () => item, this);
 		const item = shallowReactive<DesktopWindow>({
 			id: ++this.#nextId,
 			application,
@@ -253,4 +221,58 @@ export class WindowApi {
 	#report(code: string, level: 'warn' | 'error'): void {
 		this.#log.report({ source: 'window', code, level, userVisible: level === 'error' });
 	}
+}
+
+/** 插件操作仅作用于本窗口；窗口装配、强制关闭和持久化由宿主保管。 */
+class PluginWindowHandle implements PluginWindowApi {
+	readonly #item: () => DesktopWindow;
+	readonly #windows: WindowApi;
+	readonly signal: AbortSignal;
+	readonly state: ComputedRef<PluginWindowState>;
+	readonly onDispose: PluginWindowApi['onDispose'];
+	readonly onBeforeClose: PluginWindowApi['onBeforeClose'];
+	readonly requestClose: PluginWindowApi['requestClose'];
+	readonly registerTabs: PluginWindowApi['registerTabs'];
+	readonly registerActions: PluginWindowApi['registerActions'];
+
+	constructor(view: PluginViewApi, chrome: WindowChrome, item: () => DesktopWindow, windows: WindowApi) {
+		this.#item = item;
+		this.#windows = windows;
+		this.signal = view.signal;
+		this.onDispose = view.onDispose;
+		this.onBeforeClose = view.onBeforeClose;
+		this.requestClose = view.requestClose;
+		this.registerTabs = chrome.registerTabs.bind(chrome);
+		this.registerActions = chrome.registerActions.bind(chrome);
+		this.state = computed(() => {
+			const current = item();
+			return {
+				focused: windows.active.value === current,
+				mode: current.minimized ? 'minimized' : current.maximized ? 'maximized' : 'normal',
+			};
+		});
+		Object.freeze(this);
+	}
+
+	readonly focus = (): void => {
+		if (!this.signal.aborted) this.#windows.focus(this.#item());
+	};
+
+	readonly minimize = (): void => {
+		if (!this.signal.aborted) this.#item().minimized = true;
+	};
+
+	readonly maximize = (): void => {
+		if (this.signal.aborted) return;
+		const item = this.#item();
+		item.maximized = true;
+		this.#windows.focus(item);
+	};
+
+	readonly restore = (): void => {
+		if (this.signal.aborted) return;
+		const item = this.#item();
+		item.maximized = false;
+		this.#windows.focus(item);
+	};
 }

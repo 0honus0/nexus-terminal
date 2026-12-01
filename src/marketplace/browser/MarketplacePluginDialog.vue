@@ -258,6 +258,7 @@
 		font-size: 13px;
 		line-height: 1.8;
 		margin: 12px 0 0;
+		overflow-wrap: anywhere;
 	}
 	.catalog-detail__version {
 		display: grid;

@@ -87,24 +87,37 @@ export class BackupStorage {
 	}
 
 	async register(pluginId: string, version: string, tables: BackupDeclaration, signal: AbortSignal): Promise<void> {
+		if (!tables.length) {
+			await this.#database.withClient((client) => {
+				signal.throwIfAborted();
+				return client.$extendTables<RegistryTables>().deleteFrom(registry).where('id', '=', pluginId).execute();
+			});
+			return;
+		}
+
 		await this.#database.withClient((client) =>
 			client
 				.$extendTables<RegistryTables>()
 				.transaction()
 				.execute(async (db) => {
 					signal.throwIfAborted();
-					if (!tables.length) {
-						await db.deleteFrom(registry).where('id', '=', pluginId).execute();
-						return;
-					}
-
 					for (const table of tables) await verifyBackupTable(db, backupTableName(pluginId, table), table);
 					signal.throwIfAborted();
 					const serialized = JSON.stringify(tables);
 					await db
 						.insertInto(registry)
 						.values({ id: pluginId, version, tables: serialized })
-						.onConflict((conflict) => conflict.column('id').doUpdateSet({ version, tables: serialized }))
+						.onConflict((conflict) =>
+							conflict
+								.column('id')
+								.doUpdateSet({ version, tables: serialized })
+								.where((eb) =>
+									eb.or([
+										eb(`${registry}.version`, '!=', version),
+										eb(`${registry}.tables`, '!=', serialized),
+									]),
+								),
+						)
 						.execute();
 					signal.throwIfAborted();
 				}),

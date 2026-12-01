@@ -111,10 +111,8 @@
 	min-width: 0;
 }
 .nexus-backup__file-details strong {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 	font-weight: 600;
+	overflow-wrap: anywhere;
 }
 .nexus-backup__file-details > span {
 	color: var(--ui-muted);
@@ -167,4 +165,8 @@
 	--ui-list-item-padding: 10px 12px;
 	--ui-list-radius: 9px;
 	--ui-list-background: color-mix(in srgb, var(--ui-text) 2%, var(--ui-surface));
+}
+.backup-dialog__items .ui-list-item__description {
+	overflow-wrap: anywhere;
+	white-space: normal;
 }

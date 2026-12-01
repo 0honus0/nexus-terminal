@@ -23,6 +23,10 @@ function external(id) {
 	return !isAbsolute(id) && !id.startsWith('.') && !id.startsWith('\0');
 }
 
+function declarationPackage(name) {
+	return '@types/' + name.replace(/^@/u, '').replace('/', '__');
+}
+
 await build({
 	configFile: false,
 	root,
@@ -48,8 +52,14 @@ try {
 	execFileSync('pnpm', ['exec', 'vue-tsc', '-p', 'scripts/sdk/tsconfig.json'], { cwd: root, stdio: 'inherit' });
 	// 独立打包各声明入口，公开签名引用的内部类型留在同一份声明里。
 	for (const [name, file] of entries) {
+		const input = join(declarations, file.replace(/^\.\/src\//u, '').replace(/\.ts$/u, '.d.ts'));
+		const { libReferenceDirectives } = ts.preProcessFile(await readFile(input, 'utf8'));
+		// Rollup can remove the re-export that carries a standard library reference.
+		const banner = libReferenceDirectives
+			.map(({ fileName }) => `/// <reference lib=${JSON.stringify(fileName)} />`)
+			.join('\n');
 		const types = await rollup({
-			input: join(declarations, file.replace(/^\.\/src\//u, '').replace(/\.ts$/u, '.d.ts')),
+			input,
 			external,
 			plugins: [
 				{
@@ -67,7 +77,7 @@ try {
 			],
 		});
 		try {
-			await types.write({ file: join(directory, name + '.d.ts'), format: 'es' });
+			await types.write({ file: join(directory, name + '.d.ts'), format: 'es', banner });
 		} finally {
 			await types.close();
 		}
@@ -83,7 +93,13 @@ const definitions = new Set();
 const files = (await readdir(directory, { recursive: true })).filter((file) => /\.(?:js|d\.ts)$/u.test(file));
 for (const file of files) {
 	const source = await readFile(join(directory, file), 'utf8');
-	for (const { fileName } of ts.preProcessFile(source, true, file.endsWith('.js')).importedFiles) {
+	const { importedFiles, typeReferenceDirectives } = ts.preProcessFile(source, true, file.endsWith('.js'));
+	for (const { fileName } of typeReferenceDirectives) {
+		const name = declarationPackage(fileName);
+		if (!host.devDependencies[name]) throw new Error('SDK declaration package is missing from the host: ' + name);
+		definitions.add(name);
+	}
+	for (const { fileName } of importedFiles) {
 		if (!external(fileName)) continue;
 		if (fileName.startsWith('node:')) {
 			definitions.add('@types/node');
@@ -94,7 +110,7 @@ for (const file of files) {
 			.slice(0, fileName.startsWith('@') ? 2 : 1)
 			.join('/');
 		if (!versions[name]) throw new Error('SDK dependency is missing from the host package: ' + name);
-		const types = '@types/' + name.replace(/^@/u, '').replace('/', '__');
+		const types = declarationPackage(name);
 		if (file.endsWith('.d.ts') && host.devDependencies[types]) definitions.add(types);
 		// DefinitelyTyped provides declarations for modules referred to only as types.
 		else peers.add(name);

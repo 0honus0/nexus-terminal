@@ -2,6 +2,7 @@
 	import type { UiDialogProps } from '../ui-component-types.js';
 	import { computed, getCurrentInstance, shallowRef, watch, type VNodeChild } from 'vue';
 	import { dismissTransientOverlay } from '../ui-overlay.js';
+	import { useDismissLayer } from '../ui-dismiss-layer-api.js';
 	import { useDialogGeometry } from '../ui-dialog-geometry.js';
 	import {
 		DialogClose,
@@ -75,6 +76,15 @@
 		if (props.closeDisabled || !props.closeOnEscape) event.preventDefault();
 		else emit('escapeKeyDown', event);
 	}
+
+	useDismissLayer(
+		() => open.value,
+		() => {
+			if (props.closeDisabled || !props.closeOnEscape) return false;
+			close();
+			return true;
+		},
+	);
 </script>
 
 <template>

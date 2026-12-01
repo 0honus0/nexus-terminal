@@ -24,8 +24,11 @@
 
 	const { resume: resizeGrid } = useRafFn(
 		() => {
+			if (!grid) return;
 			const height = cellHeight(availableHeight);
-			grid?.updateOptions({ cellHeight: height, margin: cellMargin(height), minRow: pageRows.value });
+			const minRow = pageRows.value;
+			if (grid.opts.cellHeight === height && grid.opts.minRow === minRow) return;
+			grid.updateOptions({ cellHeight: height, margin: cellMargin(height), minRow });
 		},
 		{ immediate: false, once: true },
 	);
@@ -40,8 +43,17 @@
 			for (const element of root.value.querySelectorAll<GridItemHTMLElement>(':scope > .grid-stack-item')) {
 				const tile = tiles.get(element.dataset.tile!);
 				if (!tile) continue;
+				const node = element.gridstackNode;
+				if (
+					node?.id === tile.key &&
+					node.x === tile.x &&
+					node.y === tile.y &&
+					node.w === tile.w &&
+					node.h === tile.h
+				)
+					continue;
 				const position = { id: tile.key, x: tile.x, y: tile.y, w: tile.w, h: tile.h };
-				if (element.gridstackNode) grid.update(element, position);
+				if (node) grid.update(element, position);
 				else grid.makeWidget(element, position);
 			}
 		} finally {
@@ -123,6 +135,7 @@
 		{ flush: 'post' },
 	);
 	useResizeObserver(canvas, ([entry]) => {
+		if (availableHeight === entry.contentRect.height) return;
 		availableHeight = entry.contentRect.height;
 		resizeGrid();
 	});

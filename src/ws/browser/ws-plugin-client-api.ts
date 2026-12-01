@@ -12,86 +12,107 @@ export type PluginWsClientOptions = Pick<
 
 type Message = string | ArrayBuffer | Blob;
 
+type WsConnection = Pick<UseWebSocketReturn<Message>, 'data' | 'status' | 'send' | 'close'>;
+
 export interface PluginWsClientApi {
 	url(path: string): string;
 	/** 自动重连可选。断线期间发送直接返回 false。 */
-	connect(
-		path: string,
-		options?: PluginWsClientOptions,
-	): Pick<UseWebSocketReturn<Message>, 'data' | 'status' | 'send' | 'close'>;
+	connect(path: string, options?: PluginWsClientOptions): WsConnection;
 }
 
-export class WsClientService {
-	bind(ownerId: string, scope: PluginScopeApi): PluginWsClientApi {
-		const url = (path: string) => {
-			const address = pluginEndpoint(ownerId, path);
-			address.protocol = address.protocol === 'https:' ? 'wss:' : 'ws:';
-			return address.href;
-		};
+function socketUrl(ownerId: string, path: string): string {
+	const address = pluginEndpoint(ownerId, path);
+	address.protocol = address.protocol === 'https:' ? 'wss:' : 'ws:';
+	return address.href;
+}
 
-		return Object.freeze<PluginWsClientApi>({
-			url,
+export class PluginWsClient implements PluginWsClientApi {
+	readonly #ownerId: string;
+	readonly #scope: PluginScopeApi;
 
-			connect(path, { signal, binaryType = 'arraybuffer', ...options } = {}) {
-				const active = signal ? AbortSignal.any([signal, scope.signal]) : scope.signal;
-				active.throwIfAborted();
-				let closed = false;
-				const socket = useWebSocket<Message>(url(path), {
-					...options,
-					autoClose: false,
-					autoConnect: false,
-					immediate: false,
+	constructor(ownerId: string, scope: PluginScopeApi) {
+		this.#ownerId = ownerId;
+		this.#scope = scope;
+		Object.freeze(this);
+	}
 
-					onConnected(ws) {
-						if (closed || active.aborted || socket.ws.value !== ws) return;
-						ws.binaryType = binaryType;
-						options.onConnected?.(ws);
-					},
+	readonly url = (path: string): string => socketUrl(this.#ownerId, path);
 
-					onDisconnected(ws, event) {
-						if (!closed && !active.aborted && socket.ws.value === ws) options.onDisconnected?.(ws, event);
-					},
+	readonly connect = (path: string, options?: PluginWsClientOptions): WsConnection =>
+		new PluginWsConnection(this.#ownerId, path, this.#scope, options);
+}
 
-					onMessage(ws, event) {
-						if (!closed && !active.aborted && socket.ws.value === ws) options.onMessage?.(ws, event);
-					},
+/** 持有一条连接的取消和回调；已经关闭的连接不会接受迟到事件。 */
+class PluginWsConnection implements WsConnection {
+	readonly #active: AbortSignal;
+	readonly #socket: UseWebSocketReturn<Message>;
+	#release: (() => void) | undefined;
+	#closed = false;
+	readonly data: WsConnection['data'];
+	readonly status: WsConnection['status'];
 
-					onError(ws, event) {
-						if (!closed && !active.aborted && socket.ws.value === ws) options.onError?.(ws, event);
-					},
-				});
+	constructor(
+		ownerId: string,
+		path: string,
+		scope: PluginScopeApi,
+		{ signal, binaryType = 'arraybuffer', ...options }: PluginWsClientOptions = {},
+	) {
+		this.#active = signal ? AbortSignal.any([signal, scope.signal]) : scope.signal;
+		this.#active.throwIfAborted();
+		this.#socket = useWebSocket<Message>(socketUrl(ownerId, path), {
+			...options,
+			autoClose: false,
+			autoConnect: false,
+			immediate: false,
 
-				function close(code?: number, reason?: string): void {
-					if (closed) return;
-					closed = true;
-					active.removeEventListener('abort', abort);
-					release();
-					socket.close(code, reason);
-				}
+			onConnected: (ws) => {
+				if (!this.#current(ws)) return;
+				ws.binaryType = binaryType;
+				options.onConnected?.(ws);
+			},
 
-				function abort(): void {
-					close();
-				}
+			onDisconnected: (ws, event) => {
+				if (this.#current(ws)) options.onDisconnected?.(ws, event);
+			},
 
-				const release = scope.onDispose(abort);
-				active.addEventListener('abort', abort, { once: true });
-				try {
-					active.throwIfAborted();
-					socket.open();
-					if (socket.ws.value) socket.ws.value.binaryType = binaryType;
-				} catch (cause) {
-					close();
-					throw cause;
-				}
+			onMessage: (ws, event) => {
+				if (this.#current(ws)) options.onMessage?.(ws, event);
+			},
 
-				return Object.freeze({
-					data: socket.data,
-					status: socket.status,
-					close,
-
-					send: (data) => !closed && !active.aborted && socket.send(data, false),
-				});
+			onError: (ws, event) => {
+				if (this.#current(ws)) options.onError?.(ws, event);
 			},
 		});
+		this.data = this.#socket.data;
+		this.status = this.#socket.status;
+		this.#release = scope.onDispose(this.#abort);
+		this.#active.addEventListener('abort', this.#abort, { once: true });
+		try {
+			this.#active.throwIfAborted();
+			this.#socket.open();
+			if (this.#socket.ws.value) this.#socket.ws.value.binaryType = binaryType;
+		} catch (cause) {
+			this.close();
+			throw cause;
+		}
+		Object.freeze(this);
+	}
+
+	readonly close: WsConnection['close'] = (code, reason) => {
+		if (this.#closed) return;
+		this.#closed = true;
+		this.#active.removeEventListener('abort', this.#abort);
+		this.#release?.();
+		this.#release = undefined;
+		this.#socket.close(code, reason);
+	};
+
+	readonly send: WsConnection['send'] = (data) =>
+		!this.#closed && !this.#active.aborted && this.#socket.send(data, false);
+
+	readonly #abort = (): void => this.close();
+
+	#current(socket: WebSocket): boolean {
+		return !this.#closed && !this.#active.aborted && this.#socket.ws.value === socket;
 	}
 }

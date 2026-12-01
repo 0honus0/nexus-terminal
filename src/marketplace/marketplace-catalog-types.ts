@@ -33,7 +33,7 @@ export type PluginDistribution = z.infer<typeof PluginDistributionSchema>;
 
 const RepositoryCatalogVersionSchema = z.object({
 	package: PluginManifestSchema,
-	distributions: z.array(PluginDistributionSchema).default([]),
+	distributions: z.array(PluginDistributionSchema),
 });
 
 /** 远程目录不参与分配 repositoryId，归属由宿主写入缓存及响应。 */

@@ -19,6 +19,40 @@ export interface MarketplaceOperationScope {
 	completePackage(pluginId: string): void;
 }
 
+class OperationProgress implements MarketplaceOperationScope {
+	readonly #changed: (operation: MarketplaceOperation) => void;
+	#current: MarketplaceOperation;
+	#finished = false;
+
+	constructor(operation: MarketplaceOperation, changed: (operation: MarketplaceOperation) => void) {
+		this.#current = operation;
+		this.#changed = changed;
+	}
+
+	start(): void {
+		this.#update({ state: 'running' });
+	}
+
+	readonly commit: MarketplaceOperationScope['commit'] = () => this.#update({ committed: true });
+
+	readonly step: MarketplaceOperationScope['step'] = (step) => this.#update({ step });
+
+	readonly completePackage: MarketplaceOperationScope['completePackage'] = (pluginId) => {
+		this.#update({ completedPackages: [...(this.#current.completedPackages ?? []), pluginId] });
+	};
+
+	finish(): MarketplaceOperation {
+		this.#finished = true;
+		return this.#current;
+	}
+
+	#update(fields: Partial<MarketplaceOperation>): void {
+		if (this.#finished) return;
+		this.#current = { ...this.#current, ...fields };
+		this.#changed(this.#current);
+	}
+}
+
 /** 内存中保留所有活动操作和最近完成的 100 项，供 HTTP 和状态 WS 查询。 */
 export class MarketplaceOperations {
 	readonly #operations = new Map<string, MarketplaceOperation>();
@@ -72,29 +106,17 @@ export class MarketplaceOperations {
 		if (observationId !== undefined) this.#observations.set(observationId, operation.id);
 		this.#publish();
 
-		let current = operation;
-
-		const update = (fields: Partial<MarketplaceOperation>) => {
-			current = { ...current, ...fields };
-			this.#operations.set(operation.id, current);
+		const progress = new OperationProgress(operation, (current) => {
+			this.#operations.set(current.id, current);
 			this.#publish();
-		};
+		});
 
-		const execute = () => {
-			update({ state: 'running' });
-			return run({
-				commit: () => update({ committed: true }),
-
-				step: (step) => update({ step }),
-
-				completePackage: (pluginId) =>
-					update({ completedPackages: [...(current.completedPackages ?? []), pluginId] }),
-			});
-		};
-
-		void this.#schedule(execute).then(
-			(error) => this.#finish(current, error ?? undefined),
-			() => this.#finish(current, 'MARKETPLACE_OPERATION_FAILED'),
+		void this.#schedule(() => {
+			progress.start();
+			return run(progress);
+		}).then(
+			(error) => this.#finish(progress.finish(), error ?? undefined),
+			() => this.#finish(progress.finish(), 'MARKETPLACE_OPERATION_FAILED'),
 		);
 		return operation;
 	}

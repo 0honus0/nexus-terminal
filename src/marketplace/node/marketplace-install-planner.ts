@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { alg } from '@dagrejs/graphlib';
-import { rcompare, satisfies } from 'semver';
+import { gt, rcompare, satisfies } from 'semver';
 import {
 	buildPluginDependencyGraph,
 	checkPluginEnvironment,
@@ -39,6 +39,7 @@ interface Candidate {
 interface Requirement {
 	id: string;
 	range: string;
+	consumer: string;
 	companionFor?: string;
 }
 
@@ -114,16 +115,24 @@ function requirementsFor(
 		},
 	] of chosen) {
 		for (const [dependency, range] of Object.entries(nexus.dependsOn ?? {})) {
-			requirements.push({ id: dependency, range });
+			requirements.push({ id: dependency, range, consumer: id });
 		}
 		if (nexus.kind === 'application') {
 			for (const companion of companions.get(id) ?? []) {
 				// 配套包参与安装确认。运行时仍只根据 dependsOn 启动。
-				requirements.push({ id: companion, range: '*', companionFor: id });
+				requirements.push({ id: companion, range: '*', consumer: id, companionFor: id });
 			}
 		}
 	}
 	return requirements;
+}
+
+function installedUpgrades(existing: InstalledPackage, remote: readonly Candidate[]): Candidate[] {
+	const source = installedSource(existing.record);
+	if (source.kind !== 'repository') return [];
+	return remote.filter(
+		({ repository, manifest }) => repository?.id === source.repositoryId && gt(manifest.version, source.version),
+	);
 }
 
 function selectDependency(
@@ -140,14 +149,26 @@ function selectDependency(
 		requirements.every((requirement) => satisfiesRequirement(candidate, requirement));
 
 	if (existing) {
-		// 已安装记录目前只有本地来源。若不能复用，调用方须明确选择要替换的包。
 		const { manifest } = existing;
 		if (!manifest) return { code: 'MARKETPLACE_INSTALLED_PACKAGE_UNAVAILABLE', pluginId: id };
+		const upgrades = installedUpgrades(existing, remote).filter(matches);
+		const available = upgrades.filter(({ issue }) => !issue);
 		const local: Candidate = { manifest, source: { kind: 'local' } };
-		if (!matches(local))
-			return { code: 'PLUGIN_DEPENDENCY_VERSION_MISMATCH', pluginId: id, required, actual: manifest.version };
-		if (checkPluginEnvironment(manifest, environment)) return { code: 'PLUGIN_ARTIFACT_UNAVAILABLE', pluginId: id };
-		return [local];
+		const mismatch = requirements.find((requirement) => !satisfiesRequirement(local, requirement));
+		if (!mismatch && !checkPluginEnvironment(manifest, environment)) available.unshift(local);
+		if (available.length) return available;
+		return (
+			upgrades[0]?.issue ??
+			(mismatch
+				? {
+						code: 'PLUGIN_DEPENDENCY_VERSION_MISMATCH',
+						pluginId: id,
+						required,
+						actual: manifest.version,
+						path: [mismatch.consumer, id],
+					}
+				: { code: 'PLUGIN_ARTIFACT_UNAVAILABLE', pluginId: id })
+		);
 	}
 
 	const matching = remote.filter(matches);
@@ -163,19 +184,31 @@ function selectDependency(
 		: (pool[0]?.issue ?? { code: 'PLUGIN_DEPENDENCY_MISSING', pluginId: id, required });
 }
 
-function installedConsumerIssue(
+function findInstalledConsumer(
 	chosen: ReadonlyMap<string, Candidate>,
 	installed: ReadonlyMap<string, InstalledPackage>,
-): MarketplaceInstallIssue | undefined {
+): { issue: MarketplaceInstallIssue; consumer?: InstalledPackage } | undefined {
 	const replacesInstalled = [...chosen].some(([id, { source }]) => installed.has(id) && source.kind === 'repository');
-	for (const [id, { manifest }] of installed) {
+	for (const [id, consumer] of installed) {
 		if (chosen.has(id)) continue;
-		if (!manifest && replacesInstalled) return { code: 'MARKETPLACE_INSTALLED_PACKAGE_UNAVAILABLE', pluginId: id };
+		const { manifest } = consumer;
+		if (!manifest && replacesInstalled)
+			return { issue: { code: 'MARKETPLACE_INSTALLED_PACKAGE_UNAVAILABLE', pluginId: id } };
 		for (const [dependency, required] of Object.entries(manifest?.nexus.dependsOn ?? {})) {
 			const candidate = chosen.get(dependency);
-			const actual = candidate?.manifest.version;
-			if (actual && !satisfies(actual, required))
-				return { code: 'PLUGIN_DEPENDENCY_VERSION_MISMATCH', pluginId: dependency, required, actual };
+			if (candidate?.source.kind !== 'repository') continue;
+			const actual = candidate.manifest.version;
+			if (actual !== installed.get(dependency)?.record.version && !satisfies(actual, required))
+				return {
+					consumer,
+					issue: {
+						code: 'PLUGIN_DEPENDENCY_VERSION_MISMATCH',
+						pluginId: dependency,
+						required,
+						actual,
+						path: [id, dependency],
+					},
+				};
 		}
 	}
 }
@@ -238,6 +271,9 @@ export function planMarketplaceInstall(input: {
 		);
 	if (!root)
 		return { target, steps: [], blockers: [{ code: 'MARKETPLACE_PLUGIN_SOURCE_NOT_FOUND', pluginId: rootId }] };
+	const previous = installed.get(rootId)?.record;
+	if (previous?.repositoryId && previous.repositoryId !== target.repositoryId)
+		return { target, steps: [], blockers: [{ code: 'MARKETPLACE_PLUGIN_SOURCE_NOT_FOUND', pluginId: rootId }] };
 	if (root.issue) return { target, steps: [], blockers: [root.issue] };
 
 	const search = [new Map([[rootId, root]])];
@@ -259,6 +295,7 @@ export function planMarketplaceInstall(input: {
 				pluginId: mismatch.id,
 				required: mismatch.range,
 				actual: chosen.get(mismatch.id)!.manifest.version,
+				path: [mismatch.consumer, mismatch.id],
 			});
 			continue;
 		}
@@ -278,10 +315,18 @@ export function planMarketplaceInstall(input: {
 			continue;
 		}
 
-		// 计划之外的已安装消费者也可能使用本次替换的包。
-		const issue = installedConsumerIssue(chosen, installed);
-		if (issue) {
-			reject(issue);
+		const blocked = findInstalledConsumer(chosen, installed);
+		if (blocked) {
+			const consumer = blocked.consumer;
+			if (!consumer) {
+				reject(blocked.issue);
+				continue;
+			}
+			const id = consumer.record.pluginId;
+			const upgrades = installedUpgrades(consumer, catalog.get(id) ?? []);
+			const candidates = upgrades.filter(({ issue }) => !issue);
+			if (!candidates.length) reject(upgrades[0]?.issue ?? blocked.issue);
+			else for (const candidate of candidates.reverse()) search.push(new Map([...chosen, [id, candidate]]));
 			continue;
 		}
 

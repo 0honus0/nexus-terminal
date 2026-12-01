@@ -1,5 +1,4 @@
 import { mkdir } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import type { Level } from 'pino';
 import { AuthApi } from '../../auth/node/auth-api.js';
 import { CryptoApi } from '../../crypto/node/crypto-api.js';
@@ -12,7 +11,6 @@ import { CodedError } from '../../utils/error.js';
 import { WsApi } from '../../ws/node/ws-api.js';
 
 interface AppServicesOptions {
-	readonly dataDirectory: string;
 	readonly logLevel?: Level;
 	readonly httpPort?: number;
 	readonly httpTrustLoopbackProxy?: boolean;
@@ -23,11 +21,17 @@ interface ServiceLifecycle {
 	close(): void | Promise<void>;
 }
 
-/** 生命周期决定何时可调用宿主 API，plugin 决定是否纳入插件绑定名单。 */
-type ServiceRegistration = (
-	| { readonly lifecycle: 'always'; readonly api: object }
-	| { readonly lifecycle: 'managed'; readonly api: ServiceLifecycle }
-) & { readonly plugin?: true };
+interface AppServiceMap {
+	readonly log: LogApi;
+	readonly database: DatabaseApi;
+	readonly crypto: CryptoApi;
+	readonly auth: AuthApi;
+	readonly http: HttpApi;
+	readonly ws: WsApi;
+	readonly state: StateApi;
+}
+
+type AppServiceApis = { [K in keyof AppServiceMap]: Omit<AppServiceMap[K], keyof ServiceLifecycle> };
 
 type ServiceState = { status: 'pending' | 'ready' } | { status: 'failed'; cause: unknown };
 
@@ -37,89 +41,45 @@ interface ManagedService {
 	state: ServiceState;
 }
 
-/** 构造时显式传入依赖。登记顺序决定初始化和逆序关闭的顺序。 */
-function registerServices(directory: string, logLevel: Level, httpPort: number, httpTrustLoopbackProxy: boolean) {
-	const log = new LogApi(new LogWriter({ level: logLevel }));
-	const database = new DatabaseApi({ directory });
-	const crypto = new CryptoApi({ directory, services: { log } });
-	const auth = new AuthApi({ services: { database, crypto } });
-	const http = new HttpApi({ port: httpPort, trustLoopbackProxy: httpTrustLoopbackProxy, services: { log, auth } });
-	const ws = new WsApi({ services: { http, auth, log } });
-	const state = new StateApi({ services: { ws } });
-
-	// 认证路由在监听前登记，会话仍由宿主共享给 HTTP 和 WS。
-	auth.register(http);
-
-	// prettier-ignore
-	return {
-		log:      { api: log,      lifecycle: 'always',  plugin: true },
-		database: { api: database, lifecycle: 'managed', plugin: true },
-		crypto:   { api: crypto,   lifecycle: 'managed', plugin: true },
-		auth:     { api: auth,     lifecycle: 'managed' },
-		http:     { api: http,     lifecycle: 'managed', plugin: true },
-		ws:       { api: ws,       lifecycle: 'managed', plugin: true },
-		state:    { api: state,    lifecycle: 'managed', plugin: true },
-	} as const satisfies Record<string, ServiceRegistration>;
-}
-
-type AppServiceMap = ReturnType<typeof registerServices>;
-
-/** 调用方拿到业务 API，初始化和关闭由 AppServices 统一调用。 */
-type AppServiceApis = {
-	[K in keyof AppServiceMap]: Omit<AppServiceMap[K]['api'], keyof ServiceLifecycle>;
-};
-
-/** 从登记表保留 plugin: true 条目的键与 API 类型。 */
-type RegisteredPluginCapabilities = {
-	[K in keyof AppServiceMap as AppServiceMap[K] extends { plugin: true } ? K : never]: AppServiceMap[K]['api'];
-};
-
-function selectPluginCapabilities(services: AppServiceMap): PluginCapabilities {
-	const entries = Object.entries(services).flatMap(([key, service]) =>
-		'plugin' in service && service.plugin ? [[key, service.api] as const] : [],
-	);
-	// Object.fromEntries 丢失了键与 API 的对应关系，这里用相同筛选规则推导的类型恢复它。
-	const capabilities = Object.fromEntries(entries) as RegisteredPluginCapabilities;
-	// 前半段检查缺项和 bind 返回值，后半段拒绝插件契约以外的键。
-	return capabilities satisfies PluginCapabilities &
-		Record<Exclude<keyof RegisteredPluginCapabilities, keyof PluginCapabilities>, never>;
-}
-
-/** App 启动时从同一张登记表取得宿主服务与插件能力名单。 */
-export function assembleAppServices({
-	dataDirectory,
-	logLevel = 'info',
-	httpPort = 0,
-	httpTrustLoopbackProxy = false,
-}: AppServicesOptions) {
-	const directory = resolve(dataDirectory);
-	const registrations = registerServices(directory, logLevel, httpPort, httpTrustLoopbackProxy);
-	return {
-		services: new AppServices(directory, registrations),
-		pluginCapabilities: selectPluginCapabilities(registrations),
-	};
-}
-
 /** 管理宿主服务的初始化和可用状态。 */
 export class AppServices {
+	readonly pluginCapabilities: PluginCapabilities;
 	readonly #directory: string;
-	// 按键关联各自的业务接口。生命周期和就绪状态另存于 #managed。
-	readonly #services: { readonly [K in keyof AppServiceApis]: { readonly api: AppServiceApis[K] } };
+	readonly #services: AppServiceApis;
 	readonly #managed = new Map<string, ManagedService>();
 	#initializing: AbortController | undefined;
 	#initialization: Promise<void> | undefined;
 	#starting: Promise<void> | undefined;
 	#closing: { reason: unknown; pending: Promise<void> } | undefined;
 
-	constructor(directory: string, registrations: AppServiceMap) {
+	constructor(
+		directory: string,
+		{ logLevel = 'info', httpPort = 0, httpTrustLoopbackProxy = false }: AppServicesOptions,
+	) {
 		this.#directory = directory;
-		this.#services = registrations;
-		for (const [key, { api, lifecycle }] of Object.entries(registrations)) {
-			if (lifecycle !== 'managed') continue;
+		const log = new LogApi(new LogWriter({ level: logLevel }));
+		const database = new DatabaseApi({ directory });
+		const crypto = new CryptoApi({ directory, services: { log } });
+		const auth = new AuthApi({ services: { database, crypto } });
+		const http = new HttpApi({
+			port: httpPort,
+			trustLoopbackProxy: httpTrustLoopbackProxy,
+			services: { log, auth },
+		});
+		const ws = new WsApi({ services: { http, auth, log } });
+		const state = new StateApi({ services: { ws } });
+
+		// 认证路由在监听前登记，会话仍由宿主共享给 HTTP 和 WS。
+		auth.register(http);
+		const managed = { database, crypto, auth, http, ws, state };
+		this.#services = { log, ...managed };
+		this.pluginCapabilities = { log, database, crypto, http, ws, state };
+
+		for (const [key, hooks] of Object.entries(managed)) {
 			// 每个服务有独立信号，关闭时仍可使用尚未关闭的依赖。
 			this.#managed.set(key, {
 				controller: new AbortController(),
-				hooks: api,
+				hooks,
 				state: { status: 'pending' },
 			});
 		}
@@ -127,7 +87,6 @@ export class AppServices {
 
 	/** 托管服务就绪后才可取用。日志等 always 条目在启动和关闭期间也可访问。 */
 	get<K extends keyof AppServiceMap>(key: K): AppServiceApis[K] {
-		const { api } = this.#services[key];
 		const lifecycle = this.#managed.get(key);
 		if (lifecycle) {
 			const { state } = lifecycle;
@@ -135,7 +94,7 @@ export class AppServices {
 			this.#assertOpen();
 			if (state.status !== 'ready') throw new CodedError('SERVICE_NOT_READY');
 		}
-		return api;
+		return this.#services[key];
 	}
 
 	initialize(): Promise<void> {

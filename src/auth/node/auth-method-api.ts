@@ -83,10 +83,33 @@ class PluginAuthMethods implements AuthMethodApi {
 	}
 }
 
+class AuthMethodRegistration implements AuthMethodRegistrationApi {
+	readonly baseURL: string;
+	readonly #withdraw: () => void;
+	readonly #removeRoutes: () => Promise<void>;
+	readonly #untrack: () => void;
+	#closing: Promise<void> | undefined;
+
+	constructor(baseURL: string, scope: PluginScopeApi, withdraw: () => void, removeRoutes: () => Promise<void>) {
+		this.baseURL = baseURL;
+		this.#withdraw = withdraw;
+		this.#removeRoutes = removeRoutes;
+		this.#untrack = scope.onDispose(this.dispose);
+	}
+
+	readonly dispose = (): Promise<void> => {
+		if (this.#closing) return this.#closing;
+		this.#withdraw();
+		this.#untrack();
+		return (this.#closing = this.#removeRoutes());
+	};
+}
+
 /** 管理登录方式的登记、公开准入和在途请求。账户与会话写入由宿主认证负责。 */
 export class AuthMethods {
 	readonly #services: AuthMethodServices;
 	readonly #methods = new Map<string, RegisteredAuthMethod>();
+	readonly #admitted = new WeakMap<Request, PluginReadiness>();
 
 	constructor(services: AuthMethodServices) {
 		this.#services = services;
@@ -140,56 +163,42 @@ export class AuthMethods {
 			signal: scope.signal,
 			readiness,
 		};
-		const removeRoutes = http.register(
-			routes.map((route) => {
-				if (!route.path.startsWith('/') || !['get', 'post'].includes(route.method))
-					throw new CodedError('AUTH_METHOD_ROUTE_INVALID');
-				return this.#methodRoute(path, route, scope, entry);
-			}),
-		);
-		this.#methods.set(path, entry);
-		let closing: Promise<void> | undefined;
+		const registrations: (HttpHostRoute<
+			AuthMethodRouteRegistration['input'],
+			AuthMethodRouteRegistration['output']
+		> & {
+			policy: { access: 'public' | 'callback'; beforeBody: RequestHandler };
+		})[] = [];
+		for (const route of routes) {
+			const { path: relativePath, callback, ...definition } = route;
+			if (!relativePath.startsWith('/') || !['get', 'post'].includes(route.method))
+				throw new CodedError('AUTH_METHOD_ROUTE_INVALID');
+			registrations.push({
+				...definition,
+				path: path + (relativePath === '/' ? '' : relativePath),
+				lifetime: scope,
+				policy: {
+					access: callback === true ? 'callback' : 'public',
 
-		const dispose = () => {
-			if (closing) return closing;
-			this.#methods.delete(path);
-			untrack();
-			return (closing = removeRoutes());
-		};
-
-		const untrack = scope.onDispose(dispose);
-		return { baseURL, dispose };
-	}
-
-	#methodRoute(
-		path: string,
-		route: AuthMethodRouteRegistration,
-		scope: PluginScopeApi,
-		entry: RegisteredAuthMethod,
-	): HttpHostRoute<AuthMethodRouteRegistration['input'], AuthMethodRouteRegistration['output']> & {
-		policy: { access: 'public' | 'callback'; beforeBody: RequestHandler };
-	} {
-		const { path: relativePath, callback, ...definition } = route;
-		// 读取请求体时也可能遇到就绪状态变化。记住准入时的状态，后续使用同一份。
-		const admitted = new WeakMap<Request, PluginReadiness>();
-		return {
-			...definition,
-			path: path + (relativePath === '/' ? '' : relativePath),
-			lifetime: scope,
-			policy: {
-				access: callback === true ? 'callback' : 'public',
-
-				beforeBody: (request, _response, next) => {
-					const readiness = this.#readyMethod(entry);
-					if (!readiness) throw new HttpFailure(503, 'AUTH_METHOD_UNAVAILABLE');
-					admitted.set(request, readiness);
-					next();
+					beforeBody: (request, _response, next) => {
+						const admitted = this.#readyMethod(entry);
+						if (!admitted) throw new HttpFailure(503, 'AUTH_METHOD_UNAVAILABLE');
+						// 读取请求体期间就绪状态可能变化，保留准入时的状态。
+						this.#admitted.set(request, admitted);
+						next();
+					},
 				},
-			},
 
-			handler: (input, signal, { request, response }) =>
-				this.#handleMethod(entry, admitted.get(request), route, input as never, signal, request, response),
-		};
+				handler: (input, signal, { request, response }) => {
+					const admitted = this.#admitted.get(request);
+					this.#admitted.delete(request);
+					return this.#handleMethod(entry, admitted, route, input as never, signal, request, response);
+				},
+			});
+		}
+		const removeRoutes = http.register(registrations);
+		this.#methods.set(path, entry);
+		return new AuthMethodRegistration(baseURL, scope, () => this.#methods.delete(path), removeRoutes);
 	}
 
 	#readyMethod(entry: RegisteredAuthMethod): PluginReadiness | undefined {

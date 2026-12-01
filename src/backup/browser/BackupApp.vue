@@ -49,6 +49,7 @@
 	const job = shallowRef<z.infer<typeof BackupStatusSchema> | null>(null);
 	const loading = ref<'export' | 'inspect' | 'restore'>();
 	const dialog = ref(false);
+	const previewButton = shallowRef<InstanceType<typeof UiButton>>();
 	watch(dialog, (open) => {
 		if (!open) plan.value = undefined;
 	});
@@ -183,6 +184,20 @@
 			void readStatus();
 		});
 	}
+
+	function restorePreviewFocus(event: Event): void {
+		const button = previewButton.value?.$el as HTMLButtonElement | undefined;
+		if (
+			dialog.value ||
+			lifetime.signal.aborted ||
+			!button?.isConnected ||
+			button.disabled ||
+			button.closest('[inert]')
+		)
+			return;
+		event.preventDefault();
+		button.focus();
+	}
 </script>
 
 <template>
@@ -263,6 +278,7 @@
 							:disabled="busy"
 						/>
 						<UiButton
+							ref="previewButton"
 							class="backup-action"
 							:loading="loading === 'inspect'"
 							:disabled="busy || !file || !restorePassword"
@@ -283,6 +299,7 @@
 			:close-label="t('backup.closeRestore')"
 			:close-disabled="loading === 'restore'"
 			persistence-key="backup.preview"
+			@close-auto-focus="restorePreviewFocus"
 		>
 			<template v-if="plan">
 				<UiSection v-if="plan.preview.installs.length" :title="t('backup.installPlugins')">
@@ -301,7 +318,7 @@
 						v-for="entry in plan.preview.tables"
 						:key="entry.pluginId + ':' + entry.table"
 						:title="entry.table"
-						:description="t('backup.rows', { pluginId: entry.pluginId, count: entry.rows })"
+						:description="t('backup.rows', { pluginId: entry.pluginId, count: entry.rows }, entry.rows)"
 						:icon="Database"
 				/></UiList>
 			</template>

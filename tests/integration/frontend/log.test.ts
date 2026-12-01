@@ -31,8 +31,9 @@ describe('浏览器日志', () => {
 		const log = new LogApi({ write: vi.fn() });
 		const scope = new PluginScope(() => {});
 		const plugin = log.bind('@test/log', scope);
+		const { report } = plugin;
 		const params = { password: 'secret', rows: 3 };
-		plugin.report({ level: 'info', code: 'VALID', params });
+		report({ level: 'info', code: 'VALID', params });
 		params.rows = 4;
 		const invalid = { level: 'info', code: 'FORGED', source: 'app', userVisible: true } as const;
 		plugin.report(invalid);

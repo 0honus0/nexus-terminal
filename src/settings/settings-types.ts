@@ -10,7 +10,7 @@ export const WindowTitlebarSizeSchema = z.enum(['compact', 'standard', 'comforta
 
 export const WindowTitlebarHeights = { compact: 36, standard: 44, comfortable: 52 } as const;
 
-const preferenceFields = z.strictObject({
+export const SettingsPreferencesSchema = z.strictObject({
 	locale: z.enum(['en', 'zh']),
 	theme: z.enum(['system', 'light', 'dark']),
 	themeId: z.string().max(512),
@@ -21,13 +21,9 @@ const preferenceFields = z.strictObject({
 	windowTitlebarSize: WindowTitlebarSizeSchema,
 });
 
-export const SettingsPreferencesSchema = preferenceFields.extend({
-	windowTitlebarSize: WindowTitlebarSizeSchema.default('standard'),
-});
-
 export type SettingsPreferences = z.infer<typeof SettingsPreferencesSchema>;
 
-export const SettingsPatchSchema = preferenceFields.partial();
+export const SettingsPatchSchema = SettingsPreferencesSchema.partial();
 
 export const SettingsSnapshotSchema = z.strictObject({
 	preferences: SettingsPreferencesSchema,

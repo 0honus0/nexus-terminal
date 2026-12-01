@@ -7,7 +7,7 @@ import type { DatabaseApi } from '../../database/node/database-api.js';
 import type { LogApi } from '../../log/node/log-api.js';
 import type { StateApi, StatePublisherApi } from '../../state/node/state-api.js';
 import { CodedError } from '../../utils/error.js';
-import type { PluginAppApi, PluginContextApi, PluginModuleApi } from '../plugin-api.node.js';
+import type { PluginAppApi, PluginContextApi, PluginModuleApi, PluginReadinessApi } from '../plugin-api.node.js';
 import type { PluginAppService } from '../plugin-app.js';
 import {
 	buildPluginDependencyGraph,
@@ -81,6 +81,47 @@ interface PluginRuntimeOptions {
 	readonly services: {
 		get<K extends keyof PluginRuntimeServices>(key: K): PluginRuntimeServices[K];
 	};
+}
+
+class ActivationReadiness implements PluginReadinessApi {
+	readonly #owner: PluginDependencyOwner;
+	readonly set: PluginReadinessApi['set'];
+
+	constructor(owner: PluginDependencyOwner, dependencies: PluginDependencies) {
+		this.#owner = owner;
+		this.set = (update) => dependencies.setReadiness(owner, update);
+	}
+
+	get value(): PluginReadiness {
+		return this.#owner.readiness;
+	}
+}
+
+class ActivationContext implements PluginContextApi {
+	readonly app: PluginAppApi;
+	readonly self: PluginContextApi['self'];
+	declare readonly authMethods?: PluginContextApi['authMethods'];
+	readonly signal: AbortSignal;
+	readonly onDispose: PluginContextApi['onDispose'];
+	readonly provide: PluginContextApi['provide'];
+	readonly use: PluginContextApi['use'];
+
+	constructor(
+		app: PluginAppApi,
+		owner: PluginDependencyOwner,
+		dependencies: PluginDependencies,
+		authMethods?: PluginContextApi['authMethods'],
+	) {
+		const { scope } = owner;
+		this.app = app;
+		this.self = { id: owner.id, readiness: new ActivationReadiness(owner, dependencies) };
+		if (authMethods !== undefined) this.authMethods = authMethods;
+		this.signal = scope.signal;
+		this.onDispose = scope.onDispose.bind(scope);
+		this.provide = (name, value) => dependencies.provide(owner, scope, name, value);
+		this.use = (selection, setup) =>
+			dependencies.use(owner, selection, setup as Parameters<PluginDependencies['use']>[2]);
+	}
 }
 
 /** 一次实际激活，持有这次入口执行、绑定上下文和停用任务。 */
@@ -535,12 +576,22 @@ export class PluginRuntime implements PluginRuntimeApi {
 		const { id } = source;
 
 		const scope = new PluginScope((cause) => this.#reportFailure(id, 'PLUGIN_CLEANUP_FAILED', cause));
-		let prepared;
+		let owner: PluginDependencyOwner | undefined;
+		let context: PluginContextApi;
 		try {
-			prepared = this.#prepareContext(source, scope);
+			// 先注入宿主 API，再为 provide/use 登记插件身份。两者共享一次激活的作用域。
+			const app = this.#app.bind(id, scope);
+			const registered = (owner = this.#dependencies.register(source, scope));
+			const authMethods = source.authMethods
+				? this.#auth.bindMethods(id, scope, () =>
+						registered.state === 'running' ? registered.readiness : undefined,
+					)
+				: undefined;
+			context = new ActivationContext(app, registered, this.#dependencies, authMethods);
 		} catch (cause) {
 			// bind 中途失败时，先前登记的资源仍归这个实例统一回收。
 			const closing = scope.close();
+			if (owner) this.#dependencies.remove(owner);
 			record.failures.add(
 				cause instanceof CodedError && cause.code === 'PLUGIN_DEPENDENCY_CYCLE'
 					? 'PLUGIN_DEPENDENCY_CYCLE'
@@ -551,7 +602,6 @@ export class PluginRuntime implements PluginRuntimeApi {
 			await closing.catch((cleanup) => this.#reportFailure(id, 'PLUGIN_CLEANUP_FAILED', cleanup));
 			throw cause;
 		}
-		const { owner, context } = prepared;
 
 		// 超时限制宿主等待入口；在途代码依赖 scope.signal 协作取消。
 		const activation = pTimeout(
@@ -585,43 +635,6 @@ export class PluginRuntime implements PluginRuntimeApi {
 			}
 			throw cause;
 		}
-	}
-
-	#prepareContext(source: PluginRecord['source'], scope: PluginScope) {
-		const { id } = source;
-		// 先注入宿主 API，再为 provide/use 登记插件身份。两者共享一次激活的作用域。
-		const app = this.#app.bind(id, scope);
-		const owner = this.#dependencies.register(source, scope);
-		const context: PluginContextApi = {
-			app,
-
-			...(source.authMethods && {
-				authMethods: this.#auth.bindMethods(id, scope, () =>
-					owner.state === 'running' ? owner.readiness : undefined,
-				),
-			}),
-
-			self: {
-				id,
-				readiness: {
-					get value() {
-						return owner.readiness;
-					},
-
-					set: (update) => this.#dependencies.setReadiness(owner, update),
-				},
-			},
-
-			signal: scope.signal,
-
-			onDispose: (cleanup) => scope.onDispose(cleanup),
-
-			provide: (name: string, value: unknown) => this.#dependencies.provide(owner, scope, name, value),
-
-			use: (selection, setup) =>
-				this.#dependencies.use(owner, selection, setup as Parameters<PluginDependencies['use']>[2]),
-		};
-		return { owner, context };
 	}
 
 	async #activate(record: PluginRecord, context: PluginContextApi): Promise<PluginModuleApi> {

@@ -29,7 +29,8 @@ class SqliteExecutor implements IGenericSqlite<DatabaseSync> {
 	query(_isSelect: boolean, sql: string, parameters?: readonly unknown[]) {
 		using statement = this.#prepare(sql);
 		const args = (parameters ?? []) as readonly SQLInputValue[];
-		if (statement.columns().length > 0) return { rows: statement.all(...args) };
+		// Kysely 的普通 SELECT 始终返回列，可省去构造每列的元数据。
+		if (sql.startsWith('select ') || statement.columns().length > 0) return { rows: statement.all(...args) };
 		statement.setReadBigInts(true);
 		const { changes, lastInsertRowid } = statement.run(...args);
 		return { rows: [], numAffectedRows: BigInt(changes), insertId: BigInt(lastInsertRowid) };

@@ -10,6 +10,8 @@ import type { WindowApplication } from '../../window/browser/window-api.js';
 
 export { default as DesktopShell } from './DesktopShell.vue';
 
+export { default as DesktopTileCover } from './DesktopTileCover.vue';
+
 const TileSchema = z.strictObject({
 	key: z.string(),
 	label: z.string(),
@@ -27,7 +29,7 @@ const ProfileSchema = z.strictObject({
 	current: z.string(),
 });
 
-const DesktopLayoutSchema = z.object({ compact: ProfileSchema, wide: ProfileSchema });
+const DesktopLayoutSchema = z.record(LayoutProfileSchema, ProfileSchema);
 
 export type DesktopTile = z.infer<typeof TileSchema>;
 

@@ -110,7 +110,16 @@
 	let managedFocusId: string | undefined;
 	const managed = computed(() => installed?.find(({ pluginId }) => pluginId === managedId.value));
 	const managedStatus = computed(() => (managed.value ? installedStatus(managed.value) : 'unavailable'));
-	const managedEntries = computed(() => applications.filter(({ pluginId }) => pluginId === managedId.value));
+	const applicationsByPlugin = computed(() => {
+		const groups = new Map<string, (typeof applications)[number][]>();
+		for (const application of applications) {
+			const entries = groups.get(application.pluginId);
+			if (entries) entries.push(application);
+			else groups.set(application.pluginId, [application]);
+		}
+		return groups;
+	});
+	const managedEntries = computed(() => (managedId.value && applicationsByPlugin.value.get(managedId.value)) || []);
 	const managedName = computed(() =>
 		managed.value ? marketplaceInstalledName(managed.value, locale.value, managedEntries.value[0]?.label) : '',
 	);
@@ -159,7 +168,7 @@
 	const runtimeDependents = computed(() =>
 		(runtimeImpact.value?.dependents ?? []).map((id) => {
 			const item = installed?.find(({ pluginId }) => pluginId === id);
-			const application = applications.find(({ pluginId }) => pluginId === id);
+			const application = applicationsByPlugin.value.get(id)?.[0];
 			return { id, name: item ? marketplaceInstalledName(item, locale.value, application?.label) : id };
 		}),
 	);
@@ -232,7 +241,7 @@
 	const results = computed(() => {
 		const filter = query.value.trim().toLowerCase();
 		return installed?.flatMap((item) => {
-			const entries = applications.filter(({ pluginId }) => pluginId === item.pluginId);
+			const entries = applicationsByPlugin.value.get(item.pluginId) ?? [];
 			const name = marketplaceInstalledName(item, locale.value, entries[0]?.label);
 			const kind = t('marketplace.kind.' + (item.kind ?? 'unknown'));
 			return `${name} ${item.pluginId} ${kind}`.toLowerCase().includes(filter)
@@ -388,7 +397,7 @@
 		managedFocusId = undefined;
 		if (minimized || !managing.value || scope.signal.aborted) return;
 		const button = root.value?.querySelector<HTMLButtonElement>(
-			`[data-marketplace-plugin="${CSS.escape(id)}"] .ui-card__main`,
+			`[data-marketplace-plugin="${CSS.escape(id)}"] .installed-card__main`,
 		);
 		if (!button?.isConnected || button.disabled) return;
 		event.preventDefault();

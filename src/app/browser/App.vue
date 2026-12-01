@@ -11,7 +11,7 @@
 	import type { PluginRuntimeInfo } from '../../plugin/plugin-state-types.js';
 	import { UiSelect, UiTransition } from '../../ui/browser/ui-base-api.js';
 	import { provideUiMotion } from '../../ui/browser/ui-motion-api.js';
-	import { provideUiThemes } from '../../ui/browser/ui-theme-api.js';
+	import { provideUiThemes, UiThemes } from '../../ui/browser/ui-theme-api.js';
 	import AppStartup from './AppStartup.vue';
 
 	const props = defineProps<{
@@ -137,7 +137,9 @@
 
 		set: (themeId) => preferences.update({ themeId }),
 	});
-	const themes = provideUiThemes(document.documentElement, selectedTheme);
+	const themes = new UiThemes(document.documentElement, selectedTheme);
+	provideUiThemes(themes);
+	onScopeDispose(() => themes.close());
 	const registeredThemes = new Map<PluginThemeEntry, () => void>();
 
 	watch(
@@ -151,7 +153,7 @@
 			}
 			for (const entry of entries) {
 				if (!entry.lifetime.signal.aborted && !registeredThemes.has(entry))
-					registeredThemes.set(entry, themes.scope(entry.context.self.id).registerTheme(entry));
+					registeredThemes.set(entry, themes.registerTheme(entry.context.self.id, entry));
 			}
 		},
 		{ immediate: true },
@@ -207,14 +209,11 @@
 			@retry="reload"
 		/>
 	</UiTransition>
-	<AuthPage v-if="!signedIn && !checkingSession" :auth="auth" :contributions="contributions" @sign-in="prepareHome" />
-	<UiSelect
-		v-if="!signedIn && !checkingSession"
-		v-model="language"
-		class="app-language"
-		:options="languageOptions"
-		:aria-label="t('language')"
-	/>
+	<AuthPage v-if="!signedIn && !checkingSession" :auth="auth" :contributions="contributions" @sign-in="prepareHome">
+		<template #language>
+			<UiSelect v-model="language" class="app-language" :options="languageOptions" :aria-label="t('language')" />
+		</template>
+	</AuthPage>
 	<component
 		:is="desktop"
 		v-if="signedIn && !checkingSession && desktop"

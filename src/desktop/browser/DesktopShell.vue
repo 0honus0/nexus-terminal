@@ -19,7 +19,6 @@
 		type PluginContributionList,
 	} from '../../plugin/plugin-api.browser.js';
 	import {
-		UiActionCard,
 		UiButton,
 		UiContextMenu,
 		UiDialog,
@@ -27,11 +26,14 @@
 		UiListItem,
 		UiSelect,
 	} from '../../ui/browser/ui-components-api.js';
+	import { provideDismissLayers } from '../../ui/browser/ui-dismiss-layer-api.js';
 	import { useUiMotion } from '../../ui/browser/ui-motion-api.js';
 	import { WindowApi, WindowLayer } from '../../window/browser/window-api.js';
 	import type { DesktopApi, DesktopApplication, DesktopTile } from './desktop-api.js';
 	import DesktopGrid from './DesktopGrid.vue';
+	import DesktopTileCover from './DesktopTileCover.vue';
 	import DesktopDock from './DesktopDock.vue';
+	import { useDesktopHistory } from './desktop-history.js';
 	import { useDesktopNavigation } from './desktop-navigation.js';
 	import { useDesktopPreload } from './desktop-preload.js';
 
@@ -49,6 +51,17 @@
 	const { play } = useUiMotion();
 	const profile = computed(() => resolveLayoutProfile(width.value));
 	const windows = new WindowApi(log);
+	const dismissLayers = provideDismissLayers();
+	useDesktopHistory(() => [
+		...windows.items.value
+			.filter((item) => !item.minimized && !item.closing)
+			.sort((a, b) => a.stack - b.stack)
+			.map((item) => () => {
+				item.minimized = true;
+				return true;
+			}),
+		...dismissLayers.value,
+	]);
 	const editing = ref(false);
 	const adding = ref(false);
 	const gridFrame = ref<HTMLElement>();
@@ -234,15 +247,8 @@
 									"
 									@focusin="!editing && preloads.prepare(tile.key)"
 								>
-									<slot
-										v-if="!applications.get(tile.key)?.plugin && (tile.w > 1 || tile.h > 1)"
-										name="tile"
-										:application="applications.get(tile.key)!"
-										:size="{ columns: tile.w, rows: tile.h }"
-										:open="() => open(tile.key)"
-									/>
 									<PluginView
-										v-else-if="tileEntry(tile)"
+										v-if="tileEntry(tile)"
 										:key="tileEntry(tile)!.instance"
 										:entry="tileEntry(tile)!"
 										:log="log"
@@ -261,22 +267,22 @@
 											/>
 										</template>
 									</PluginView>
-									<UiActionCard
+									<slot
 										v-else
-										class="application-tile"
-										:style="{ '--app-accent': applications.get(tile.key)?.color }"
-										:label="applications.get(tile.key)!.label()"
-										:title="applications.get(tile.key)!.label()"
-										@click="(event: MouseEvent) => open(tile.key, event)"
+										name="tile"
+										:application="applications.get(tile.key)!"
+										:size="{ columns: tile.w, rows: tile.h }"
+										:open="(event?: MouseEvent) => open(tile.key, event)"
 									>
-										<span class="application-tile__icon"
-											><component
-												:is="applications.get(tile.key)?.icon ?? Package"
-												:size="30"
-												:stroke-width="1.7"
-										/></span>
-										<strong>{{ applications.get(tile.key)!.label() }}</strong>
-									</UiActionCard>
+										<DesktopTileCover
+											class="application-tile"
+											:size="{ columns: tile.w, rows: tile.h }"
+											:color="applications.get(tile.key)?.color"
+											:icon="applications.get(tile.key)?.icon"
+											:label="applications.get(tile.key)!.label()"
+											@open="(event) => open(tile.key, event)"
+										/>
+									</slot>
 								</div>
 							</UiContextMenu>
 							<section
@@ -529,80 +535,6 @@
 		width: 100%;
 		height: 100%;
 		container-type: size;
-	}
-	.application-tile:focus-visible {
-		--ui-action-card-radius: 19px;
-	}
-	.application-tile :deep(.ui-action-card__content) {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		justify-content: center;
-		gap: clamp(3px, 7cqmin, 8px);
-		padding: 4px;
-	}
-	.application-tile__icon {
-		display: grid;
-		place-items: center;
-		--_accent: var(--app-accent, var(--ui-primary));
-		width: clamp(26px, 54cqmin, 64px);
-		aspect-ratio: 1;
-		flex: none;
-		border-radius: clamp(9px, 18cqmin, 21px);
-		color: #fff;
-		background: linear-gradient(
-			145deg,
-			color-mix(in srgb, var(--_accent) 74%, #fff),
-			var(--_accent) 65%,
-			color-mix(in srgb, var(--_accent) 86%, #332350)
-		);
-		box-shadow:
-			inset 0 1px 1px #ffffff70,
-			inset 0 -1px 1px #0000000c,
-			0 6px 14px color-mix(in srgb, var(--_accent) 20%, transparent);
-		transition: filter var(--ui-motion-duration) ease;
-	}
-	.application-tile:hover .application-tile__icon {
-		filter: brightness(1.06);
-	}
-	[data-profile='compact'] .application-tile__icon {
-		width: clamp(26px, 54cqmin, 48px);
-		border-radius: clamp(9px, 18cqmin, 16px);
-	}
-	.application-tile__icon svg {
-		width: 48%;
-		height: 48%;
-	}
-	.application-tile strong {
-		max-width: 100%;
-		font-size: clamp(11px, 13cqi, 14px);
-		font-weight: 450;
-		text-align: center;
-		line-height: 1.3;
-		overflow-wrap: anywhere;
-		display: -webkit-box;
-		-webkit-box-orient: vertical;
-		-webkit-line-clamp: 2;
-		overflow: hidden;
-	}
-	[data-profile='compact'] .application-tile strong {
-		font-size: clamp(11px, 13cqi, 12px);
-	}
-	@container (max-height: 82px) {
-		.application-tile :deep(.ui-action-card__content) {
-			gap: 2px;
-			padding: 2px;
-		}
-		.application-tile__icon,
-		[data-profile='compact'] .application-tile__icon {
-			width: clamp(12px, 42cqh, 24px);
-			border-radius: 7px;
-		}
-	}
-	@container (max-height: 56px) {
-		.application-tile strong {
-			-webkit-line-clamp: 1;
-		}
 	}
 	.desktop-widget {
 		width: 100%;

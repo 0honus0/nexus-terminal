@@ -6,9 +6,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import session from 'express-session';
 import { App } from '../../../src/app/node/app.js';
 import { PluginTestHost } from './plugin-test-host.js';
 import { AuthStateSchema } from '../../../src/auth/auth-http-types.js';
+import { AuthSessionStore } from '../../../src/auth/node/auth-storage.js';
 
 function auth(origin: string, path: string, options: { cookie?: string; body?: unknown; method?: string } = {}) {
 	const headers: Record<string, string> = {};
@@ -68,6 +70,16 @@ test('单 owner 会话重启后可用，改密撤销旧会话，退出撤销当�
 		});
 		assert.equal(changed.status, 204);
 		const current = sessionCookie(changed);
+		const store = new AuthSessionStore(app.services.get('database'));
+		await assert.rejects(
+			new Promise<void>((resolve, reject) => {
+				store.set('late-request', { identityVersion: 1, cookie: new session.Cookie() }, (cause) => {
+					if (cause) reject(cause);
+					else resolve();
+				});
+			}),
+			{ code: 'AUTH_SESSION_EXPIRED' },
+		);
 		for (const cookie of [old, other]) {
 			assert.equal((await (await auth(origin, 'state', { cookie })).json()).account, null);
 		}

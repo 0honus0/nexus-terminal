@@ -46,6 +46,11 @@ test('状态 WS 按主题同步插件、设置及插件自有状态', { timeout:
 		await host.initialize();
 		const origin = host.services.get('http').origin;
 		const url = origin.replace('http:', 'ws:') + '/api/state/ws';
+		const quietTopic = { name: 'test.quiet' };
+		const initial = { a: 1, b: { c: 2 } };
+		const quiet = host.services.get('state').register({ ...quietTopic, schema: z.json(), initial });
+		quiet.publish({ b: { c: 2 }, a: 1 });
+		quiet.publish({ ...initial, a: 2 });
 		const initialized = await fetch(`${origin}/api/auth/initialize`, {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
@@ -71,6 +76,11 @@ test('状态 WS 按主题同步插件、设置及插件自有状态', { timeout:
 		}
 
 		const { socket, messages } = await connect(url, cookie);
+		send(socket, { type: 'subscribe', topic: quietTopic });
+		const quietSnapshot = await nextFrame(messages);
+		assert.equal(quietSnapshot.type, 'snapshot');
+		assert.equal(quietSnapshot.revision, 1);
+		assert.deepEqual(quietSnapshot.state, { ...initial, a: 2 });
 		send(socket, { type: 'subscribe', topic: PluginRuntimeStateTopic });
 		const firstRuntime = await nextFrame(messages);
 		assert.equal(firstRuntime.type, 'snapshot');

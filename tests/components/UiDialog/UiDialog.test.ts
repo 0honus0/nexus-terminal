@@ -37,6 +37,16 @@ function dialog() {
 	return document.querySelector<HTMLElement>('[data-ui="dialog"]')!;
 }
 
+it('links the dialog to its description only while one is present', async () => {
+	const wrapper = await render();
+	expect(dialog().hasAttribute('aria-describedby')).toBe(false);
+	await wrapper.setProps({ description: 'Repository settings' });
+	const id = dialog().getAttribute('aria-describedby');
+	expect(document.getElementById(id!)?.textContent).toBe('Repository settings');
+	await wrapper.setProps({ description: undefined });
+	expect(dialog().hasAttribute('aria-describedby')).toBe(false);
+});
+
 it('keeps the close control in place and rejects user dismissal until work settles', async () => {
 	const wrapper = await render({ closeDisabled: true });
 	const button = dialog().querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
@@ -155,8 +165,12 @@ it('resizes by keyboard, restores local geometry after remount and isolates layo
 	expect(dialog().style.width).toBe('576px');
 });
 
-it('reports invalid storage and still opens and resizes without persistence', async () => {
-	localStorage.setItem('nexus.ui.dialog.invalid-test', '{invalid');
+it.each([
+	'{invalid',
+	JSON.stringify({ medium: { x: 30, y: 60, width: 500, height: 400 } }),
+	JSON.stringify({ wide: { x: 30, y: 60, width: 500, height: 400, extra: true } }),
+])('reports invalid storage and still opens and resizes with default geometry (%s)', async (stored) => {
+	localStorage.setItem('nexus.ui.dialog.invalid-test', stored);
 	const wrapper = await render({ resizable: true, persistenceKey: 'invalid-test' });
 	expect(wrapper.emitted('storageError')).toHaveLength(1);
 	expect(dialog().style.width).toBe('');

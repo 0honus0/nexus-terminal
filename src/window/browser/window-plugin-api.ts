@@ -81,13 +81,26 @@ export class WindowLauncher {
 		};
 	}
 
-	bind(pluginId: string, { signal }: PluginScopeApi): PluginWindowLauncherApi {
-		return Object.freeze<PluginWindowLauncherApi>({
-			open: (applicationId) => {
-				signal.throwIfAborted();
-				if (!this.#open?.(`${pluginId}:applications:${applicationId}`))
-					throw new CodedError('PLUGIN_APPLICATION_UNAVAILABLE');
-			},
-		});
+	bind(pluginId: string, scope: PluginScopeApi): PluginWindowLauncherApi {
+		return new PluginWindowLauncher(pluginId, scope.signal, (key) => this.#open?.(key) ?? false);
 	}
+}
+
+class PluginWindowLauncher implements PluginWindowLauncherApi {
+	readonly #pluginId: string;
+	readonly #signal: AbortSignal;
+	readonly #open: (key: string) => boolean;
+
+	constructor(pluginId: string, signal: AbortSignal, open: (key: string) => boolean) {
+		this.#pluginId = pluginId;
+		this.#signal = signal;
+		this.#open = open;
+		Object.freeze(this);
+	}
+
+	readonly open = (applicationId: string): void => {
+		this.#signal.throwIfAborted();
+		if (!this.#open(`${this.#pluginId}:applications:${applicationId}`))
+			throw new CodedError('PLUGIN_APPLICATION_UNAVAILABLE');
+	};
 }

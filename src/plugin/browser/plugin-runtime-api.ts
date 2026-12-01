@@ -1,10 +1,14 @@
 import { alg } from '@dagrejs/graphlib';
 import pTimeout from 'p-timeout';
 import { shallowRef } from 'vue';
+import { PluginHttpClient } from '../../http/browser/http-plugin-client-api.js';
 import type { LogApi } from '../../log/browser/log-api.js';
+import { PluginStateClient, type StateClientSource } from '../../state/browser/state-plugin-client-api.js';
+import { PluginTasks } from '../../task/browser/task-plugin-api.js';
 import { CodedError } from '../../utils/error.js';
+import type { WindowLauncher } from '../../window/browser/window-plugin-api.js';
+import { PluginWsClient } from '../../ws/browser/ws-plugin-client-api.js';
 import type { PluginAppApi, PluginBackendState, PluginContextApi, PluginModuleApi } from '../plugin-api.browser.js';
-import type { PluginAppService } from '../plugin-app.js';
 import {
 	buildPluginDependencyGraph,
 	PluginDependencies,
@@ -29,8 +33,11 @@ export interface BrowserPluginTarget extends PluginIdentity {
 }
 
 interface PluginRuntimeOptions {
-	readonly app: Pick<PluginAppService<PluginAppApi>, 'bind'>;
-	readonly services: { readonly log: Pick<LogApi, 'report'> };
+	readonly services: {
+		readonly log: Pick<LogApi, 'bind' | 'report'>;
+		readonly state: StateClientSource;
+		readonly windows: Pick<WindowLauncher, 'bind'>;
+	};
 }
 
 interface Instance {
@@ -56,8 +63,6 @@ interface TargetPlan {
 }
 
 const activationTimeout = 15_000;
-
-const pendingReadiness = Object.freeze({ state: 'pending' } as const);
 
 const emptyTargets = { byId: new Map(), order: [], cyclic: new Set() } satisfies TargetPlan;
 
@@ -90,8 +95,7 @@ function planTargets(byId: ReadonlyMap<string, BrowserPluginTarget>): TargetPlan
 
 /** 管理当前浏览器的插件实例、依赖服务和组件贡献。 */
 export class PluginRuntime {
-	readonly #app: PluginRuntimeOptions['app'];
-	readonly #log: PluginRuntimeOptions['services']['log'];
+	readonly #services: PluginRuntimeOptions['services'];
 	readonly #records = new Map<string, PluginRecord>();
 	readonly #contributions = new PluginContributionRegistry();
 	readonly #dependencies: PluginDependencies;
@@ -99,13 +103,12 @@ export class PluginRuntime {
 	#queue: Promise<unknown> = Promise.resolve();
 	#closing: Promise<void> | undefined;
 
-	constructor({ app, services: { log } }: PluginRuntimeOptions) {
-		this.#app = app;
-		this.#log = log;
+	constructor({ services }: PluginRuntimeOptions) {
+		this.#services = { ...services };
 		this.#dependencies = new PluginDependencies(
 			(id, code) => this.#report(code, id),
 			() => {},
-			(report) => new BrowserPluginScope(report),
+			BrowserPluginScope,
 		);
 	}
 
@@ -198,16 +201,29 @@ export class PluginRuntime {
 	}
 
 	#start(target: BrowserPluginTarget): PluginRecord {
+		const { id } = target;
 		const record: PluginRecord = { target };
-		this.#records.set(target.id, record);
-		const scope = new BrowserPluginScope(() => this.#report('PLUGIN_CLEANUP_FAILED', target.id));
-		const views = new PluginScope(() => this.#report('PLUGIN_VIEW_CLEANUP_FAILED', target.id));
+		this.#records.set(id, record);
+		const scope = new BrowserPluginScope(() => this.#report('PLUGIN_CLEANUP_FAILED', id));
+		const views = new PluginScope(() => this.#report('PLUGIN_VIEW_CLEANUP_FAILED', id));
 		const batch = new PluginContributionBatch();
 
-		const backend = () => this.#targets.value.byId.get(target.id)?.backend ?? null;
+		const backend = () => this.#targets.value.byId.get(id)?.backend ?? null;
 
 		try {
-			const app = this.#app.bind(target.id, scope);
+			const { log, state, windows } = this.#services;
+			const http = new PluginHttpClient(id, scope.signal);
+			const pluginLog = log.bind(id, scope);
+			scope.signal.throwIfAborted();
+			const app: PluginAppApi = {
+				http,
+				log: pluginLog,
+				state: new PluginStateClient(id, scope, state, log),
+				tasks: new PluginTasks(id, scope, log),
+				ws: new PluginWsClient(id, scope),
+				windows: windows.bind(id, scope),
+			};
+			scope.signal.throwIfAborted();
 			this.#assertOpen();
 			const owner = this.#dependencies.register(target, scope, () => {
 				const state = backend();
@@ -219,7 +235,7 @@ export class PluginRuntime {
 				app,
 				signal: scope.signal,
 				self: {
-					id: target.id,
+					id,
 
 					get backend() {
 						scope.signal.throwIfAborted();
@@ -257,8 +273,8 @@ export class PluginRuntime {
 			record.activation = Promise.resolve().then(() => this.#activate(record, instance, batch));
 		} catch {
 			record.failure = 'PLUGIN_START_FAILED';
-			this.#report(record.failure, target.id);
-			record.activation = scope.close().catch(() => this.#report('PLUGIN_CLEANUP_FAILED', target.id));
+			this.#report(record.failure, id);
+			record.activation = scope.close().catch(() => this.#report('PLUGIN_CLEANUP_FAILED', id));
 		}
 		return record;
 	}
@@ -361,6 +377,6 @@ export class PluginRuntime {
 	}
 
 	#report(code: string, pluginId: string): void {
-		this.#log.report({ source: 'plugin.runtime', level: 'error', code, pluginId });
+		this.#services.log.report({ source: 'plugin.runtime', level: 'error', code, pluginId });
 	}
 }

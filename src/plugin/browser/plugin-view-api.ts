@@ -1,6 +1,6 @@
 import { createHooks } from 'hookable';
 import pTimeout from 'p-timeout';
-import { defineComponent, h, onBeforeUnmount, onErrorCaptured, ref, type PropType } from 'vue';
+import { defineComponent, h, onBeforeUnmount, onErrorCaptured, readonly, ref, type PropType } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { LogApi } from '../../log/browser/log-api.js';
 import { PluginScope, type PluginScopeApi } from '../plugin-api.js';
@@ -28,6 +28,8 @@ export class PluginViewScope implements PluginViewApi {
 	readonly #onClosed: (forced: boolean) => void;
 	#untrack: (() => void) | undefined;
 	#checking: Promise<boolean> | undefined;
+	readonly #pending = ref(false);
+	readonly closePending = readonly(this.#pending);
 	#closing: Promise<void> | undefined;
 	#revision = 0;
 
@@ -40,13 +42,7 @@ export class PluginViewScope implements PluginViewApi {
 				pluginId: entry.context.self.id,
 			});
 		});
-		const { signal } = this.#scope;
-		this.api = Object.freeze({
-			signal,
-			onDispose: this.onDispose.bind(this),
-			onBeforeClose: this.onBeforeClose.bind(this),
-			requestClose: this.requestClose.bind(this),
-		});
+		this.api = new PluginViewHandle(this);
 		this.#onClosed = onClosed;
 		this.#untrack = entry.lifetime.onDispose(() => this.close());
 		if (entry.lifetime.signal.aborted) this.#scope.abort();
@@ -75,9 +71,15 @@ export class PluginViewScope implements PluginViewApi {
 
 	requestClose(): Promise<boolean> {
 		if (this.signal.aborted) return Promise.resolve(true);
-		return (this.#checking ??= Promise.resolve()
+		if (this.#checking) return this.#checking;
+		this.#checking = Promise.resolve()
 			.then(() => this.#check())
-			.finally(() => (this.#checking = undefined)));
+			.finally(() => {
+				this.#checking = undefined;
+				this.#pending.value = false;
+			});
+		this.#pending.value = true;
+		return this.#checking;
 	}
 
 	async #check(): Promise<boolean> {
@@ -115,6 +117,22 @@ export class PluginViewScope implements PluginViewApi {
 		this.#hooks.removeAllHooks();
 		this.#onClosed(forced);
 		return closing;
+	}
+}
+
+/** 插件视图只能请求关闭；作用域和强制关闭权限由宿主持有。 */
+class PluginViewHandle implements PluginViewApi {
+	readonly signal: AbortSignal;
+	readonly onDispose: PluginViewApi['onDispose'];
+	readonly onBeforeClose: PluginViewApi['onBeforeClose'];
+	readonly requestClose: PluginViewApi['requestClose'];
+
+	constructor(view: PluginViewScope) {
+		this.signal = view.signal;
+		this.onDispose = view.onDispose.bind(view);
+		this.onBeforeClose = view.onBeforeClose.bind(view);
+		this.requestClose = view.requestClose.bind(view);
+		Object.freeze(this);
 	}
 }
 

@@ -1,5 +1,4 @@
 import type { z } from 'zod';
-import type { PluginScopeApi } from '../../plugin/plugin-api.js';
 import { CodedError } from '../../utils/error.js';
 import { HttpProblemSchema } from '../http-problem-http-types.js';
 
@@ -30,44 +29,51 @@ export interface PluginHttpClientApi {
 	json<Schema extends z.ZodType>(path: string, schema: Schema, options?: RequestInit): Promise<z.output<Schema>>;
 }
 
-export class HttpClientService {
-	bind(ownerId: string, { signal }: PluginScopeApi): PluginHttpClientApi {
-		const url = (path: string) => pluginEndpoint(ownerId, path).href;
+export class PluginHttpClient implements PluginHttpClientApi {
+	readonly #ownerId: string;
+	readonly #signal: AbortSignal;
 
-		async function request(path: string, options?: RequestInit): Promise<Response> {
-			const active = options?.signal ? AbortSignal.any([signal, options.signal]) : signal;
-			active.throwIfAborted();
-			const response = await fetch(url(path), {
-				...options,
-				credentials: 'same-origin',
-				redirect: 'error',
-				signal: active,
-			});
-			if (active.aborted) {
-				// A response that arrives after cancellation must not retain an unread body.
-				void response.body?.cancel().catch(() => undefined);
-				active.throwIfAborted();
-			}
-			return response;
-		}
-
-		return Object.freeze<PluginHttpClientApi>({
-			url,
-			request,
-
-			async json(path, schema, options) {
-				const response = await request(path, options);
-				if (!response.ok) {
-					const problem = HttpProblemSchema.safeParse(await response.json().catch(() => undefined));
-					signal.throwIfAborted();
-					options?.signal?.throwIfAborted();
-					throw new PluginHttpError(response.status, problem.data?.code ?? 'PLUGIN_HTTP_REQUEST_FAILED');
-				}
-				const body: unknown = response.status === 204 ? undefined : await response.json();
-				signal.throwIfAborted();
-				options?.signal?.throwIfAborted();
-				return schema.parse(body);
-			},
-		});
+	constructor(ownerId: string, signal: AbortSignal) {
+		this.#ownerId = ownerId;
+		this.#signal = signal;
+		Object.freeze(this);
 	}
+
+	readonly url = (path: string): string => pluginEndpoint(this.#ownerId, path).href;
+
+	readonly request = async (path: string, options?: RequestInit): Promise<Response> => {
+		const signal = this.#signal;
+		const active = options?.signal ? AbortSignal.any([signal, options.signal]) : signal;
+		active.throwIfAborted();
+		const response = await fetch(this.url(path), {
+			...options,
+			credentials: 'same-origin',
+			redirect: 'error',
+			signal: active,
+		});
+		if (active.aborted) {
+			// A response that arrives after cancellation must not retain an unread body.
+			void response.body?.cancel().catch(() => undefined);
+			active.throwIfAborted();
+		}
+		return response;
+	};
+
+	readonly json = async <Schema extends z.ZodType>(
+		path: string,
+		schema: Schema,
+		options?: RequestInit,
+	): Promise<z.output<Schema>> => {
+		const response = await this.request(path, options);
+		if (!response.ok) {
+			const problem = HttpProblemSchema.safeParse(await response.json().catch(() => undefined));
+			this.#signal.throwIfAborted();
+			options?.signal?.throwIfAborted();
+			throw new PluginHttpError(response.status, problem.data?.code ?? 'PLUGIN_HTTP_REQUEST_FAILED');
+		}
+		const body: unknown = response.status === 204 ? undefined : await response.json();
+		this.#signal.throwIfAborted();
+		options?.signal?.throwIfAborted();
+		return schema.parse(body);
+	};
 }

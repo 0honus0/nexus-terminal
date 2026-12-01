@@ -32,6 +32,11 @@ export const migrations: MigrationProvider = {
 						.addColumn('revision', 'integer', (column) => column.notNull())
 						.addColumn('value', 'text', (column) => column.notNull())
 						.execute();
+					await db
+						.$extendTables<Tables>()
+						.insertInto(settingsTable)
+						.values({ id: owner, revision: 0, value: JSON.stringify(defaultSettings) })
+						.execute();
 				},
 			},
 		};
@@ -43,17 +48,6 @@ export class SettingsStorage {
 
 	constructor(database: PluginDatabaseApi) {
 		this.#database = database;
-	}
-
-	async initialize(): Promise<void> {
-		await this.#database.withClient((client) =>
-			client
-				.$extendTables<Tables>()
-				.insertInto(settingsTable)
-				.values({ id: owner, revision: 0, value: JSON.stringify(defaultSettings) })
-				.onConflict((conflict) => conflict.column('id').doNothing())
-				.execute(),
-		);
 	}
 
 	read(): Promise<SettingsSnapshot> {
@@ -68,17 +62,22 @@ export class SettingsStorage {
 				.transaction()
 				.execute(async (db) => {
 					const stored = await this.#read(db);
-					if ((onlyInitial && stored.revision !== 0) || !Object.keys(input).length) return stored;
+					const patch = Object.entries(input);
+					if (!patch.length) return stored;
+					if (
+						stored.revision !== 0 &&
+						(onlyInitial ||
+							patch.every(
+								([key, value]) => stored.preferences[key as keyof SettingsPreferences] === value,
+							))
+					)
+						return stored;
 
 					const revision = stored.revision + 1;
 					const preferences = { ...stored.preferences, ...input };
 					const value = JSON.stringify(preferences);
 					signal.throwIfAborted();
-					await db
-						.insertInto(settingsTable)
-						.values({ id: owner, revision, value })
-						.onConflict((conflict) => conflict.column('id').doUpdateSet({ revision, value }))
-						.execute();
+					await db.updateTable(settingsTable).set({ revision, value }).where('id', '=', owner).execute();
 					return { revision, preferences };
 				}),
 		);
@@ -101,8 +100,7 @@ export class SettingsStorage {
 			.selectFrom(settingsTable)
 			.select(['revision', 'value'])
 			.where('id', '=', owner)
-			.executeTakeFirst();
-		if (!row) return { revision: 0, preferences: defaultSettings };
+			.executeTakeFirstOrThrow();
 		return SettingsSnapshotSchema.parse({ revision: row.revision, preferences: JSON.parse(row.value) });
 	}
 }

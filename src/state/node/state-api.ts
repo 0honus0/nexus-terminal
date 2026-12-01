@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { addAbortListener } from 'node:events';
+import { isDeepStrictEqual } from 'node:util';
 import jsonPatch, { type Operation } from 'fast-json-patch';
 import type { WebSocket } from 'ws';
 import type { z } from 'zod';
@@ -29,7 +30,6 @@ export type { StatePublisherApi, StateRegistration } from './state-plugin-api.js
 interface RegisteredTopic {
 	readonly topic: StateTopic;
 	readonly instanceId: string;
-	readonly signal: AbortSignal;
 	readonly subscribers: Set<StateConnection>;
 	state: StateValue;
 	revision: number;
@@ -67,6 +67,25 @@ function diff(previous: StateValue, current: StateValue): Operation[] {
 		if (!changes.some(({ path }) => /\/(?:__proto__|constructor\/prototype)(?:\/|$)/u.test(path))) return changes;
 	}
 	return [{ op: 'replace', path: '', value: current }];
+}
+
+class TopicPublisher<Schema extends z.ZodType> implements StatePublisherApi<z.input<Schema>> {
+	readonly #schema: Schema;
+	readonly #signal: AbortSignal;
+	readonly #commit: (state: StateValue) => void;
+
+	constructor(schema: Schema, signal: AbortSignal, commit: (state: StateValue) => void) {
+		this.#schema = schema;
+		this.#signal = signal;
+		this.#commit = commit;
+	}
+
+	readonly publish = (value: z.input<Schema>): void => {
+		this.#signal.throwIfAborted();
+		const state = toStateValue(this.#schema.parse(value));
+		this.#signal.throwIfAborted();
+		this.#commit(state);
+	};
 }
 
 /** 在已登录连接上按主题同步快照和 RFC 6902 增量。 */
@@ -122,21 +141,13 @@ export class StateApi {
 		const entry: RegisteredTopic = {
 			topic,
 			instanceId: randomUUID(),
-			signal,
 			subscribers: new Set(),
 			state: initialState,
 			revision: 0,
 		};
 		this.#topics.set(key, entry);
 		addAbortListener(signal, () => this.#revoke(key, entry));
-		return {
-			publish: (value) => {
-				entry.signal.throwIfAborted();
-				const state = toStateValue(schema.parse(value));
-				entry.signal.throwIfAborted();
-				this.#publish(entry, state);
-			},
-		};
+		return new TopicPublisher(schema, signal, (state) => this.#publish(entry, state));
 	}
 
 	#revoke(key: string, entry: RegisteredTopic): void {
@@ -210,10 +221,11 @@ export class StateApi {
 	}
 
 	#publish(entry: RegisteredTopic, state: StateValue): void {
-		const changes = diff(entry.state, state);
-		if (!changes.length) return;
+		const changes = entry.subscribers.size ? diff(entry.state, state) : undefined;
+		if (changes ? !changes.length : isDeepStrictEqual(entry.state, state)) return;
 		const baseRevision = entry.revision++;
 		entry.state = state;
+		if (!changes) return;
 		const message: StateMessage = {
 			type: 'patch',
 			topic: entry.topic,

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { computed, nextTick, ref, watch } from 'vue';
+	import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 	import { useEventListener, useMediaQuery, usePointerSwipe, useResizeObserver } from '@vueuse/core';
 	import { CircleCheck, CircleAlert, Info, X, ChevronUp, ChevronDown } from '@lucide/vue';
 	import { ToastProvider, ToastRoot, ToastDescription, ToastClose, ToastViewport, VisuallyHidden } from 'reka-ui';
@@ -19,11 +19,17 @@
 	const icons = { info: Info, success: CircleCheck, warning: CircleAlert, error: CircleAlert };
 	const activeIndex = computed(() => props.items.findIndex((item) => item.id === activeId.value));
 	const active = computed(() => props.items[activeIndex.value]);
-	const position = computed(() => props.items.length - activeIndex.value);
+	const presentation = computed(() => {
+		const item = active.value;
+		return item && { item, position: props.items.length - activeIndex.value, total: props.items.length };
+	});
+	const shown = shallowRef<typeof presentation.value>();
 	const { play } = useUiMotion();
 	let dragging = false;
 	let dragId: string | number | undefined;
 	let transitionDirection = 0;
+	let leaving = false;
+	let restoreFocus = false;
 
 	let stopAnimation = () => {};
 
@@ -38,7 +44,7 @@
 	}
 
 	useResizeObserver(message, measureText);
-	watch([() => active.value?.message, expanded], () => nextTick(measureText));
+	watch([() => shown.value?.item.message, expanded], () => nextTick(measureText));
 
 	watch(
 		() => props.items.map((item) => item.id),
@@ -56,17 +62,63 @@
 		{ immediate: true, flush: 'sync' },
 	);
 
-	watch(activeId, async () => {
-		stopAnimation();
-		dragging = false;
-		expanded.value = false;
-		truncated.value = false;
-		await nextTick();
-		measureText();
-	});
+	function show(next: typeof presentation.value) {
+		if (shown.value?.item.id !== next?.item.id) {
+			dragging = false;
+			expanded.value = false;
+			truncated.value = false;
+		}
+		if (!next) restoreFocus = false;
+		shown.value = next;
+	}
 
-	function enterToast(target: Element, done: () => void) {
-		const element = target as HTMLElement;
+	function focusCard(element: HTMLElement) {
+		const { activeElement, body } = element.ownerDocument;
+		if (restoreFocus && activeElement === body) element.focus({ preventScroll: true });
+		restoreFocus = false;
+	}
+
+	// Reka renders the announcement and teleports the card separately.
+	// Keep the outgoing card mounted until Motion finishes on the actual list item.
+	watch(
+		presentation,
+		(next) => {
+			if (leaving) return;
+			const element = card.value;
+			const previousId = shown.value?.item.id;
+			if (!element || previousId === next?.item.id) {
+				show(next);
+				return;
+			}
+			leaving = true;
+			restoreFocus = element.contains(element.ownerDocument.activeElement);
+			element.inert = true;
+			stopAnimation();
+			leaveToast(element, () => {
+				leaving = false;
+				const current = presentation.value;
+				show(current);
+				if (previousId === current?.item.id) {
+					element.inert = false;
+					focusCard(element);
+				}
+			});
+		},
+		{ immediate: true },
+	);
+
+	watch(
+		card,
+		(element) => {
+			if (!element) return;
+			focusCard(element);
+			enterToast(element);
+			measureText();
+		},
+		{ flush: 'post' },
+	);
+
+	function enterToast(element: HTMLElement) {
 		const direction = transitionDirection;
 		transitionDirection = 0;
 		stopAnimation =
@@ -83,8 +135,6 @@
 							{ opacity: 1, transform: 'translateY(0) scale(1)' },
 						],
 						320,
-						done,
-						[0.22, 1, 0.36, 1],
 					)
 				: play(
 						element,
@@ -93,13 +143,10 @@
 							{ opacity: 1, transform: 'translateY(0) scale(1)' },
 						],
 						200,
-						done,
-						[0.22, 1, 0.36, 1],
 					);
 	}
 
-	function leaveToast(target: Element, done: () => void) {
-		const element = target as HTMLElement;
+	function leaveToast(element: HTMLElement, done: () => void) {
 		const direction = transitionDirection;
 		play(
 			element,
@@ -121,18 +168,14 @@
 	function select(direction: number) {
 		if (props.items.length < 2) return;
 		const index = (activeIndex.value + direction + props.items.length) % props.items.length;
-		const focused = card.value?.contains(document.activeElement);
 		transitionDirection = direction;
 		activeId.value = props.items[index]!.id;
-		if (focused) void nextTick(() => card.value?.focus({ preventScroll: true }));
 	}
 
 	function dismiss() {
 		if (!active.value) return;
-		const focused = card.value?.contains(document.activeElement);
 		transitionDirection = 0;
 		emit('dismiss', active.value.id);
-		if (focused && props.items.length) void nextTick(() => card.value?.focus({ preventScroll: true }));
 	}
 
 	function toggleExpanded(event: MouseEvent) {
@@ -238,60 +281,58 @@
 
 <template>
 	<ToastProvider :duration="expanded ? Infinity : duration" :label="label" disable-swipe>
-		<Transition mode="out-in" appear :css="false" @enter="enterToast" @leave="leaveToast">
-			<ToastRoot
-				v-if="active"
-				:key="active.id"
-				as-child
-				:open="true"
-				@update:open="
-					(open) => {
-						if (!open) dismiss();
-					}
-				"
+		<ToastRoot
+			v-if="shown"
+			:key="shown.item.id"
+			as-child
+			:open="true"
+			@update:open="
+				(open) => {
+					if (!open && !leaving) dismiss();
+				}
+			"
+		>
+			<li
+				ref="card"
+				class="ui-toast"
+				data-ui="toast"
+				:data-tone="shown.item.tone"
+				:data-expanded="expanded || undefined"
+				@keydown="keyboard"
 			>
-				<li
-					ref="card"
-					class="ui-toast"
-					data-ui="toast"
-					:data-tone="active.tone"
-					:data-expanded="expanded || undefined"
-					@keydown="keyboard"
-				>
-					<div class="ui-toast__icon">
-						<component :is="icons[active.tone]" :size="17" aria-hidden="true" />
-					</div>
-					<div class="ui-toast__content">
-						<ToastDescription as-child
-							><p ref="message" class="ui-toast__message" :class="{ 'is-expanded': expanded }">
-								{{ active.message }}
-							</p></ToastDescription
+				<div class="ui-toast__icon">
+					<component :is="icons[shown.item.tone]" :size="17" aria-hidden="true" />
+				</div>
+				<div class="ui-toast__content">
+					<ToastDescription as-child
+						><p ref="message" class="ui-toast__message" :class="{ 'is-expanded': expanded }">
+							{{ shown.item.message }}
+						</p></ToastDescription
+					>
+					<div v-if="truncated || expanded" class="ui-toast__footer">
+						<button
+							class="ui-toast__expand"
+							type="button"
+							:aria-expanded="expanded"
+							@click="toggleExpanded"
 						>
-						<div v-if="truncated || expanded" class="ui-toast__footer">
-							<button
-								class="ui-toast__expand"
-								type="button"
-								:aria-expanded="expanded"
-								@click="toggleExpanded"
-							>
-								{{ expanded ? collapseLabel : expandLabel }}
-								<ChevronUp v-if="expanded" :size="12" aria-hidden="true" />
-								<ChevronDown v-else :size="12" aria-hidden="true" />
-							</button>
-						</div>
+							{{ expanded ? collapseLabel : expandLabel }}
+							<ChevronUp v-if="expanded" :size="12" aria-hidden="true" />
+							<ChevronDown v-else :size="12" aria-hidden="true" />
+						</button>
 					</div>
-					<div class="ui-toast__controls">
-						<ToastClose class="ui-toast__close" :aria-label="closeLabel"
-							><X :size="14" aria-hidden="true"
-						/></ToastClose>
-						<span v-if="items.length > 1" class="ui-toast__page">
-							<VisuallyHidden>{{ positionLabel(position, items.length) }}</VisuallyHidden>
-							<span aria-hidden="true">{{ position }}/{{ items.length }}</span>
-						</span>
-					</div>
-				</li>
-			</ToastRoot>
-		</Transition>
+				</div>
+				<div class="ui-toast__controls">
+					<ToastClose class="ui-toast__close" :aria-label="closeLabel"
+						><X :size="14" aria-hidden="true"
+					/></ToastClose>
+					<span v-if="shown.total > 1" class="ui-toast__page">
+						<VisuallyHidden>{{ positionLabel(shown.position, shown.total) }}</VisuallyHidden>
+						<span aria-hidden="true">{{ shown.position }}/{{ shown.total }}</span>
+					</span>
+				</div>
+			</li>
+		</ToastRoot>
 		<ToastViewport
 			v-bind="$attrs"
 			class="ui-toast-stack"

@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { sql } from 'kysely';
+import { LRUCache } from 'lru-cache';
 import type { MigrationProvider } from 'kysely/migration';
 import type { PluginDatabaseApi } from '../../database/node/database-plugin-api.js';
 import {
@@ -45,10 +47,14 @@ export interface InstalledPlugin extends InstalledPluginTarget {
 	readonly enabled: boolean;
 }
 
+export type MarketplacePackageChange =
+	| { target: InstalledPluginTarget; source: MarketplaceRepositorySource; enabled: boolean }
+	| { pluginId: string; enabled: boolean };
+
 export const marketplaceMigrations: MigrationProvider = {
 	async getMigrations() {
 		return {
-			'001_plugins': {
+			'001_marketplace': {
 				async up(db) {
 					await db.schema
 						.createTable(table)
@@ -57,12 +63,12 @@ export const marketplaceMigrations: MigrationProvider = {
 						.addColumn('directory', 'text', (column) => column.notNull())
 						.addColumn('source', 'text', (column) => column.notNull())
 						.addColumn('repositoryId', 'text')
-						.addColumn('enabled', 'integer', (column) => column.notNull().defaultTo(0))
+						.addColumn('enabled', 'integer', (column) => column.notNull())
+						.addCheckConstraint(
+							'plugin_source',
+							sql`(source = 'local' and repositoryId is null) or (source = 'repository' and repositoryId is not null)`,
+						)
 						.execute();
-				},
-			},
-			'002_repositories': {
-				async up(db) {
 					await db.schema
 						.createTable(repositories)
 						.addColumn('id', 'text', (column) => column.primaryKey())
@@ -70,34 +76,18 @@ export const marketplaceMigrations: MigrationProvider = {
 						.addColumn('label', 'text', (column) => column.notNull())
 						.addColumn('catalogJson', 'text', (column) => column.notNull())
 						.execute();
-				},
-			},
-			'003_managed_packages': {
-				async up(db) {
-					// Installations that already ran the original 001 step still need this column.
-					const installed = (await db.introspection.getTables()).find(({ name }) => name === table);
-					if (!installed?.columns.some(({ name }) => name === 'repositoryId'))
-						await db.schema.alterTable(table).addColumn('repositoryId', 'text').execute();
 					await db.schema
 						.createTable(retained)
 						.addColumn('pluginId', 'text', (column) => column.primaryKey())
 						.addColumn('version', 'text', (column) => column.notNull())
 						.execute();
-				},
-			},
-			'004_install_attempts': {
-				async up(db) {
 					await db.schema
 						.createTable(attempts)
 						.addColumn('pluginId', 'text', (column) => column.primaryKey())
 						.addColumn('target', 'text', (column) => column.notNull())
 						.addColumn('state', 'text', (column) => column.notNull())
 						.execute();
-				},
-			},
-			'005_official_repository': {
-				async up(db) {
-					// 只登记一次。保留现有同地址仓库的 ID 和缓存，用户删除后也不在重启时重新插入。
+					// 只在初始化新市场时登记，保留用户后续删除仓库的选择。
 					await db
 						.$extendTables<MarketplaceTables>()
 						.insertInto(repositories)
@@ -107,7 +97,6 @@ export const marketplaceMigrations: MigrationProvider = {
 							label: 'Nexus Terminal',
 							catalogJson: '[]',
 						})
-						.onConflict((conflict) => conflict.column('url').doNothing())
 						.execute();
 				},
 			},
@@ -119,8 +108,16 @@ function decode(row: MarketplaceTables[typeof table]): InstalledPlugin {
 	return { ...row, enabled: row.enabled === 1 };
 }
 
+type CachedCatalog = { json: string; catalog: RepositoryCatalog };
+
 /** 保存安装记录、启用意图，以及每个仓库的最近一次有效目录。 */
 export class MarketplaceStorage {
+	readonly #catalogs = new LRUCache<string, CachedCatalog>({
+		max: 128,
+		maxSize: 4 * 1024 * 1024,
+
+		sizeCalculation: ({ json }) => Buffer.byteLength(json),
+	});
 	readonly #database: PluginDatabaseApi;
 
 	constructor(database: PluginDatabaseApi) {
@@ -181,34 +178,65 @@ export class MarketplaceStorage {
 		);
 	}
 
-	commitPackage(
+	async commitPackage(
 		target: InstalledPluginTarget,
 		source: MarketplaceRepositorySource,
 		enabled: boolean,
 	): Promise<InstalledPlugin> {
-		return this.#database.withClient((client) =>
-			client
-				.$extendTables<MarketplaceTables>()
-				.transaction()
-				.execute(async (db) => {
-					const record = {
-						pluginId: target.pluginId,
-						version: target.version,
-						directory: target.directory,
-						source: 'repository' as const,
-						repositoryId: source.repositoryId,
-						enabled: Number(enabled),
-					};
-					const row = await db
-						.insertInto(table)
-						.values(record)
-						.onConflict((conflict) => conflict.column('pluginId').doUpdateSet(record))
-						.returningAll()
-						.executeTakeFirstOrThrow();
-					await db.deleteFrom(retained).where('pluginId', '=', target.pluginId).execute();
-					return decode(row);
-				}),
-		);
+		const [record] = await this.commitPackages([{ target, source, enabled }]);
+		return record!;
+	}
+
+	async commitPackages(
+		changes: readonly MarketplacePackageChange[],
+		signal?: AbortSignal,
+	): Promise<InstalledPlugin[]> {
+		let committed: InstalledPlugin[] | undefined;
+		try {
+			return await this.#database.withClient(async (client) => {
+				committed = await client
+					.$extendTables<MarketplaceTables>()
+					.transaction()
+					.execute(async (db) => {
+						const records: InstalledPlugin[] = [];
+						for (const change of changes) {
+							signal?.throwIfAborted();
+							const enabled = Number(change.enabled);
+							if ('target' in change) {
+								const record = {
+									...change.target,
+									source: 'repository' as const,
+									repositoryId: change.source.repositoryId,
+									enabled,
+								};
+								const row = await db
+									.insertInto(table)
+									.values(record)
+									.onConflict((conflict) => conflict.column('pluginId').doUpdateSet(record))
+									.returningAll()
+									.executeTakeFirstOrThrow();
+								await db.deleteFrom(retained).where('pluginId', '=', record.pluginId).execute();
+								records.push(decode(row));
+							} else {
+								const row = await db
+									.updateTable(table)
+									.set({ enabled })
+									.where('pluginId', '=', change.pluginId)
+									.returningAll()
+									.executeTakeFirstOrThrow();
+								records.push(decode(row));
+							}
+						}
+						signal?.throwIfAborted();
+						return records;
+					});
+				return committed;
+			});
+		} catch (cause) {
+			// withClient may report a closed scope after SQLite has already committed.
+			if (committed) return committed;
+			throw cause;
+		}
 	}
 
 	remove(record: InstalledPlugin): Promise<void> {
@@ -320,10 +348,19 @@ export class MarketplaceStorage {
 			client.$extendTables<MarketplaceTables>().selectFrom(repositories).selectAll().orderBy('id').execute(),
 		);
 
-		return rows.map(({ catalogJson, ...repository }) => ({
-			repository,
-			catalog: RepositoryCatalogSchema.parse(JSON.parse(catalogJson)),
-		}));
+		// SQLite remains authoritative across restores and writes made by another connection.
+		const present = new Set(rows.map(({ id }) => id));
+		for (const id of this.#catalogs.keys()) {
+			if (!present.has(id)) this.#catalogs.delete(id);
+		}
+		return rows.map(({ catalogJson, ...repository }) => {
+			let cached = this.#catalogs.get(repository.id);
+			if (cached?.json !== catalogJson) {
+				cached = { json: catalogJson, catalog: RepositoryCatalogSchema.parse(JSON.parse(catalogJson)) };
+				this.#catalogs.set(repository.id, cached);
+			}
+			return { repository, catalog: structuredClone(cached.catalog) };
+		});
 	}
 
 	async addRepository(repository: RepositoryRecord, catalog: RepositoryCatalog): Promise<void> {
@@ -360,7 +397,7 @@ export class MarketplaceStorage {
 
 export function installedSource(record: InstalledPlugin): { kind: 'local' } | MarketplaceRepositorySource {
 	const { source, repositoryId, pluginId, version } = record;
-	return source === 'repository' && repositoryId
-		? { kind: 'repository', repositoryId, pluginId, version }
-		: { kind: 'local' };
+	return source === 'local'
+		? { kind: 'local' }
+		: MarketplaceRepositorySourceSchema.parse({ kind: 'repository', repositoryId, pluginId, version });
 }

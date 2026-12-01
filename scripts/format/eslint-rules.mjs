@@ -1,6 +1,7 @@
 import typescriptParser from '@typescript-eslint/parser';
 import vueParser from 'vue-eslint-parser';
 import functionSpacing from './function-spacing.mjs';
+import noServiceFactory from './no-service-factory.mjs';
 
 export default [
 	{
@@ -24,6 +25,13 @@ export default [
 		languageOptions: { ecmaVersion: 'latest', sourceType: 'module' },
 		plugins: { 'nexus-style': functionSpacing },
 		rules: { 'nexus-style/function-spacing': 'error' },
+	},
+	{
+		name: 'nexus/service-construction',
+		files: ['src/**/*.{ts,js,mjs,vue}', 'plugins/*/src/**/*.{ts,js,mjs,vue}', 'shared/**/*.{ts,js,mjs,vue}'],
+		ignores: ['**/*.d.ts'],
+		plugins: { architecture: { rules: { 'no-service-factory': noServiceFactory } } },
+		rules: { 'architecture/no-service-factory': 'error' },
 	},
 	{
 		name: 'nexus/typescript-parser',

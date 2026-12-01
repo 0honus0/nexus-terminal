@@ -25,104 +25,108 @@ export interface PluginTasksApi {
 	on(event: 'started' | 'settled', listener: (event: PluginTaskEvent) => void): () => void;
 }
 
-export class TaskService {
+export class PluginTasks implements PluginTasksApi {
+	readonly #pluginId: string;
+	readonly #signal: AbortSignal;
 	readonly #log: Pick<LogApi, 'report'>;
+	readonly #listeners = {
+		started: new Set<(event: PluginTaskEvent) => void>(),
+		settled: new Set<(event: PluginTaskEvent) => void>(),
+	};
 
-	constructor(log: Pick<LogApi, 'report'>) {
+	constructor(pluginId: string, scope: PluginScopeApi, log: Pick<LogApi, 'report'>) {
+		this.#pluginId = pluginId;
+		this.#signal = scope.signal;
 		this.#log = log;
+		scope.onDispose(() => {
+			this.#listeners.started.clear();
+			this.#listeners.settled.clear();
+		});
+		Object.freeze(this);
 	}
 
-	bind(pluginId: string, scope: PluginScopeApi): PluginTasksApi {
-		const { signal } = scope;
-		const log = this.#log;
-		const listeners = {
-			started: new Set<(event: PluginTaskEvent) => void>(),
-			settled: new Set<(event: PluginTaskEvent) => void>(),
-		};
-		scope.onDispose(() => {
-			listeners.started.clear();
-			listeners.settled.clear();
-		});
+	readonly run = <Result>(
+		work: (signal: AbortSignal) => Result | Promise<Result>,
+		options?: PluginTaskOptions,
+	): Promise<Result> => this.#execute('run', work, options);
 
-		function report(code: string, userVisible = false): void {
-			if (!signal.aborted) log.report({ source: pluginId, pluginId, level: 'error', code, userVisible });
-		}
-
-		function publish(name: keyof typeof listeners, event: PluginTaskEvent): void {
-			for (const listener of listeners[name])
-				void Promise.resolve()
-					.then(async () => {
-						if (!signal.aborted && listeners[name].has(listener)) await listener(event);
-					})
-					.catch(() => report('PLUGIN_TASK_LISTENER_FAILED'));
-		}
-
-		async function execute<Result>(
-			mode: PluginTaskEvent['mode'],
-			work: (signal: AbortSignal) => Result | Promise<Result>,
-			{ name, signal: external, view }: PluginTaskOptions = {},
-		): Promise<Result> {
-			const active = AbortSignal.any([signal, ...(external ? [external] : []), ...(view ? [view.signal] : [])]);
-			active.throwIfAborted();
-			const start = performance.now();
-			const task = Object.freeze({ id: uuid(), name, mode, startedAt: Date.now() });
-			let outcome: PluginTaskEvent['outcome'] = 'failed';
-			const release = view?.onBeforeClose(async (event) => {
+	readonly background: PluginTasksApi['background'] = (name, work, options) => {
+		void this.#execute(
+			'background',
+			async (active) => {
 				try {
-					await pending;
-				} catch {
-					if (!active.aborted && !event.signal.aborted) event.preventDefault();
+					await work(active);
+				} catch (cause) {
+					if (!active.aborted) this.#report('PLUGIN_BACKGROUND_TASK_FAILED', true);
+					throw cause;
 				}
-			});
-			const pending = Promise.resolve().then(async () => {
-				active.throwIfAborted();
-				const result = await work(active);
-				active.throwIfAborted();
-				return result;
-			});
-			publish('started', task);
+			},
+			{ name, signal: options?.signal },
+		).catch(() => undefined);
+	};
+
+	readonly on: PluginTasksApi['on'] = (event, listener) => {
+		this.#signal.throwIfAborted();
+		const listeners = this.#listeners[event];
+		listeners.add(listener);
+		return () => {
+			listeners.delete(listener);
+		};
+	};
+
+	#report(code: string, userVisible = false): void {
+		const pluginId = this.#pluginId;
+		if (!this.#signal.aborted) this.#log.report({ source: pluginId, pluginId, level: 'error', code, userVisible });
+	}
+
+	#publish(name: 'started' | 'settled', event: PluginTaskEvent): void {
+		const listeners = this.#listeners[name];
+		for (const listener of listeners)
+			void Promise.resolve()
+				.then(async () => {
+					if (!this.#signal.aborted && listeners.has(listener)) await listener(event);
+				})
+				.catch(() => this.#report('PLUGIN_TASK_LISTENER_FAILED'));
+	}
+
+	async #execute<Result>(
+		mode: PluginTaskEvent['mode'],
+		work: (signal: AbortSignal) => Result | Promise<Result>,
+		{ name, signal: external, view }: PluginTaskOptions = {},
+	): Promise<Result> {
+		const active = AbortSignal.any([this.#signal, ...(external ? [external] : []), ...(view ? [view.signal] : [])]);
+		active.throwIfAborted();
+		const start = performance.now();
+		const task = Object.freeze({ id: uuid(), name, mode, startedAt: Date.now() });
+		let outcome: PluginTaskEvent['outcome'] = 'failed';
+		const release = view?.onBeforeClose(async (event) => {
 			try {
-				const result = await pending;
-				outcome = 'succeeded';
-				return result;
-			} finally {
-				release?.();
-				publish(
-					'settled',
-					Object.freeze({
-						...task,
-						durationMs: performance.now() - start,
-						outcome: active.aborted ? 'cancelled' : outcome,
-					}),
-				);
+				await pending;
+			} catch {
+				if (!active.aborted && !event.signal.aborted) event.preventDefault();
 			}
-		}
-
-		return Object.freeze<PluginTasksApi>({
-			run: (work, options) => execute('run', work, options),
-
-			background(name, work, options) {
-				void execute(
-					'background',
-					async (active) => {
-						try {
-							await work(active);
-						} catch (cause) {
-							if (!active.aborted) report('PLUGIN_BACKGROUND_TASK_FAILED', true);
-							throw cause;
-						}
-					},
-					{ name, signal: options?.signal },
-				).catch(() => undefined);
-			},
-
-			on(event, listener) {
-				signal.throwIfAborted();
-				listeners[event].add(listener);
-				return () => {
-					listeners[event].delete(listener);
-				};
-			},
 		});
+		const pending = Promise.resolve().then(async () => {
+			active.throwIfAborted();
+			const result = await work(active);
+			active.throwIfAborted();
+			return result;
+		});
+		this.#publish('started', task);
+		try {
+			const result = await pending;
+			outcome = 'succeeded';
+			return result;
+		} finally {
+			release?.();
+			this.#publish(
+				'settled',
+				Object.freeze({
+					...task,
+					durationMs: performance.now() - start,
+					outcome: active.aborted ? 'cancelled' : outcome,
+				}),
+			);
+		}
 	}
 }

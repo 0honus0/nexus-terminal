@@ -11,13 +11,70 @@ import { PluginWs, type PluginWsApi, type WsRoute } from './ws-plugin-api.js';
 
 type WsAccess = 'session' | 'public';
 
-interface WsRegistration {
+class WsRegistration {
+	readonly key: string;
 	readonly access: WsAccess;
 	readonly signal: AbortSignal;
 	readonly server: WebSocketServer;
-	readonly pending: Set<Promise<void>>;
+	readonly pending = new Set<Promise<void>>();
 	readonly handler: WsRoute['handler'];
-	close(): Promise<void>;
+	readonly #controller: AbortController;
+	readonly #withdraw: (route: WsRegistration, drained: Promise<void>) => void;
+	readonly #unregister: (() => void)[] = [];
+	#closing: Promise<void> | undefined;
+
+	constructor(
+		{
+			key,
+			access,
+			signal,
+			controller,
+			maxPayload,
+			handler,
+		}: {
+			key: string;
+			access: WsAccess;
+			signal: AbortSignal;
+			controller: AbortController;
+			maxPayload: number;
+			handler: WsRoute['handler'];
+		},
+		withdraw: (route: WsRegistration, drained: Promise<void>) => void,
+	) {
+		this.key = key;
+		this.access = access;
+		this.signal = signal;
+		this.server = new WebSocketServer({ noServer: true, maxPayload, perMessageDeflate: false });
+		this.handler = handler;
+		this.#controller = controller;
+		this.#withdraw = withdraw;
+	}
+
+	attach(owner: PluginScopeApi | undefined, lifetime: PluginScopeApi | undefined): void {
+		const cancellation = addAbortListener(this.signal, () => void this.close());
+		this.#unregister.push(() => cancellation[Symbol.dispose]());
+		if (owner) this.#unregister.push(owner.onDispose(this.close));
+		if (lifetime) this.#unregister.push(lifetime.onDispose(this.close));
+	}
+
+	readonly close = (): Promise<void> => {
+		if (this.#closing) return this.#closing;
+		const drained = Promise.resolve()
+			.then(async () => {
+				for (const client of this.server.clients) client.terminate();
+				await Promise.all([
+					new Promise<void>((resolve) => this.server.close(() => resolve())),
+					Promise.allSettled(this.pending),
+				]);
+			})
+			.finally(() => {
+				for (const remove of this.#unregister) remove();
+			});
+		this.#closing = drained;
+		this.#withdraw(this, drained);
+		this.#controller.abort(new CodedError('WS_ROUTE_CLOSED'));
+		return drained;
+	};
 }
 
 interface WsClient {
@@ -105,50 +162,26 @@ export class WsApi {
 		const key = prefix + (path === '/' ? '' : path);
 		if (this.#routes.has(key)) throw new CodedError('WS_ROUTE_DUPLICATE');
 
-		const server = new WebSocketServer({ noServer: true, maxPayload, perMessageDeflate: false });
-		const pending = new Set<Promise<void>>();
-		const unregister: (() => void)[] = [];
-		let closing: Promise<void> | undefined;
-		const route: WsRegistration = {
-			access,
-			signal,
-			server,
-			pending,
-			handler,
-
-			close: () => {
-				if (closing) return closing;
-				const drained = Promise.resolve()
-					.then(async () => {
-						for (const client of server.clients) client.terminate();
-						await Promise.all([
-							new Promise<void>((resolve) => server.close(() => resolve())),
-							Promise.allSettled(pending),
-						]);
-					})
-					.finally(() => {
-						this.#draining.delete(drained);
-						for (const remove of unregister) remove();
-					});
-				closing = drained;
-				this.#draining.add(drained);
-				if (this.#routes.get(key) === route) this.#routes.delete(key);
-				controller.abort(new CodedError('WS_ROUTE_CLOSED'));
-				return drained;
-			},
-		};
-		server.on('error', () => this.#reportFailure('WS_SERVER_FAILED'));
+		const route = new WsRegistration({ key, access, signal, controller, maxPayload, handler }, this.#withdraw);
+		route.server.on('error', () => this.#reportFailure('WS_SERVER_FAILED'));
 		this.#routes.set(key, route);
-		signal.addEventListener('abort', () => void route.close(), { once: true });
 		try {
-			if (owner) unregister.push(owner.onDispose(route.close));
-			if (lifetime) unregister.push(lifetime.onDispose(route.close));
+			route.attach(owner, lifetime);
 		} catch (cause) {
 			void route.close();
 			throw cause;
 		}
 		return route.close;
 	}
+
+	readonly #withdraw = (route: WsRegistration, drained: Promise<void>): void => {
+		this.#draining.add(drained);
+
+		const settled = () => this.#draining.delete(drained);
+
+		void drained.then(settled, settled);
+		if (this.#routes.get(route.key) === route) this.#routes.delete(route.key);
+	};
 
 	readonly #upgrade: HttpUpgradeHandler = (request, socket, head) => {
 		const url = request.url ?? '';

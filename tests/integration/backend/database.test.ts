@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import type { Kysely } from 'kysely';
+import { sql, type Kysely } from 'kysely';
 import { App } from '../../../src/app/node/app.js';
 import { DatabaseApi } from '../../../src/database/node/database-api.js';
 
@@ -178,6 +178,47 @@ test('宿主模块各自读取自己的迁移历史，相同迁移编号可以�
 		const tables = await database.withClient((db) => db.introspection.getTables());
 		assert.ok(tables.some(({ name }) => name === 'items'));
 		assert.ok(tables.some(({ name }) => name === 'settings'));
+	} finally {
+		await database.close();
+	}
+});
+
+test('Worker 保留普通查询、流式读取、SQL 返回行和完整的写入行号', async (t) => {
+	const database = new DatabaseApi({ directory: await withDirectory(t) });
+	try {
+		await database.initialize(new AbortController().signal);
+		await database.withClient(async (db) => {
+			await createItems(db);
+			const items = db.$extendTables<ItemsSchema>();
+			await items
+				.insertInto('items')
+				.values([
+					{ id: 1, value: 'first' },
+					{ id: 2, value: 'second' },
+				])
+				.execute();
+			const values = items.selectFrom('items').select('value').where('id', '<=', 2).orderBy('id');
+			assert.deepEqual(await values.execute(), [{ value: 'first' }, { value: 'second' }]);
+
+			for await (const row of values.stream(1)) {
+				assert.deepEqual(row, { value: 'first' });
+				break;
+			}
+			const changed = await sql<{
+				value: string;
+			}>`UPDATE items SET value = ${'updated'} WHERE id = ${1} RETURNING value`.execute(db);
+			assert.deepEqual(changed.rows, [{ value: 'updated' }]);
+			const raw = await sql<{
+				value: string;
+			}>`WITH selected AS (SELECT value FROM items WHERE id = ${1}) SELECT value FROM selected`.execute(db);
+			assert.deepEqual(raw.rows, [{ value: 'updated' }]);
+			assert.deepEqual(await values.execute(), [{ value: 'updated' }, { value: 'second' }]);
+
+			const id = BigInt(Number.MAX_SAFE_INTEGER) + 2n;
+			const written = await sql`insert into items (id, value) values (${id}, ${'large rowid'})`.execute(db);
+			assert.deepEqual(written, { rows: [], numAffectedRows: 1n, insertId: id });
+			assert.deepEqual(await values.execute(), [{ value: 'updated' }, { value: 'second' }]);
+		});
 	} finally {
 		await database.close();
 	}

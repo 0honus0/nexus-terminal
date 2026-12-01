@@ -1,6 +1,6 @@
 <script setup lang="ts">
 	import { Folder, PanelsTopLeft, Puzzle, Terminal } from '@lucide/vue';
-	import { useTemplateRef, watch } from 'vue';
+	import { useTemplateRef, watch, type VNodeChild } from 'vue';
 	import type { UiLoadingTilesProps } from '../ui-component-types.js';
 	import { useUiMotion } from '../ui-motion-api.js';
 
@@ -9,6 +9,8 @@
 		label,
 		active = true,
 	} = defineProps<UiLoadingTilesProps>();
+	defineSlots<{ caption?: () => VNodeChild }>();
+
 	const tiles = useTemplateRef('tiles');
 	const { play, enabled } = useUiMotion();
 	const resting = { opacity: 0.65, transform: 'translateY(0)' };

@@ -16,29 +16,29 @@ function readDevelopmentDirectories(): readonly string[] {
 	}
 }
 
-function listenForShutdown(app: App) {
-	const shutdown = new AbortController();
-	const { signal } = shutdown;
+class ShutdownListener implements Disposable {
+	readonly #app: App;
+	readonly #controller = new AbortController();
+	readonly signal = this.#controller.signal;
+	readonly requested = once(this.signal, 'abort');
 
-	function requestShutdown(): void {
-		if (signal.aborted) return;
-		shutdown.abort();
-		// 立即取消仍在进行的启动。main() 会等待同一次关闭并传播失败。
-		void app.close(signal.reason).catch(() => undefined);
+	constructor(app: App) {
+		this.#app = app;
+		process.on('SIGINT', this.#requestShutdown);
+		process.on('SIGTERM', this.#requestShutdown);
 	}
 
-	const requested = once(signal, 'abort');
-	process.on('SIGINT', requestShutdown);
-	process.on('SIGTERM', requestShutdown);
-	return {
-		signal,
-		requested,
-
-		[Symbol.dispose]() {
-			process.off('SIGINT', requestShutdown);
-			process.off('SIGTERM', requestShutdown);
-		},
+	readonly #requestShutdown = () => {
+		if (this.signal.aborted) return;
+		this.#controller.abort();
+		// 立即取消仍在进行的启动。main() 会等待同一次关闭并传播失败。
+		void this.#app.close(this.signal.reason).catch(() => undefined);
 	};
+
+	[Symbol.dispose](): void {
+		process.off('SIGINT', this.#requestShutdown);
+		process.off('SIGTERM', this.#requestShutdown);
+	}
 }
 
 async function startApp(app: App, developmentDirectories: readonly string[], signal: AbortSignal): Promise<void> {
@@ -64,7 +64,7 @@ async function main(): Promise<void> {
 		httpPort: port.data,
 		httpTrustLoopbackProxy: process.env.HTTP_TRUST_LOOPBACK_PROXY === '1',
 	});
-	using shutdown = listenForShutdown(app);
+	using shutdown = new ShutdownListener(app);
 	try {
 		await startApp(app, developmentDirectories, shutdown.signal);
 		await shutdown.requested;

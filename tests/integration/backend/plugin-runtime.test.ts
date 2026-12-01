@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { App } from '../../../src/app/node/app.js';
-import { PluginRuntime } from '../../../src/plugin/plugin-api.node.js';
+import { PluginRuntime, type PluginAppApi } from '../../../src/plugin/plugin-api.node.js';
 import { PluginTestHost } from './plugin-test-host.js';
 
 function gate<T = void>() {
@@ -37,7 +37,11 @@ async function writePlugin(
 	root: string,
 	name: string,
 	source: string,
-	{ version = '1.0.0', dependsOn = {} }: { version?: string; dependsOn?: Record<string, string> } = {},
+	{
+		version = '1.0.0',
+		dependsOn = {},
+		authMethods,
+	}: { version?: string; dependsOn?: Record<string, string>; authMethods?: boolean } = {},
 ): Promise<string> {
 	const directory = join(root, name);
 	await mkdir(directory, { recursive: true });
@@ -50,7 +54,7 @@ async function writePlugin(
 				version,
 				type: 'module',
 				peerDependencies: { 'nexus-terminal': '^' + hostVersion },
-				nexus: { kind: 'extension', entry: { backend: 'index.mjs' }, dependsOn },
+				nexus: { kind: 'extension', entry: { backend: 'index.mjs' }, dependsOn, authMethods },
 			}),
 		),
 	]);
@@ -164,6 +168,55 @@ test('能力绑定失败后撤销作用域并等待已登记的清理', { timeou
 		await rejected;
 	}
 	assert.equal(runtime.get('@test/binding')?.runtime, 'failed');
+});
+
+test('登录能力绑定失败移除已登记的所有者，重载可恢复', async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), 'nexus-plugin-auth-binding-'));
+	const failure = new Error('AUTH_BIND_FAILED');
+	let attempt = 0;
+	let cleanups = 0;
+	const services = {
+		auth: {
+			bindMethods() {
+				if (attempt++ === 0) throw failure;
+				return {
+					getAccount: async () => null,
+
+					register() {
+						assert.fail('夹具不登记登录路由');
+					},
+				};
+			},
+		},
+		database: { migratePlugin: async () => {} },
+		log: { report() {} },
+		state: { register: () => ({ publish() {} }) },
+	};
+	const runtime = new PluginRuntime({
+		app: {
+			bind(_id, scope) {
+				scope.onDispose(() => {
+					cleanups++;
+				});
+				return {} as PluginAppApi;
+			},
+		},
+		services: { get: (name) => services[name] },
+	});
+	t.after(async () => {
+		try {
+			await runtime.close();
+		} finally {
+			await rm(directory, { recursive: true, force: true });
+		}
+	});
+	const pluginId = '@test/auth-binding';
+	const plugin = await writePlugin(directory, pluginId, 'export function activate() {}', { authMethods: true });
+	await assert.rejects(runtime.start([plugin]), (cause) => cause === failure);
+	assert.equal(runtime.get(pluginId)?.runtime, 'failed');
+	assert.equal(cleanups, 1);
+	await runtime.reload(pluginId);
+	assert.equal(runtime.get(pluginId)?.runtime, 'running');
 });
 
 test('App 等插件清理完成后再关闭宿主数据库', async (t) => {

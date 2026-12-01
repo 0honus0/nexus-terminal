@@ -1,24 +1,26 @@
-# 本体部署、开发与 SDK
+# Nexus Terminal 本体
 
-## 部署
+## 简介
 
-`docker-compose.yml` 默认使用 `dev` 镜像，宿主端口为 `18111`，数据保存在 `./data`。正式环境请明确选择镜像标签。
+Nexus Terminal 在浏览器中提供桌面、窗口和插件市场。SSH 终端、文件管理、远程桌面和扩展登录方式通过插件安装。 [插件仓库](https://github.com/0honus0/nexus-plugin)
+
+## 功能
+
+- **桌面与窗口**。排列、固定和调整应用卡片，在窗口中打开应用与标签页。
+- **账户与设置**。设置管理员密码，选择界面语言和主题，保存桌面偏好。通行密钥与 OpenID Connect 由插件提供。
+- **插件市场**。浏览官方或自定义仓库，按清单预览安装、更新及其依赖，管理已安装插件的启用状态。
+- **备份与恢复**。使用密码导出插件声明的数据，预览恢复涉及的数据表和插件版本，再确认恢复。
+- **日志**。浏览和筛选当前浏览器会话的日志。宿主负责显示操作通知。
+
+## 部署与开发
+
+使用 Docker Compose 启动正式镜像。默认端口为 `18111`，数据存放在 `./data`。首次打开页面时创建管理员账户。通过支持 WebSocket 的 HTTPS 反向代理对外提供服务。当前首版部署使用空数据目录。 [Compose 配置](../docker-compose.yml)
 
 ```sh
-NEXUS_IMAGE_TAG=latest docker compose up -d
+docker compose up -d
 ```
 
-浏览器打开 `http://localhost:18111`，首次访问时创建管理员账户。对外使用时，通过支持 WebSocket 的 HTTPS 反向代理提供访问。
-
-- 正式版镜像使用 `latest` 和版本号标签，由 `main` 的正式标签发布。
-- 测试版镜像使用 `dev` 和版本标签，由 `dev` 分支的 `vMAJOR.MINOR.PATCH-dev` 或 `vMAJOR.MINOR.PATCH-dev.N` 发布。测试标签的数字部分与本体和 SDK 包版本一致。例如 `v0.0.1-dev.3` 使用本体版本 `0.0.1`，并附带 `nexus-terminal-0.0.1.tgz`。
-- 每次发布另外生成 `sha-<commit>` 镜像。部署或测试需要固定本体时，使用这个标签。
-
-当前安装文档面向新架构和全新数据目录。旧架构的数据目录与备份升级流程未验证。
-
-## 本地开发
-
-使用 Node.js 26.13.1 与 pnpm 12.18.0。在两个终端分别启动后端与前端。
+本地开发使用 Node.js 26.13.1 和 pnpm 12.18.0。安装依赖后，在两个终端分别启动后端和前端，默认端口为 `9999` 和 `9998`。
 
 ```sh
 pnpm install --frozen-lockfile
@@ -26,24 +28,4 @@ pnpm start:backend
 pnpm start:frontend
 ```
 
-前端默认监听 `9998`，后端默认监听 `9999`。后端开发数据默认写入 `.data`。需要使用其他后端时，给前端进程设置 `BACKEND_URL`。开发插件目录通过后端环境变量 `PLUGIN_DIRECTORIES` 传入 JSON 字符串数组。
-
-```sh
-pnpm check
-pnpm test:unit
-pnpm test:component
-pnpm test:backend
-pnpm exec playwright install chromium
-pnpm test:browser
-pnpm test:sdk
-```
-
-## SDK 与插件市场
-
-本体通过 GitHub Release 提供同版本的 `nexus-terminal-<版本>.tgz`。发布时会检查标签的版本号与本体 `package.json` 一致。开发插件时使用 SDK 的公开入口 `nexus-terminal/node`、`nexus-terminal/browser` 与 `nexus-terminal/browser/ui`。宿主提供 UI 运行时及样式，插件通过宿主公开 API 注册和消费能力。
-
-插件市场从官方目录读取插件清单与校验信息，并独立管理插件安装、更新和卸载。
-
-- [本体发布](https://github.com/0honus0/nexus-terminal/releases)
-- [插件源码与发布说明](https://github.com/0honus0/nexus-plugin)
-- [官方插件目录](https://raw.githubusercontent.com/0honus0/nexus-plugin/catalog/catalog.json)
+两仓使用同一套 Prettier 和 ESLint 规则。运行 `pnpm check` 进行类型和格式检查，修改公共规则后用 `pnpm pack:format` 更新插件仓的工具包。

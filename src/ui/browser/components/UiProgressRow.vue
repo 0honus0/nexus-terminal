@@ -89,7 +89,6 @@
 	}
 	[data-state='running'] > .ui-progress-row__heading > .ui-progress-row__icon {
 		color: var(--ui-primary);
-		animation: ui-progress-spin 1s linear infinite;
 	}
 	[data-state='succeeded'] > .ui-progress-row__heading > .ui-progress-row__icon {
 		color: var(--ui-success);
@@ -102,12 +101,12 @@
 			transform: rotate(360deg);
 		}
 	}
-	:global(html[data-ui-motion='reduced']) .ui-progress-row__icon {
-		animation: none;
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.ui-progress-row__icon {
-			animation: none !important;
+	@media (prefers-reduced-motion: no-preference) {
+		html:not([data-ui-motion='reduced'])
+			[data-state='running']
+			> .ui-progress-row__heading
+			> .ui-progress-row__icon {
+			animation: ui-progress-spin 1s linear infinite;
 		}
 	}
 </style>

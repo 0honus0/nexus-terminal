@@ -120,6 +120,32 @@ function identity(row: Record<string, unknown>, keys: readonly string[]): string
 	return JSON.stringify(values);
 }
 
+const matchIndex = 'restore-index';
+
+async function matchBackupRows(
+	db: Connection,
+	name: string,
+	keys: readonly string[],
+	rows: readonly Record<string, Cell>[],
+): Promise<(string | undefined)[]> {
+	const values = rows.map((row, index) => sql`(${sql.join([index, ...keys.map((key) => row[key])])})`);
+	// 保留 SQLite 的列亲和性和排序规则，与逐行 WHERE 的比较一致。
+	const match = keys.map((key) => sql`${sql.id('stored', key)} = ${sql.id('incoming', key)}`);
+	const { rows: found } = await sql<Row & { [matchIndex]: number }>`
+		with incoming (${sql.join([matchIndex, ...keys].map((key) => sql.id(key)))}) as (values ${sql.join(values)})
+		select ${sql.id('incoming', matchIndex)}, ${sql.join(keys.map((key) => sql.id('stored', key)))}
+		from incoming join ${sql.id(name)} as stored on ${sql.join(match, sql` and `)}
+		limit ${rows.length + 1}`.execute(db);
+	// 每个输入最多匹配一条。超过批大小时，已取回的结果一定包含重复匹配。
+	const matches: (string | undefined)[] = [];
+	for (const row of found) {
+		const index = row[matchIndex];
+		if (matches[index] !== undefined) throw new CodedError('BACKUP_ROW_KEY_INVALID');
+		matches[index] = identity(row, keys);
+	}
+	return matches;
+}
+
 function byKey(db: Connection, name: string, row: Row, keys: readonly string[]) {
 	return keys.reduce(
 		(query, key) => query.where(sql`${sql.id(key)} collate binary`, '=', row[key]),
@@ -331,31 +357,37 @@ export class BackupDataApi {
 			if (host?.table === table.table) host.hooks.validate(rows);
 			const name = backupTableName(pluginId, table);
 			const keys = table.keys;
-			const query = db.selectFrom(name).select(Object.keys(table.fields));
+			const fields = Object.entries(table.fields);
+			const names = fields.map(([key]) => key);
+			const query = db.selectFrom(name).select(names);
 			const previous = new Map((await query.execute()).map((row) => [identity(row, keys), row]));
-			for (const cells of rows) {
+			// 每行包含一个序号和主键字段，保持单条查询的绑定参数低于 SQLite 的传统上限。
+			const batchSize = Math.floor(998 / (keys.length + 1));
+			for (let start = 0; start < rows.length; start += batchSize) {
 				scope.signal.throwIfAborted();
-				const matches = await keys
-					.reduce((find, key) => find.where(key, '=', cells[key] as string | number), query)
-					.limit(2)
-					.execute();
-				if (matches.length > 1) throw new CodedError('BACKUP_ROW_KEY_INVALID');
-				const [before] = matches;
-				if (before && !previous.delete(identity(before, keys))) throw new CodedError('BACKUP_DUPLICATE_KEY');
-				const changes: Row = {};
-				for (const [key, field] of Object.entries(table.fields)) {
-					if (
-						before &&
-						(keys.includes(key) ||
-							isDeepStrictEqual(await this.#encode(pluginId, before[key], field, scope), cells[key]))
-					)
-						continue;
-					Object.defineProperty(changes, key, {
-						value: await this.#decode(pluginId, cells[key], field, scope),
-						enumerable: true,
-					});
+				const batch = rows.slice(start, start + batchSize);
+				const matches = await matchBackupRows(db, name, keys, batch);
+				for (const [index, cells] of batch.entries()) {
+					scope.signal.throwIfAborted();
+					const matched = matches[index];
+					const before = matched === undefined ? undefined : previous.get(matched);
+					if (matched !== undefined && !previous.delete(matched))
+						throw new CodedError('BACKUP_DUPLICATE_KEY');
+					const changes: Row = {};
+					for (const [key, field] of fields) {
+						if (
+							before &&
+							(keys.includes(key) ||
+								isDeepStrictEqual(await this.#encode(pluginId, before[key], field, scope), cells[key]))
+						)
+							continue;
+						Object.defineProperty(changes, key, {
+							value: await this.#decode(pluginId, cells[key], field, scope),
+							enumerable: true,
+						});
+					}
+					if (!before || Object.keys(changes).length) mutations.push({ name, keys, before, changes });
 				}
-				if (!before || Object.keys(changes).length) mutations.push({ name, keys, before, changes });
 			}
 			for (const before of previous.values()) mutations.push({ name, keys, before });
 		}

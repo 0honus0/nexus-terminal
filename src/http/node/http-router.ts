@@ -31,19 +31,6 @@ const routePath = /^\/(?:[\w~-]+(?:\.[\w~-]+)*|:[a-zA-Z_][\w]*)(?:\/(?:[\w~-]+(?
 
 const streamTail = /\/\*[a-zA-Z_]\w*$/u;
 
-interface Route {
-	readonly method: HttpStreamRoute<z.ZodObject>['method'];
-	readonly path: string;
-	readonly handle: RequestHandler;
-	close(): Promise<void>;
-}
-
-interface PendingRoute extends Route {
-	readonly key: string;
-	readonly signal: AbortSignal;
-	attach(): void;
-}
-
 export type HttpAuthenticate = (request: Request, response: Response, signal: AbortSignal) => Promise<boolean>;
 
 export interface HttpServices {
@@ -74,6 +61,94 @@ export type HttpHostRoute<Input extends z.ZodObject, Output extends z.ZodObject>
 >;
 
 type HttpHandler = (request: Request, response: Response, signal: AbortSignal) => Promise<void>;
+
+type ExecuteRoute = (
+	request: Request,
+	response: Response,
+	route: AbortSignal,
+	policy: HttpRoutePolicy,
+	handler: HttpHandler,
+) => Promise<void>;
+
+class RegisteredHttpRoute {
+	readonly method: HttpStreamRoute<z.ZodObject>['method'];
+	readonly path: string;
+	readonly key: string;
+	readonly signal: AbortSignal;
+	readonly #controller = new AbortController();
+	readonly #owner: PluginScopeApi | undefined;
+	readonly #lifetime: PluginScopeApi | undefined;
+	readonly #policy: HttpRoutePolicy;
+	readonly #handler: HttpHandler;
+	readonly #execute: ExecuteRoute;
+	readonly #withdraw: (route: RegisteredHttpRoute, drained: Promise<void>) => void;
+	readonly #requests = new Set<Promise<unknown>>();
+	readonly #unregister: (() => void)[] = [];
+	#closing: Promise<void> | undefined;
+
+	constructor(
+		prefix: string,
+		host: AbortSignal,
+		owner: PluginScopeApi | undefined,
+		{ method, path, lifetime, output, policy = {} }: HttpHostRegistration,
+		handler: HttpHandler,
+		execute: ExecuteRoute,
+		withdraw: (route: RegisteredHttpRoute, drained: Promise<void>) => void,
+	) {
+		const signals = [host, this.#controller.signal];
+		if (owner) signals.push(owner.signal);
+		if (lifetime) signals.push(lifetime.signal);
+		this.signal = AbortSignal.any(signals);
+		this.signal.throwIfAborted();
+		const routePrefix = output === undefined ? path.replace(streamTail, '') : path;
+		if (path !== '/' && !routePath.test(routePrefix)) throw new CodedError('HTTP_ROUTE_PATH_INVALID');
+		if (policy.access === 'callback' && method !== 'get') throw new CodedError('HTTP_CALLBACK_METHOD_INVALID');
+		this.method = method;
+		this.path = prefix + (path === '/' ? '' : path);
+		this.key = `${method} ${this.path.replace(/([:*])\w+/gu, '$1')}`;
+		this.#owner = owner;
+		this.#lifetime = lifetime;
+		this.#policy = policy;
+		this.#handler = handler;
+		this.#execute = execute;
+		this.#withdraw = withdraw;
+	}
+
+	attach(): void {
+		this.signal.throwIfAborted();
+		const abort = addAbortListener(this.signal, () => void this.close());
+		this.#unregister.push(() => abort[Symbol.dispose]());
+		if (this.#owner) this.#unregister.push(this.#owner.onDispose(this.close));
+		if (this.#lifetime) this.#unregister.push(this.#lifetime.onDispose(this.close));
+	}
+
+	readonly handle: RequestHandler = async (request, response) => {
+		if (this.signal.aborted) {
+			sendHttpProblem(response, 'HTTP_ROUTE_CLOSED');
+			return;
+		}
+		const operation = this.#execute(request, response, this.signal, this.#policy, this.#handler);
+		this.#requests.add(operation);
+		try {
+			await operation;
+		} finally {
+			this.#requests.delete(operation);
+		}
+	};
+
+	readonly close = (): Promise<void> => {
+		if (this.#closing) return this.#closing;
+		const drained = Promise.resolve().then(async () => {
+			// 鉴权可能同步撤销路由，此时当前请求仍在登记过程中。
+			await Promise.allSettled(this.#requests);
+			for (const remove of this.#unregister) remove();
+		});
+		this.#closing = drained;
+		this.#withdraw(this, drained);
+		this.#controller.abort(new CodedError('HTTP_ROUTE_CLOSED'));
+		return drained;
+	};
+}
 
 async function runMiddleware(middleware: RequestHandler, request: Request, response: Response): Promise<void> {
 	let detach = () => {};
@@ -116,7 +191,7 @@ export function sendHttpProblem(response: Response, problem: HttpProblemCode | H
 
 /** 管理可撤销路由。每次登记更新 Express Router，已经进入的请求继续由旧登记负责。 */
 export class HttpRouter {
-	#routes = new Map<string, Route>();
+	#routes = new Map<string, RegisteredHttpRoute>();
 	readonly #draining = new Set<Promise<void>>();
 	readonly #requestSignals = new WeakMap<Request, AbortSignal>();
 	readonly #controller = new AbortController();
@@ -125,6 +200,7 @@ export class HttpRouter {
 	readonly #endpoints;
 	readonly #logger;
 	#router = Router({ caseSensitive: true, strict: true });
+	#routerDirty = false;
 
 	constructor({ log, auth }: HttpServices) {
 		this.#log = log;
@@ -183,7 +259,10 @@ export class HttpRouter {
 		});
 	}
 
-	readonly dispatch: RequestHandler = (request, response, next) => this.#router(request, response, next);
+	readonly dispatch: RequestHandler = (request, response, next) => {
+		this.#refreshRouter();
+		return this.#router(request, response, next);
+	};
 
 	readonly handleError: ErrorRequestHandler = (cause: unknown, _request, response, _next) => {
 		this.#handleFailure(cause, response);
@@ -215,7 +294,15 @@ export class HttpRouter {
 				route.output === undefined
 					? (request, response, signal) => handleHttpStream(route, request, response, signal)
 					: this.#jsonHandler(route);
-			return this.#prepare(prefix, owner, route, route.policy ?? {}, handle);
+			return new RegisteredHttpRoute(
+				prefix,
+				this.#controller.signal,
+				owner,
+				route,
+				handle,
+				this.#execute,
+				this.#withdraw,
+			);
 		});
 		this.#publish(batch);
 
@@ -264,76 +351,22 @@ export class HttpRouter {
 		};
 	}
 
-	#prepare(
-		prefix: string,
-		owner: PluginScopeApi | undefined,
-		{ method, path, lifetime, output }: HttpHostRegistration,
-		policy: HttpRoutePolicy,
-		handler: HttpHandler,
-	): PendingRoute {
-		const controller = new AbortController();
-		const signals = [this.#controller.signal, controller.signal];
-		if (owner) signals.push(owner.signal);
-		if (lifetime) signals.push(lifetime.signal);
-		const signal = AbortSignal.any(signals);
-		signal.throwIfAborted();
-		const routePrefix = output === undefined ? path.replace(streamTail, '') : path;
-		if (path !== '/' && !routePath.test(routePrefix)) throw new CodedError('HTTP_ROUTE_PATH_INVALID');
-		if (policy.access === 'callback' && method !== 'get') throw new CodedError('HTTP_CALLBACK_METHOD_INVALID');
-		const fullPath = prefix + (path === '/' ? '' : path);
-		const key = `${method} ${fullPath.replace(/([:*])\w+/gu, '$1')}`;
-		const requests = new Set<Promise<unknown>>();
-		const unregister: (() => void)[] = [];
-		let closing: Promise<void> | undefined;
+	readonly #withdraw = (route: RegisteredHttpRoute, drained: Promise<void>): void => {
+		this.#draining.add(drained);
 
-		const route: PendingRoute = {
-			key,
-			method,
-			path: fullPath,
-			signal,
+		const settled = () => this.#draining.delete(drained);
 
-			attach: () => {
-				signal.throwIfAborted();
-				// 取消时同步撤销路由，作用域清理会等待已进入的请求结束。
-				signal.addEventListener('abort', () => void route.close(), { once: true });
-				if (owner) unregister.push(owner.onDispose(route.close));
-				if (lifetime) unregister.push(lifetime.onDispose(route.close));
-			},
+		void drained.then(settled, settled);
+		if (this.#routes.get(route.key) !== route) return;
+		this.#routes.delete(route.key);
+		if (!this.#routerDirty && !this.#controller.signal.aborted) {
+			// 一个作用域同步撤销的路由只需重建一次，下一次分发也会先应用变更。
+			this.#routerDirty = true;
+			queueMicrotask(() => this.#refreshRouter());
+		}
+	};
 
-			handle: async (request, response) => {
-				if (signal.aborted) {
-					sendHttpProblem(response, 'HTTP_ROUTE_CLOSED');
-					return;
-				}
-				const operation = this.#execute(request, response, signal, policy, handler);
-				requests.add(operation);
-				try {
-					await operation;
-				} finally {
-					requests.delete(operation);
-				}
-			},
-
-			close: () => {
-				if (closing) return closing;
-				const drained = Promise.allSettled(requests).then(() => {
-					this.#draining.delete(drained);
-					for (const remove of unregister) remove();
-				});
-				closing = drained;
-				this.#draining.add(drained);
-				if (this.#routes.get(key) === route) {
-					this.#routes.delete(key);
-					if (!this.#controller.signal.aborted) this.#router = this.#buildRouter(this.#routes);
-				}
-				controller.abort(new CodedError('HTTP_ROUTE_CLOSED'));
-				return drained;
-			},
-		};
-		return route;
-	}
-
-	#publish(routes: readonly PendingRoute[]): void {
+	#publish(routes: readonly RegisteredHttpRoute[]): void {
 		if (routes.length === 0) return;
 		try {
 			for (const route of routes) route.attach();
@@ -344,9 +377,11 @@ export class HttpRouter {
 				if (next.has(route.key)) throw new CodedError('HTTP_ROUTE_DUPLICATE');
 				next.set(route.key, route);
 			}
-			const router = this.#buildRouter(next);
+			const router = Router({ caseSensitive: true, strict: true });
+			this.#mountRoutes(router, next);
 			this.#routes = next;
 			this.#router = router;
+			this.#routerDirty = false;
 		} catch (cause) {
 			for (const route of routes) void route.close();
 			throw cause;
@@ -355,25 +390,32 @@ export class HttpRouter {
 
 	async close(): Promise<void> {
 		this.#router = Router();
+		this.#routerDirty = false;
 		this.#controller.abort(new CodedError('HTTP_SERVER_CLOSED'));
 		await Promise.all(this.#draining);
 	}
 
-	#buildRouter(routes: ReadonlyMap<string, Route>): Router {
+	#refreshRouter(): void {
+		if (!this.#routerDirty) return;
 		const router = Router({ caseSensitive: true, strict: true });
+		this.#mountRoutes(router, this.#routes);
+		this.#router = router;
+		this.#routerDirty = false;
+	}
+
+	#mountRoutes(router: Router, routes: ReadonlyMap<string, RegisteredHttpRoute>): void {
 		// Express 的 GET 会隐式响应 HEAD，显式 HEAD 必须优先匹配。
 		for (const route of routes.values()) if (route.method === 'head') router.head(route.path, route.handle);
 		for (const { method, path, handle } of routes.values()) if (method !== 'head') router[method](path, handle);
-		return router;
 	}
 
-	async #execute(
-		request: Request,
-		response: Response,
-		route: AbortSignal,
-		{ access = 'session', beforeBody, allowAnonymous }: HttpRoutePolicy,
-		handler: HttpHandler,
-	): Promise<void> {
+	readonly #execute: ExecuteRoute = async (
+		request,
+		response,
+		route,
+		{ access = 'session', beforeBody, allowAnonymous },
+		handler,
+	) => {
 		const client = new AbortController();
 		const signal = AbortSignal.any([route, client.signal]);
 
@@ -426,7 +468,7 @@ export class HttpRouter {
 			request.off('error', disconnect);
 			response.off('close', disconnect);
 		}
-	}
+	};
 
 	#reportFailure(code = 'HTTP_INTERNAL_ERROR'): void {
 		// 解析错误和插件异常可能含有请求数据，仅上报稳定标识。

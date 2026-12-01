@@ -2,7 +2,7 @@ import { version as hostVersion } from '../../../package.json' with { type: 'jso
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { on, once } from 'node:events';
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,6 +16,7 @@ import { pluginTablePrefix } from '../../../src/database/node/database-api.js';
 import { App } from '../../../src/app/node/app.js';
 import {
 	MarketplaceRepositorySchema,
+	RepositoryCatalogSchema,
 	type PluginDistribution,
 } from '../../../src/marketplace/marketplace-catalog-types.js';
 import {
@@ -26,12 +27,15 @@ import {
 	MarketplaceRetainedDataListSchema,
 	MarketplaceUninstallPlanSchema,
 	MarketplaceRuntimeImpactSchema,
+	marketplaceFrontendBase,
 } from '../../../src/marketplace/marketplace-http-types.js';
 import { MarketplaceInstallPlanSchema } from '../../../src/marketplace/marketplace-install-types.js';
 import { planMarketplaceInstall } from '../../../src/marketplace/node/marketplace-install-planner.js';
-import { marketplaceMigrations, MarketplaceStorage } from '../../../src/marketplace/node/marketplace-storage.js';
+import { MarketplaceStorage } from '../../../src/marketplace/node/marketplace-storage.js';
 import {
 	MarketplaceOperationSchema,
+	MarketplaceFrontendsSchema,
+	MarketplaceFrontendsTopic,
 	MarketplaceOperationsSchema,
 	MarketplaceOperationsTopic,
 	MarketplacePluginId,
@@ -77,45 +81,20 @@ async function setup(t: TestContext, { initializeOnly = false } = {}) {
 	};
 }
 
-test('商城补齐早期安装表的仓库字段并保留现有记录', async (t) => {
-	const { app } = await setup(t, { initializeOnly: true });
+test('市场从单个基线创建安装表并要求仓库来源具有仓库 ID', async (t) => {
+	const { app } = await setup(t);
 	const database = app.services.get('database');
-	const migrations = await marketplaceMigrations.getMigrations();
-	const signal = new AbortController().signal;
-	await database.migratePlugin(
-		MarketplacePluginId,
-		{
-			async getMigrations() {
-				return {
-					'001_plugins': {
-						async up(db) {
-							await migrations['001_plugins'].up(db);
-							await db.schema.alterTable('plugins').dropColumn('repositoryId').execute();
-						},
-					},
-					'002_repositories': migrations['002_repositories'],
-				};
-			},
-		},
-		signal,
+	const prefix = pluginTablePrefix(MarketplacePluginId);
+	const history = await database.withClient((db) =>
+		sql<{ name: string }>`select name from ${sql.table(prefix + 'migrations')}`.execute(db),
 	);
-	const table = pluginTablePrefix(MarketplacePluginId) + 'plugins';
-	const pluginId = '@example/retained-marketplace-row';
-	await database.withClient((db) =>
-		sql`insert into ${sql.table(table)} (pluginId, version, directory, source) values (${pluginId}, '1.0.0', 'fixture', 'local')`.execute(
-			db,
+	assert.deepEqual(history.rows, [{ name: '001_marketplace' }]);
+	await assert.rejects(
+		database.withClient((db) =>
+			sql`insert into ${sql.table(prefix + 'plugins')} (pluginId, version, directory, source, enabled)
+				values ('@example/repository-without-id', '1.0.0', 'fixture', 'repository', 1)`.execute(db),
 		),
-	);
-	await database.migratePlugin(MarketplacePluginId, marketplaceMigrations, signal);
-	const rows = await database.withClient((db) =>
-		sql<{
-			pluginId: string;
-			repositoryId: string | null;
-		}>`select pluginId, repositoryId from ${sql.table(table)}`.execute(db),
-	);
-	assert.deepEqual(
-		rows.rows.map(({ pluginId, repositoryId }) => ({ pluginId, repositoryId })),
-		[{ pluginId, repositoryId: null }],
+		/CHECK constraint failed/u,
 	);
 });
 
@@ -229,6 +208,35 @@ async function serveRepositories(t: TestContext) {
 			);
 			return origin + path;
 		},
+	};
+}
+
+async function serveArtifact(
+	repository: Awaited<ReturnType<typeof serveRepositories>>,
+	directory: string,
+	name: string,
+	version: string,
+	dependsOn?: Record<string, string>,
+	source?: string,
+) {
+	const path = await writePlugin(join(directory, version), name, { version, dependsOn, source });
+	const { package: manifest } = await inspectPluginPackage(path);
+	const archivePath = join(directory, randomUUID() + '.tgz');
+	await createArchive({ cwd: path, file: archivePath, gzip: true, prefix: 'package/' }, [
+		'package.json',
+		'index.mjs',
+	]);
+	const archive = await readFile(archivePath);
+	const route = '/' + encodeURIComponent(name) + '-' + version + '.tgz';
+	repository.replies.set(route, (response) => response.end(archive));
+	return {
+		package: manifest,
+		distributions: [
+			{
+				tarball: repository.origin + route,
+				integrity: 'sha512-' + createHash('sha512').update(archive).digest('base64'),
+			},
+		],
 	};
 }
 
@@ -565,6 +573,76 @@ test('只有前端入口的插件可以启用并在重启后恢复安装意图',
 	assert.deepEqual(await listInstalledPlugins(recovered.services.get('http').origin, cookie), [installed]);
 });
 
+test('浏览器资源仅为独立目录的同层 WASM Worker 放行 WebAssembly 编译', { timeout: 10000 }, async (t) => {
+	const { directory, app } = await setup(t);
+	const pluginId = '@test/worker-assets';
+	const plugin = await writePlugin(directory, pluginId, { frontendOnly: true });
+	const browser = join(plugin, 'browser');
+	const manifest = await inspectPluginPackage(plugin);
+	const assets = [
+		['pdf-assets/cmaps/UniJIS-UCS2-H.bcmap', 'application/octet-stream'],
+		['pdf-assets/standard_fonts/FoxitSerif.pfb', 'application/x-font-type1'],
+	] as const;
+	await Promise.all([
+		mkdir(join(browser, 'pdf-assets/cmaps'), { recursive: true }),
+		mkdir(join(browser, 'pdf-assets/standard_fonts'), { recursive: true }),
+	]);
+	await Promise.all([
+		rename(join(plugin, 'index.mjs'), join(browser, 'index.mjs')),
+		writeFile(
+			join(plugin, 'package.json'),
+			JSON.stringify({
+				...manifest.package,
+				nexus: { ...manifest.package.nexus, entry: { frontend: 'browser/index.mjs' } },
+			}),
+		),
+		writeFile(join(browser, 'test.wasm.worker.mjs'), 'export {};'),
+		writeFile(join(browser, 'pdf-assets/test.wasm.worker.mjs'), 'export {};'),
+		writeFile(join(browser, 'pdf-assets/linked.wasm.worker.mjs'), 'export {};'),
+		symlink('pdf-assets/linked.wasm.worker.mjs', join(browser, 'linked.wasm.worker.mjs')),
+		...assets.map(([asset]) => writeFile(join(browser, asset), Uint8Array.of(0, 255, 128))),
+	]);
+	await recordInstalledPlugin(app, plugin);
+	const origin = app.services.get('http').origin;
+	const cookie = await initializeOwner(origin);
+	const observe = await observeOperations(t, origin, cookie);
+	const response = await setEnabled(origin, pluginId, cookie, { enabled: true });
+	assert.equal(response.status, 202);
+	assert.equal((await observe(MarketplaceOperationSchema.parse(await response.json()).id)).state, 'succeeded');
+	const socket = new WebSocket(origin.replace('http:', 'ws:') + '/api/state/ws', { headers: { cookie } });
+	t.after(() => socket.terminate());
+	await once(socket, 'open');
+	const frame = once(socket, 'message');
+	socket.send(JSON.stringify({ type: 'subscribe', topic: MarketplaceFrontendsTopic }));
+	const message = StateMessageSchema.parse(JSON.parse((await frame)[0].toString()));
+	assert.equal(message.type, 'snapshot');
+	const entry = MarketplaceFrontendsSchema.parse(message.state).find((item) => item.pluginId === pluginId)?.entryURL;
+	assert.ok(entry);
+	assert.ok(entry.startsWith(marketplaceFrontendBase + '/'));
+	const originEntry = new URL(entry, origin);
+	const policy = "sandbox; default-src 'none'";
+	for (const [name, expected] of [
+		['index.mjs', policy],
+		['test.wasm.worker.mjs', policy + "; script-src 'wasm-unsafe-eval'"],
+		['pdf-assets/test.wasm.worker.mjs', policy],
+		['linked.wasm.worker.mjs', policy],
+	] as const) {
+		const target = new URL(name, originEntry);
+		const script = await fetch(target, { headers: { cookie } });
+		assert.equal(script.status, 200);
+		assert.equal(script.headers.get('content-security-policy'), expected);
+		await script.arrayBuffer();
+	}
+	for (const [asset, mime] of assets) {
+		const target = new URL(asset, originEntry);
+		const file = await fetch(target, { headers: { cookie } });
+		assert.equal(file.status, 200);
+		assert.equal(file.headers.get('content-type'), mime);
+		assert.deepEqual(new Uint8Array(await file.arrayBuffer()), Uint8Array.of(0, 255, 128));
+		assert.equal((await fetch(target)).status, 401);
+	}
+});
+
 test('恢复保留缺失、换包及激活失败的安装记录，并继续按依赖启动其余插件', { timeout: 10000 }, async (t) => {
 	const { directory, app, restart } = await setup(t);
 	const missing = await writePlugin(directory, '@test/missing');
@@ -797,6 +875,34 @@ test('仓库目录按宿主分配的来源合并，刷新失败保留缓存，�
 	assert.ok(remote.requests.every(({ cookie, path }) => cookie === undefined && path.endsWith('/catalog.json')));
 });
 
+test('目录重复读取隔离调用方修改，数据库直接替换后重新校验', async (t) => {
+	const { app } = await setup(t);
+	const scope = new PluginScope(() => {});
+	t.after(() => scope.close());
+	const db = app.services.get('database');
+	const storage = new MarketplaceStorage(db.bind(MarketplacePluginId, scope));
+	const repository = { id: randomUUID(), url: 'https://example.test/catalog.json', label: 'fixture' };
+	const catalog = RepositoryCatalogSchema.parse([catalogEntry('@test/first', 'https://example.test')]);
+	await storage.addRepository(repository, catalog);
+
+	const read = async () =>
+		(await storage.readCatalog()).find(({ repository: item }) => item.id === repository.id)?.catalog;
+
+	const initial = await read();
+	assert.ok(initial);
+	initial[0].versions[0].package.version = '9.9.9';
+	assert.equal((await read())?.[0].versions[0].package.version, catalog[0].versions[0].package.version);
+	const table = pluginTablePrefix(MarketplacePluginId) + 'repositories';
+	await db.withClient((client) =>
+		sql`update ${sql.table(table)} set catalogJson = '{}' where id = ${repository.id}`.execute(client),
+	);
+	await assert.rejects(read);
+	await storage.updateRepository(repository, []);
+	assert.deepEqual(await read(), []);
+	await storage.removeRepository(repository.id);
+	assert.equal(await read(), undefined);
+});
+
 test('仓库和本地使用同一份清单校验与 Node 引擎约束', { timeout: 10000 }, async (t) => {
 	const { app, directory } = await setup(t);
 	const remote = await serveRepositories(t);
@@ -814,6 +920,11 @@ test('仓库和本地使用同一份清单校验与 Node 引擎约束', { timeou
 
 	const entry = catalogEntry(id, remote.origin);
 	const [release] = entry.versions;
+	remote.publish('/catalog.json', [{ ...entry, versions: [{ package: release.package }] }]);
+	const missingDistributions = await marketRequest(origin, repositoriesPath, cookie, 'POST', { url });
+	assert.equal(missingDistributions.status, 502);
+	assert.equal((await missingDistributions.json()).code, 'MARKETPLACE_REPOSITORY_CATALOG_INVALID');
+
 	const manifest = { ...release.package, engines: { node: '<1.0.0' } };
 	remote.publish('/catalog.json', [{ ...entry, versions: [{ ...release, package: manifest }] }]);
 	const repository = await addRepository(origin, cookie, url);
@@ -981,6 +1092,7 @@ test('安装计划报告来源冲突、循环、SDK 和现有消费者的版本�
 			pluginId: update,
 			required: '^1.0.0',
 			actual: '2.0.0',
+			path: ['@test/consumer', update],
 		},
 	]);
 });
@@ -1006,32 +1118,10 @@ test('从仓库安装并更新实际产物，卸载保留数据，确认清除�
 		}
 	`;
 
-	async function artifact(name: string, version: string, dependsOn?: Record<string, string>, source?: string) {
-		const path = await writePlugin(join(directory, version), name, { version, dependsOn, source });
-		const { package: manifest } = await inspectPluginPackage(path);
-		const archivePath = join(directory, randomUUID() + '.tgz');
-		await createArchive({ cwd: path, file: archivePath, gzip: true, prefix: 'package/' }, [
-			'package.json',
-			'index.mjs',
-		]);
-		const archive = await readFile(archivePath);
-		const route = '/' + encodeURIComponent(name) + '-' + version + '.tgz';
-		repository.replies.set(route, (response) => response.end(archive));
-		return {
-			package: manifest,
-			distributions: [
-				{
-					tarball: repository.origin + route,
-					integrity: 'sha512-' + createHash('sha512').update(archive).digest('base64'),
-				},
-			],
-		};
-	}
-
 	const [provider, first, second] = await Promise.all([
-		artifact(dependency, '1.0.0'),
-		artifact(pluginId, '1.0.0', { [dependency]: '^1.0.0' }, migrations),
-		artifact(pluginId, '2.0.0', { [dependency]: '^1.0.0' }, migrations),
+		serveArtifact(repository, directory, dependency, '1.0.0'),
+		serveArtifact(repository, directory, pluginId, '1.0.0', { [dependency]: '^1.0.0' }, migrations),
+		serveArtifact(repository, directory, pluginId, '2.0.0', { [dependency]: '^1.0.0' }, migrations),
 	]);
 	const source = await addRepository(
 		origin,
@@ -1155,6 +1245,178 @@ test('从仓库安装并更新实际产物，卸载保留数据，确认清除�
 	assert.equal(
 		(await listInstalledPlugins(origin, cookie)).find((row) => row.pluginId === dependency)?.runtime?.runtime,
 		'running',
+	);
+});
+
+test('联动更新先校验整批，事务失败恢复原运行时，提交后按依赖顺序启动', { timeout: 25000 }, async (t) => {
+	const { app, directory } = await setup(t);
+	const repository = await serveRepositories(t);
+	const origin = app.services.get('http').origin;
+	const cookie = await initializeOwner(origin);
+	const completed = await observeOperations(t, origin, cookie);
+	const provider = '@test/linked-provider';
+	const consumer = '@test/linked-consumer';
+	const observer = '@test/linked-observer';
+	const lifecycle = join(directory, 'lifecycle');
+	const packages = join(directory, 'data', 'plugin-packages');
+	const database = app.services.get('database');
+	const installTable = pluginTablePrefix(MarketplacePluginId) + 'plugins';
+
+	function artifact(name: string, version: string, dependsOn?: Record<string, string>) {
+		return serveArtifact(
+			repository,
+			directory,
+			name,
+			version,
+			dependsOn,
+			`
+				import { appendFile } from 'node:fs/promises';
+				const identity = ${JSON.stringify(`${name}@${version}`)};
+				const event = (phase) => appendFile(${JSON.stringify(lifecycle)}, phase + ':' + identity + '\\n');
+				export async function activate(ctx) {
+					await event('start');
+					ctx.self.readiness.set({state:'ready'});
+				}
+				export async function deactivate() { await event('stop'); }
+			`,
+		);
+	}
+
+	async function install(plan: Awaited<ReturnType<typeof previewInstall>>) {
+		const response = await marketRequest(origin, managerPath + '/install', cookie, 'POST', { plan });
+		assert.equal(response.status, 202, await response.clone().text());
+		return completed(MarketplaceOperationSchema.parse(await response.json()).id);
+	}
+
+	const [providerOld, providerNew, providerNext, consumerOld, consumerNew, consumerFailed, observerPackage] =
+		await Promise.all([
+			artifact(provider, '1.0.0'),
+			artifact(provider, '2.0.0'),
+			artifact(provider, '3.0.0'),
+			artifact(consumer, '1.0.0', { [provider]: '^1.0.0' }),
+			artifact(consumer, '2.0.0', { [provider]: '^2.0.0' }),
+			serveArtifact(
+				repository,
+				directory,
+				consumer,
+				'3.0.0',
+				{ [provider]: '^3.0.0' },
+				`
+			export const migrations = { async getMigrations() {
+				return { afterUpdate: { async up(db) {
+					await db.schema.createTable('activation_migration').addColumn('id', 'text').execute();
+				}} };
+			}};
+			export function activate() { throw new Error('test activation failure'); }
+		`,
+			),
+			artifact(observer, '1.0.0', { [consumer]: '*' }),
+		]);
+	const { id: repositoryId } = await addRepository(
+		origin,
+		cookie,
+		repository.publish('/linked.json', [
+			{ id: provider, versions: [providerOld, providerNew, providerNext] },
+			{ id: consumer, versions: [consumerOld, consumerNew, consumerFailed] },
+			{ id: observer, versions: [observerPackage] },
+		]),
+	);
+	assert.equal((await install(await previewInstall(origin, cookie, repositoryId, consumer))).state, 'succeeded');
+	assert.equal((await install(await previewInstall(origin, cookie, repositoryId, observer))).state, 'succeeded');
+	const originalEvents = await readFile(lifecycle, 'utf8');
+	const originalDirs = (await readdir(packages)).sort();
+	const originalPlugins = await listInstalledPlugins(origin, cookie);
+	const plan = await previewInstall(origin, cookie, repositoryId, consumer, '2.0.0');
+	assert.deepEqual(
+		plan.steps.map(({ action, package: { name, version } }) => [action, name, version]),
+		[
+			['update', provider, '2.0.0'],
+			['update', consumer, '2.0.0'],
+		],
+	);
+	assert.deepEqual(plan.affected, [observer]);
+
+	const secondArtifact = new URL(consumerNew.distributions[0]!.tarball).pathname;
+	const secondReply = repository.replies.get(secondArtifact)!;
+	repository.replies.set(secondArtifact, (response) => response.end('invalid package bytes'));
+	const requestStart = repository.requests.length;
+	const invalid = await install(plan);
+	assert.equal(invalid.error, 'MARKETPLACE_PACKAGE_INVALID');
+	assert.equal(invalid.committed, false);
+	assert.equal(invalid.completedPackages, undefined);
+	assert.deepEqual(
+		[...new Set(repository.requests.slice(requestStart).map(({ path }) => path))],
+		[new URL(providerNew.distributions[0]!.tarball).pathname, secondArtifact],
+	);
+	assert.deepEqual(await listInstalledPlugins(origin, cookie), originalPlugins);
+	assert.deepEqual((await readdir(packages)).sort(), originalDirs);
+	assert.equal(await readFile(lifecycle, 'utf8'), originalEvents);
+	repository.replies.set(secondArtifact, secondReply);
+
+	// 拒绝整批的第二次写入，验证第一项写入也回滚且旧运行时可以重启。
+	await database.withClient((db) =>
+		sql`CREATE TRIGGER test_block_linked_install BEFORE UPDATE ON ${sql.id(installTable)}
+			WHEN NEW."pluginId" = '@test/linked-consumer' AND NEW.version = '2.0.0'
+			BEGIN SELECT RAISE(ABORT, 'test rejected update'); END`.execute(db),
+	);
+	const rejected = await install(plan);
+	assert.equal(rejected.error, 'MARKETPLACE_OPERATION_FAILED');
+	assert.equal(rejected.committed, false);
+	assert.deepEqual(await listInstalledPlugins(origin, cookie), originalPlugins);
+	assert.deepEqual((await readdir(packages)).sort(), originalDirs);
+	const stopped = [`stop:${observer}@1.0.0`, `stop:${consumer}@1.0.0`, `stop:${provider}@1.0.0`];
+	const rollbackEvents = await readFile(lifecycle, 'utf8');
+	assert.deepEqual(rollbackEvents.slice(originalEvents.length).trim().split('\n'), [
+		...stopped,
+		`start:${provider}@1.0.0`,
+		`start:${consumer}@1.0.0`,
+		`start:${observer}@1.0.0`,
+	]);
+	await database.withClient((db) => sql`DROP TRIGGER test_block_linked_install`.execute(db));
+
+	const updated = await install(plan);
+	assert.equal(updated.state, 'succeeded');
+	assert.equal(updated.committed, true);
+	assert.deepEqual(updated.completedPackages, [provider, consumer]);
+	const versions = new Map([
+		[provider, '2.0.0'],
+		[consumer, '2.0.0'],
+		[observer, '1.0.0'],
+	]);
+	for (const { pluginId, version, runtime } of await listInstalledPlugins(origin, cookie)) {
+		assert.equal(version, versions.get(pluginId));
+		assert.equal(runtime?.runtime, 'running');
+	}
+	const currentDirs = await readdir(packages);
+	assert.equal(currentDirs.length, originalDirs.length);
+	assert.equal(originalDirs.filter((item) => !currentDirs.includes(item)).length, 2);
+	assert.deepEqual((await readFile(lifecycle, 'utf8')).slice(rollbackEvents.length).trim().split('\n'), [
+		...stopped,
+		`start:${provider}@2.0.0`,
+		`start:${consumer}@2.0.0`,
+		`start:${observer}@1.0.0`,
+	]);
+
+	const failed = await install(await previewInstall(origin, cookie, repositoryId, consumer, '3.0.0'));
+	assert.equal(failed.error, 'MARKETPLACE_PLUGIN_START_FAILED');
+	assert.equal(failed.committed, true);
+	const packagesAfterFailure = new Map(
+		(await listInstalledPlugins(origin, cookie)).map((row) => [row.pluginId, row]),
+	);
+	assert.equal(packagesAfterFailure.get(provider)?.version, '3.0.0');
+	assert.equal(packagesAfterFailure.get(provider)?.runtime?.runtime, 'running');
+	assert.equal(packagesAfterFailure.get(consumer)?.version, '3.0.0');
+	assert.equal(packagesAfterFailure.get(consumer)?.issue, 'MARKETPLACE_PLUGIN_START_FAILED');
+	assert.equal(packagesAfterFailure.get(observer)?.version, '1.0.0');
+	assert.equal(packagesAfterFailure.get(observer)?.runtime?.runtime, 'stopped');
+	const migrationTable = pluginTablePrefix(consumer) + 'activation_migration';
+	assert.equal(
+		(
+			await database.withClient((db) =>
+				sql`SELECT name FROM sqlite_schema WHERE name = ${migrationTable}`.execute(db),
+			)
+		).rows.length,
+		1,
 	);
 });
 

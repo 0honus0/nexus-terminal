@@ -373,20 +373,23 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 		await expect(html).toHaveAttribute('data-ui-mode', 'light');
 
 		const file = backup.getByLabel('Choose a backup file');
-		await file.setInputFiles({
-			name: 'broken.json',
-			mimeType: 'application/json',
-			buffer: Buffer.from('{'),
-		});
 		const importPanel = backup.locator('.nexus-backup__sections').getByRole('region', { name: 'Import' });
 		const previewButton = importPanel.getByRole('button', { name: 'Restore', exact: true });
 		const preview = page.getByRole('dialog', { name: 'Restore', exact: true });
 		const toast = page.locator('[data-ui="toast"]');
 
 		await importPanel.getByLabel('Password').fill('wrong-password');
-		await previewButton.click();
-		await expect(toast.getByText('This backup file is invalid.')).toBeVisible();
-		await expect(preview).toHaveCount(0);
+		for (const [name, contents] of [
+			['broken.json', '{'],
+			['unsupported-version.json', JSON.stringify({ ...archiveData, format: 0 })],
+		] as const) {
+			await file.setInputFiles({ name, mimeType: 'application/json', buffer: Buffer.from(contents) });
+			await previewButton.click();
+			await expect(toast.getByText('This backup file is invalid.')).toBeVisible();
+			await expect(preview).toHaveCount(0);
+			await toast.getByRole('button', { name: 'Dismiss', exact: true }).click();
+			await expect(toast.getByText('This backup file is invalid.')).toHaveCount(0);
+		}
 		await file.setInputFiles({
 			name: 'nexus-backup.json',
 			mimeType: 'application/json',
@@ -399,20 +402,21 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 
 		await importPanel.getByLabel('Password').fill('test-backup-password');
 		await previewButton.click();
-		await expect(preview.getByText('@nexus-terminal/settings · 1 rows')).toBeVisible();
+		await expect(preview.getByText('@nexus-terminal/settings · 1 row')).toBeVisible();
 		expect(
 			SettingsSnapshotSchema.parse(await (await page.request.get(origin + settingsBase)).json()).preferences
 				.theme,
 		).toBe('light');
 		await preview.getByRole('button', { name: 'Cancel', exact: true }).click();
 		await expect(preview).toHaveCount(0);
+		await expect(previewButton).toBeFocused();
 		await expect(html).toHaveAttribute('data-ui-mode', 'light');
 		expect(
 			SettingsSnapshotSchema.parse(await (await page.request.get(origin + settingsBase)).json()).preferences
 				.theme,
 		).toBe('light');
 		await previewButton.click();
-		await expect(preview.getByText('@nexus-terminal/settings · 1 rows')).toBeVisible();
+		await expect(preview.getByText('@nexus-terminal/settings · 1 row')).toBeVisible();
 		await preview.getByRole('button', { name: 'Restore', exact: true }).click();
 		await expect(preview).toHaveCount(0);
 		await expect(toast.getByText('Restore complete.', { exact: true })).toBeVisible();
@@ -429,7 +433,9 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 		const searchLogs = logs.getByRole('searchbox', { name: 'Search messages, sources or event codes' });
 		const level = logs.getByRole('combobox', { name: 'Log level' });
 		await searchLogs.fill('BACKUP_FILE_INVALID');
-		const failedBackup = logs.locator('details').filter({ hasText: 'This backup file is invalid.' });
+		const failedBackups = logs.locator('details').filter({ hasText: 'This backup file is invalid.' });
+		await expect(failedBackups).toHaveCount(2);
+		const failedBackup = failedBackups.first();
 		await expect(failedBackup).toBeVisible();
 		await failedBackup.locator('summary').press('Enter');
 		await expect(failedBackup.locator('dd').filter({ hasText: 'BACKUP_FILE_INVALID' })).toBeVisible();
@@ -474,12 +480,15 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 		await expect(page.locator('[data-ui="select-content"]')).toHaveCount(0);
 		const focusedControl = settings.getByRole('button', { name: 'System', exact: true });
 		await focusedControl.focus();
-		// 备份通知优先响应 Escape，最多四条。设置窗口随后响应 Escape。
-		for (let remaining = 4; remaining > 0 && (await toast.isVisible()); remaining--) {
-			await focusedControl.press('Escape');
+		const toastStack = page.locator('[data-ui="toast-stack"]');
+		// 待处理的备份通知优先响应 Escape。退出动画仍可在队列清空后播放。
+		for (let remaining = 4; remaining > 0; remaining--) {
+			if ((await toastStack.getAttribute('data-count')) === '0') break;
+			await page.keyboard.press('Escape');
 			await expect(settings).toBeVisible();
 		}
-		await focusedControl.press('Escape');
+		await expect(toastStack).toHaveAttribute('data-count', '0');
+		await page.keyboard.press('Escape');
 		await expect(settings).toHaveCount(0);
 		await page.getByRole('button', { name: 'Settings', exact: true }).click();
 		const motion = page.getByRole('switch', { name: 'Motion effects' });
@@ -680,6 +689,21 @@ test('匿名阶段只加载就绪的登录插件和依赖，登录复用实例�
 		await page.goto(origin);
 		const login = page.getByRole('button', { name: 'Fixture sign-in' });
 		await expect(login).toBeVisible();
+		const originalViewport = page.viewportSize();
+		await page.setViewportSize({ width: 390, height: 310 });
+		const language = page.getByRole('combobox', { name: 'Language' });
+		const toggle = page.getByRole('button', { name: 'Show password' });
+		await toggle.scrollIntoViewIfNeeded();
+		// On a short viewport a fixed language picker used to cover the password visibility control.
+		const visibleAtCenter = await toggle.evaluate((element) => {
+			const rect = element.getBoundingClientRect();
+			return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+		});
+		expect(visibleAtCenter).toBe(true);
+		await language.click();
+		await page.keyboard.press('Escape');
+		await expect(language).toBeFocused();
+		if (originalViewport) await page.setViewportSize(originalViewport);
 		await expect(page.locator('html')).toHaveAttribute('data-login-activations', '1');
 		await page.getByRole('textbox', { name: 'Username' }).fill('owner');
 		await page.getByLabel('Password', { exact: true }).fill('invalid-password');

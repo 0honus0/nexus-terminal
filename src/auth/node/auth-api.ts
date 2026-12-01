@@ -1,3 +1,5 @@
+import { addAbortListener } from 'node:events';
+import { ServerResponse, type IncomingMessage } from 'node:http';
 import type { Request, RequestHandler } from 'express';
 import { MemoryStore, rateLimit } from 'express-rate-limit';
 import session from 'express-session';
@@ -33,9 +35,72 @@ export interface AuthConnectionPermit {
 	dispose(): void;
 }
 
-interface UpgradeSession {
-	readonly request: Request;
-	readonly controller: AbortController;
+class UpgradeSession implements AuthConnectionPermit {
+	readonly signal: AbortSignal;
+	readonly #request: Request;
+	readonly #controller = new AbortController();
+	readonly #cleanup: Disposable;
+	readonly #hasIdentity: (request: Request, signal: AbortSignal) => Promise<boolean>;
+	readonly #release: (permit: UpgradeSession) => void;
+	#expiry: ReturnType<typeof setTimeout> | undefined;
+	#disposed = false;
+
+	constructor(
+		request: Request,
+		parent: AbortSignal,
+		hasIdentity: (request: Request, signal: AbortSignal) => Promise<boolean>,
+		release: (permit: UpgradeSession) => void,
+	) {
+		this.#request = request;
+		this.#hasIdentity = hasIdentity;
+		this.#release = release;
+		this.signal = AbortSignal.any([parent, this.#controller.signal]);
+		this.#cleanup = addAbortListener(this.signal, this.dispose);
+	}
+
+	startExpiry(): boolean {
+		const deadline = this.#request.session.cookie.expires?.getTime();
+		if (deadline === undefined) return true;
+		const remaining = deadline - Date.now();
+		if (remaining <= 0) return false;
+		this.#expiry = setTimeout(() => this.revoke(), remaining);
+		this.#expiry.unref();
+		return true;
+	}
+
+	belongsTo(sessionId: string): boolean {
+		return this.#request.sessionID === sessionId;
+	}
+
+	revoke(): void {
+		this.#controller.abort(new CodedError('AUTH_SESSION_EXPIRED'));
+	}
+
+	readonly dispose = (): void => {
+		if (this.#disposed) return;
+		this.#disposed = true;
+		this.#cleanup[Symbol.dispose]();
+		clearTimeout(this.#expiry);
+		this.#release(this);
+		this.revoke();
+	};
+
+	readonly validate = async (): Promise<boolean> => {
+		if (this.signal.aborted) return false;
+		try {
+			const reloaded = await new Promise<boolean>((resolve) => {
+				this.#request.session.reload((cause: unknown) => resolve(!cause));
+			});
+			if (reloaded && !this.signal.aborted && (await this.#hasIdentity(this.#request, this.signal))) return true;
+		} catch (cause) {
+			if (!this.signal.aborted) {
+				this.revoke();
+				throw cause;
+			}
+		}
+		this.revoke();
+		return false;
+	};
 }
 
 interface AuthOptions {
@@ -126,73 +191,35 @@ export class AuthApi {
 		signal.throwIfAborted();
 		// express-session 读取 Node 请求并在 Store 查询之前填好 sessionID。
 		const request = message as Request;
-		const upgrade: UpgradeSession = { request, controller: new AbortController() };
-		const lifetime = AbortSignal.any([signal, upgrade.controller.signal]);
-		let expiry: ReturnType<typeof setTimeout> | undefined;
+		const upgrade = new UpgradeSession(request, signal, this.#hasIdentity, (permit) =>
+			this.#upgradeSessions.delete(permit),
+		);
 		let granted = false;
-
-		const dispose = () => {
-			this.#upgradeSessions.delete(upgrade);
-			clearTimeout(expiry);
-			lifetime.removeEventListener('abort', dispose);
-		};
-
 		this.#upgradeSessions.add(upgrade);
-		lifetime.addEventListener('abort', dispose, { once: true });
 		try {
 			const response = new ServerResponse(message) as Parameters<HttpAuthenticate>[1];
-			if (!(await this.authenticate(request, response, lifetime)) || lifetime.aborted) return;
-			const deadline = request.session.cookie.expires?.getTime();
-			if (deadline !== undefined && deadline <= Date.now()) return;
-			if (deadline !== undefined) {
-				expiry = setTimeout(
-					() => upgrade.controller.abort(new CodedError('AUTH_SESSION_EXPIRED')),
-					deadline - Date.now(),
-				);
-				expiry.unref();
-			}
+			if (!(await this.authenticate(request, response, upgrade.signal)) || upgrade.signal.aborted) return;
+			if (!upgrade.startExpiry()) return;
 			granted = true;
-			return {
-				signal: lifetime,
-				dispose,
-
-				validate: async () => {
-					if (lifetime.aborted) return false;
-					try {
-						const reloaded = await new Promise<boolean>((resolve) => {
-							request.session.reload((cause: unknown) => resolve(!cause));
-						});
-						if (reloaded && !lifetime.aborted && (await this.#hasIdentity(request, lifetime))) return true;
-					} catch (cause) {
-						if (!lifetime.aborted) {
-							upgrade.controller.abort(new CodedError('AUTH_SESSION_EXPIRED'));
-							throw cause;
-						}
-					}
-					upgrade.controller.abort(new CodedError('AUTH_SESSION_EXPIRED'));
-					return false;
-				},
-			};
+			return upgrade;
 		} catch (cause) {
-			if (!lifetime.aborted) throw cause;
+			if (!upgrade.signal.aborted) throw cause;
 			return undefined;
 		} finally {
-			if (!granted) dispose();
+			if (!granted) upgrade.dispose();
 		}
 	}
 
-	async #hasIdentity(request: Request, signal: AbortSignal): Promise<boolean> {
+	readonly #hasIdentity = async (request: Request, signal: AbortSignal): Promise<boolean> => {
 		if (request.session?.identityVersion === undefined) return false;
 		const owner = await this.#storage.getOwner();
 		signal.throwIfAborted();
 		return owner?.version === request.session.identityVersion;
-	}
+	};
 
 	#revokeConnections(sessionId?: string): void {
-		for (const { request, controller } of this.#upgradeSessions) {
-			if (sessionId === undefined || request.sessionID === sessionId) {
-				controller.abort(new CodedError('AUTH_SESSION_EXPIRED'));
-			}
+		for (const permit of this.#upgradeSessions) {
+			if (sessionId === undefined || permit.belongsTo(sessionId)) permit.revoke();
 		}
 	}
 
@@ -389,5 +416,3 @@ export class AuthApi {
 		}
 	}
 }
-
-import { ServerResponse, type IncomingMessage } from 'node:http';

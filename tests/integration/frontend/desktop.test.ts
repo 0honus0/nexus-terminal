@@ -17,8 +17,12 @@ afterEach(() => {
 	localStorage.clear();
 });
 
-it('损坏布局回退到默认桌面，用户编辑后才替换原记录', async () => {
-	const invalid = '{"compact":{}}';
+const emptyProfile = { pages: [{ id: 'home', tiles: [] }], hidden: [], current: 'home' };
+
+it.each([
+	['损坏', '{"compact":{}}'],
+	['旧分档', JSON.stringify({ compact: emptyProfile, medium: emptyProfile, wide: emptyProfile })],
+])('%s布局回退到默认桌面，用户编辑后才替换原记录', async (_, invalid) => {
 	localStorage.setItem(layoutKey, invalid);
 	const { desktop, log } = openDesktop();
 	const settings = { key: 'settings', label: 'Settings', w: 2, h: 1 };
