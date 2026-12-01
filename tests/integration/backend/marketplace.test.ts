@@ -756,14 +756,14 @@ test('市场在激活完成前返回 202，客户端关闭请求后宿主继续�
 });
 
 test('官方仓库只在本地登记一次，目录离线时保留缓存', { timeout: 10000 }, async (t) => {
-	const url = 'https://raw.githubusercontent.com/0honus0/nexus-plugin/catalog/catalog.json';
+	const url = 'https://raw.githubusercontent.com/0honus0/nexus-plugin/main/catalog.json';
 	const manifest = catalogEntry('@test/official', 'https://example.test');
 	const originalFetch = globalThis.fetch;
+	const requests: string[] = [];
 	let online = true;
-	let requests = 0;
 	t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
 		if (input !== url) return originalFetch(input, init);
-		requests++;
+		requests.push(input);
 		if (!online) throw new TypeError('offline');
 		return Response.json([manifest]);
 	});
@@ -779,14 +779,17 @@ test('官方仓库只在本地登记一次，目录离线时保留缓存', { tim
 	const catalog = async () =>
 		MarketplaceCatalogListSchema.parse(await (await marketRequest(origin, catalogPath, cookie)).json()).items;
 
-	const [official] = await repositories();
+	const initial = await repositories();
+	assert.equal(initial.length, 1);
+	const [official] = initial;
 	assert.equal(official.url, url);
 	assert.equal(official.official, true);
 	assert.deepEqual(await catalog(), []);
-	assert.equal(requests, 0);
+	assert.deepEqual(requests, []);
 
 	const path = `${repositoriesPath}/${official.id}`;
 	assert.equal((await marketRequest(origin, path + '/refresh', cookie, 'POST')).status, 204);
+	assert.deepEqual(requests, [url]);
 	online = false;
 	assert.equal((await marketRequest(origin, path + '/refresh', cookie, 'POST')).status, 502);
 	assert.equal((await catalog())[0].versions[0].repositoryId, official.id);
@@ -794,7 +797,7 @@ test('官方仓库只在本地登记一次，目录离线时保留缓存', { tim
 	origin = (await restart()).services.get('http').origin;
 	assert.deepEqual(await repositories(), [official]);
 	assert.equal((await catalog())[0].id, manifest.id);
-	assert.equal(requests, 2);
+	assert.deepEqual(requests, [url, url]);
 	assert.equal((await marketRequest(origin, path, cookie, 'DELETE')).status, 204);
 	origin = (await restart()).services.get('http').origin;
 	assert.deepEqual(await repositories(), []);
