@@ -1,9 +1,17 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
-import { Kysely, SqliteAdapter, SqliteIntrospector, sql, type DatabaseMetadataOptions } from 'kysely';
+import {
+	CompiledQuery,
+	Kysely,
+	SqliteAdapter,
+	SqliteIntrospector,
+	sql,
+	type DatabaseConnection as KyselyConnection,
+	type DatabaseMetadataOptions,
+} from 'kysely';
 import { Migrator, type MigrationProvider } from 'kysely/migration';
-import { GenericSqliteWorkerDialect } from 'kysely-generic-sqlite/worker';
+import { GenericSqliteWorkerDialect, GenericSqliteWorkerDriver } from 'kysely-generic-sqlite/worker';
 import { createNodeWorkerExecutor } from 'kysely-generic-sqlite/worker-helper-node';
 import type { PluginScopeApi } from '../../plugin/plugin-api.js';
 import { CodedError } from '../../utils/error.js';
@@ -29,16 +37,24 @@ class TransactionalSqliteAdapter extends SqliteAdapter {
 	}
 }
 
+class SqliteMigrationDriver extends GenericSqliteWorkerDriver<Worker, Record<string, unknown>> {
+	override async beginTransaction(connection: KyselyConnection): Promise<void> {
+		// 先取得写锁，再读取迁移历史，避免其他连接写入后读事务无法升级。
+		await connection.executeQuery(CompiledQuery.raw('begin immediate'));
+	}
+}
+
 class DatabaseDialect extends GenericSqliteWorkerDialect<Worker, Record<string, unknown>> {
+	protected readonly workerExecutor: ReturnType<typeof createNodeWorkerExecutor>;
 	readonly #tablePrefix: string | undefined;
 
-	constructor(options: DatabaseWorkerOptions) {
-		super(
-			createNodeWorkerExecutor({
-				worker: () => new Worker(new URL('./database-worker.ts', import.meta.url), { workerData: options }),
-			}),
-		);
-		this.#tablePrefix = options.tablePrefix;
+	constructor(workerData: DatabaseWorkerOptions) {
+		const executor = createNodeWorkerExecutor({
+			worker: () => new Worker(new URL('./database-worker.ts', import.meta.url), { workerData }),
+		});
+		super(executor);
+		this.workerExecutor = executor;
+		this.#tablePrefix = workerData.tablePrefix;
 	}
 
 	override createAdapter(): SqliteAdapter {
@@ -52,6 +68,10 @@ class DatabaseDialect extends GenericSqliteWorkerDialect<Worker, Record<string, 
 	override createIntrospector(db: Kysely<unknown>) {
 		return this.#tablePrefix ? new PluginDatabaseIntrospector(db, this.#tablePrefix) : super.createIntrospector(db);
 	}
+}
+
+class PluginMigrationDialect extends DatabaseDialect {
+	override readonly createDriver = () => new SqliteMigrationDriver(this.workerExecutor);
 }
 
 class PluginDatabaseIntrospector extends SqliteIntrospector {
@@ -74,14 +94,14 @@ class PluginDatabaseIntrospector extends SqliteIntrospector {
 }
 
 class DatabaseConnection {
-	readonly #options: DatabaseWorkerOptions;
+	readonly #dialect: DatabaseDialect;
 	readonly #operations = new Set<Promise<unknown>>();
 	#client: Kysely<unknown> | undefined;
 	#initializing: Promise<void> | undefined;
 	#closing: Promise<void> | undefined;
 
-	constructor(options: DatabaseWorkerOptions) {
-		this.#options = options;
+	constructor(dialect: DatabaseDialect) {
+		this.#dialect = dialect;
 	}
 
 	initialize(signal: AbortSignal): Promise<void> {
@@ -134,7 +154,7 @@ class DatabaseConnection {
 	async #initialize(signal: AbortSignal): Promise<void> {
 		signal.throwIfAborted();
 		const client = new Kysely<unknown>({
-			dialect: new DatabaseDialect(this.#options),
+			dialect: this.#dialect,
 		});
 
 		try {
@@ -175,7 +195,7 @@ export class DatabaseApi {
 
 	constructor({ directory }: DatabaseOptions) {
 		this.#filename = join(directory, 'nexus.sqlite');
-		this.#host = new DatabaseConnection({ filename: this.#filename });
+		this.#host = new DatabaseConnection(new DatabaseDialect({ filename: this.#filename }));
 	}
 
 	initialize(signal: AbortSignal): Promise<void> {
@@ -196,10 +216,9 @@ export class DatabaseApi {
 	bind(ownerId: string, scope: PluginScopeApi): PluginDatabaseApi {
 		scope.signal.throwIfAborted();
 		this.#host.assertReady();
-		const connection = new DatabaseConnection({
-			filename: this.#filename,
-			tablePrefix: pluginTablePrefix(ownerId),
-		});
+		const connection = new DatabaseConnection(
+			new DatabaseDialect({ filename: this.#filename, tablePrefix: pluginTablePrefix(ownerId) }),
+		);
 		scope.onDispose(() => this.#releasePlugin(connection));
 		this.#plugins.add(connection);
 		return new PluginDatabase(connection, scope.signal);
@@ -209,10 +228,9 @@ export class DatabaseApi {
 	async migratePlugin(ownerId: string, migrations: MigrationProvider, signal: AbortSignal): Promise<void> {
 		signal.throwIfAborted();
 		this.#host.assertReady();
-		const connection = new DatabaseConnection({
-			filename: this.#filename,
-			tablePrefix: pluginTablePrefix(ownerId),
-		});
+		const connection = new DatabaseConnection(
+			new PluginMigrationDialect({ filename: this.#filename, tablePrefix: pluginTablePrefix(ownerId) }),
+		);
 		this.#plugins.add(connection);
 		try {
 			await connection.initialize(signal);

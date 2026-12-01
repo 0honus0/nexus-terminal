@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { sql, type Kysely } from 'kysely';
 import { App } from '../../../src/app/node/app.js';
-import { DatabaseApi } from '../../../src/database/node/database-api.js';
+import { DatabaseApi, pluginTablePrefix } from '../../../src/database/node/database-api.js';
 
 type ItemsSchema = { items: { id: number; value: string } };
 
@@ -179,6 +180,52 @@ test('宿主模块各自读取自己的迁移历史，相同迁移编号可以�
 		assert.ok(tables.some(({ name }) => name === 'items'));
 		assert.ok(tables.some(({ name }) => name === 'settings'));
 	} finally {
+		await database.close();
+	}
+});
+
+test('插件迁移在读取迁移历史前获取同一数据库的写锁', async (t) => {
+	const directory = await withDirectory(t);
+	const database = new DatabaseApi({ directory });
+	const signal = new AbortController().signal;
+	const owner = '@nexus-terminal/database-migration-test';
+	const entered = gate();
+	const resume = gate();
+	try {
+		await database.initialize(signal);
+		await database.withClient(createItems);
+		const migration = database.migratePlugin(
+			owner,
+			{
+				async getMigrations() {
+					return {
+						'001_items': {
+							async up(db) {
+								entered.resolve();
+								await resume.promise;
+								await createItems(db);
+							},
+						},
+					};
+				},
+			},
+			signal,
+		);
+		await Promise.race([entered.promise, migration]);
+
+		// 用独立连接模拟认证写入，关闭 busy 等待以直接观察迁移是否持有写锁。
+		using writer = new DatabaseSync(join(directory, 'nexus.sqlite'), { timeout: 0 });
+		const insert = "insert into items (id, value) values (1, 'owner')";
+		assert.throws(() => writer.exec(insert), { code: 'ERR_SQLITE_ERROR', errcode: 5 });
+
+		resume.resolve();
+		await migration;
+		writer.exec(insert);
+		assert.ok(
+			writer.prepare('select name from sqlite_schema where name = ?').get(`${pluginTablePrefix(owner)}items`),
+		);
+	} finally {
+		resume.resolve();
 		await database.close();
 	}
 });
