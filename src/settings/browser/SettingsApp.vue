@@ -622,7 +622,7 @@
 		.settings-card,
 		.settings-account {
 			--settings-card-inline: 15px;
-			--settings-control-column: clamp(min(120px, 50%), 44%, 140px);
+			--settings-control-column: clamp(min(128px, 50%), 44%, 140px);
 		}
 		.settings-card {
 			--settings-card-bottom: 14px;
