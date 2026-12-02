@@ -23,7 +23,10 @@ it('switches between adjacent selectors without locking the page or keeping both
 	const wrapper = mount(
 		{
 			render: () =>
-				h('div', [h(UiSelect, { options, modelValue: 'all' }), h(UiSelect, { options, modelValue: 'all' })]),
+				h('div', [
+					h(UiSelect, { options, modelValue: 'all' }),
+					h(UiSelect, { options, modelValue: 'all', textAlign: 'center', appearance: 'filled' }),
+				]),
 		},
 		{ attachTo: document.body },
 	);
@@ -34,11 +37,13 @@ it('switches between adjacent selectors without locking the page or keeping both
 	observer.observe(wrapper.element, { childList: true, characterData: true, subtree: true });
 	try {
 		const triggers = wrapper.findAll('[data-ui="select"]');
+		expect(triggers.map((trigger) => trigger.attributes('data-text-align'))).toEqual(['start', 'center']);
 		for (const trigger of triggers)
 			Object.defineProperty(trigger.element, 'hasPointerCapture', { value: () => false });
 		await triggers[0].trigger('keydown', { key: 'ArrowDown' });
 		await flushPromises();
 		expect(triggers[0].attributes('aria-expanded')).toBe('true');
+		expect(document.querySelector('[role="listbox"]')?.getAttribute('data-text-align')).toBe('start');
 		expect(document.body.style.pointerEvents).not.toBe('none');
 		expect(document.body.style.overflow).not.toBe('hidden');
 		await new Promise((resolve) => setTimeout(resolve, 10));
@@ -48,7 +53,11 @@ it('switches between adjacent selectors without locking the page or keeping both
 		await flushPromises();
 		expect(triggers[0].attributes('aria-expanded')).toBe('false');
 		expect(triggers[1].attributes('aria-expanded')).toBe('true');
-		expect(document.querySelectorAll('[role="listbox"]')).toHaveLength(1);
+		const menus = document.querySelectorAll('[role="listbox"]');
+		expect(menus).toHaveLength(1);
+		expect(menus[0].getAttribute('data-text-align')).toBe('center');
+		expect(menus[0].getAttribute('data-appearance')).toBe('filled');
+		expect(menus[0].querySelector('[data-state="checked"] .ui-select-option__indicator')).not.toBeNull();
 		expect(observedLabels.length).toBeGreaterThan(0);
 		expect(observedLabels.every((labels) => labels.length === 2 && labels.every((label) => label === 'All'))).toBe(
 			true,

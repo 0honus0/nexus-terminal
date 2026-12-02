@@ -8,6 +8,7 @@
 		SelectContent,
 		SelectIcon,
 		SelectItem,
+		SelectItemIndicator,
 		SelectItemText,
 		SelectPortal,
 		SelectRoot,
@@ -17,7 +18,7 @@
 		SelectValue,
 		SelectViewport,
 	} from 'reka-ui';
-	import { ChevronDown, ChevronUp } from '@lucide/vue';
+	import { Check, ChevronDown, ChevronUp } from '@lucide/vue';
 	defineOptions({ inheritAttrs: false });
 	const value = defineModel<string>();
 	const open = defineModel<boolean>('open', { default: false });
@@ -38,6 +39,8 @@
 		disabled: false,
 		invalid: false,
 		block: false,
+		appearance: 'plain',
+		textAlign: 'start',
 		contentAlign: 'center',
 	});
 	const unavailable = computed(() => props.disabled || props.options.length === 0);
@@ -103,6 +106,8 @@
 			v-bind="$attrs"
 			data-ui="select"
 			:data-density="props.density"
+			:data-appearance="props.appearance"
+			:data-text-align="props.textAlign"
 			:aria-invalid="props.invalid || undefined"
 			class="ui-select"
 			:class="{ 'ui-select--block': props.block }"
@@ -116,6 +121,8 @@
 					v-if="open"
 					force-mount
 					data-ui="select-content"
+					:data-appearance="props.appearance"
+					:data-text-align="props.textAlign"
 					class="ui-select-content"
 					:style="{ minWidth: popupMinWidth }"
 					position="popper"
@@ -137,8 +144,13 @@
 							:disabled="option.disabled"
 							class="ui-select-option"
 						>
-							<!-- 当前值由上方选择框展示；选中语义与键盘高亮由 Reka 保留。 -->
 							<SelectItemText class="ui-select-option__label">{{ option.label }}</SelectItemText>
+							<SelectItemIndicator
+								v-if="props.appearance === 'filled'"
+								class="ui-select-option__indicator"
+							>
+								<Check :size="13" aria-hidden="true" />
+							</SelectItemIndicator>
 						</SelectItem>
 					</SelectViewport>
 					<SelectScrollDownButton class="ui-select-scroll"><ChevronDown :size="15" /></SelectScrollDownButton>
@@ -151,6 +163,10 @@
 <style scoped>
 	/* Reka 负责焦点、键盘、原生表单值和弹层定位；主题只覆盖 --ui-* 变量。 */
 	.ui-select {
+		--_ui-select-fill: var(--ui-surface, #fff);
+		--_ui-select-border: var(--ui-border, #eae7f0);
+		--_ui-select-active-border: var(--ui-primary, #8b63d3);
+
 		display: inline-flex;
 		align-items: center;
 		justify-content: space-between;
@@ -159,9 +175,9 @@
 		max-width: 100%;
 		height: var(--ui-select-height, var(--ui-control-height, var(--_ui-control-height, 36px)));
 		padding: 0 var(--ui-control-padding-inline, var(--_ui-control-padding-inline, 11px));
-		border: 1px solid var(--ui-select-border, var(--ui-border, #eae7f0));
+		border: 1px solid var(--ui-select-border, var(--_ui-select-border));
 		border-radius: var(--ui-select-radius, var(--ui-control-radius, 9px));
-		background: var(--ui-select-background, var(--ui-surface, #fff));
+		background: var(--ui-select-background, var(--_ui-select-fill));
 		color: var(--ui-select-text, var(--ui-text, #302d40));
 		font-family: var(--ui-font-family, inherit);
 		font-size: var(--ui-select-font-size, var(--ui-control-font-size, var(--_ui-control-font-size, 13px)));
@@ -190,12 +206,46 @@
 		flex: none;
 		color: var(--ui-muted, #8b879a);
 	}
+	.ui-select[data-text-align='center'] {
+		--_ui-select-center-inset: var(--ui-select-center-inset, 26px);
+		display: inline-grid;
+		grid-template-columns: minmax(0, var(--_ui-select-center-inset)) minmax(0, 1fr) minmax(
+				0,
+				var(--_ui-select-center-inset)
+			);
+		gap: 0;
+		padding-inline: 0;
+		text-align: center;
+	}
+	.ui-select[data-text-align='center'] .ui-select__value {
+		grid-column: 2;
+	}
+	.ui-select[data-text-align='center'] .ui-select__icon {
+		grid-column: 3;
+		justify-self: center;
+	}
+	.ui-select[data-appearance='filled'] {
+		--_ui-select-fill: color-mix(in srgb, var(--ui-muted, #8b879a) 9%, var(--ui-surface, #fff));
+		--_ui-select-border: color-mix(in srgb, var(--ui-muted, #8b879a) 14%, var(--ui-border, #eae7f0));
+		--_ui-select-active-border: color-mix(in srgb, var(--ui-primary, #8b63d3) 45%, var(--ui-border, #eae7f0));
+	}
+	.ui-select[data-appearance='filled'] .ui-select__value {
+		font-weight: 480;
+	}
+	.ui-select[data-appearance='filled'][data-state='open'] {
+		--_ui-select-fill: color-mix(in srgb, var(--ui-primary, #8b63d3) 11%, var(--ui-surface, #fff));
+		--_ui-select-active-border: color-mix(in srgb, var(--ui-primary, #8b63d3) 70%, var(--ui-border, #eae7f0));
+	}
+	.ui-select[data-appearance='filled'][data-state='open'] .ui-select__icon {
+		color: var(--ui-primary, #8b63d3);
+		transform: rotate(180deg);
+	}
 	.ui-select[data-placeholder] {
 		color: var(--ui-muted, #8b879a);
 	}
 	.ui-select:not(:disabled):hover,
 	.ui-select[data-state='open'] {
-		border-color: var(--ui-primary, #8b63d3);
+		border-color: var(--_ui-select-active-border);
 	}
 	.ui-select:focus-visible {
 		outline: 2px solid var(--ui-primary, #8b63d3);
@@ -210,21 +260,59 @@
 	}
 	/* SelectContent 的多层透传不保留父级 scope 属性，弹层用唯一全局类名定位。 */
 	:global(.ui-select-content) {
+		--_ui-select-menu-border: var(--ui-border, #eae7f0);
+		--_ui-select-menu-fill: var(--ui-surface, #fff);
+		--_ui-select-menu-shadow: 0 12px 36px #17132d24;
+
 		z-index: var(--ui-select-z-index, 110);
 		width: max-content;
 		max-width: min(calc(100vw - 24px), var(--reka-select-content-available-width));
 		max-height: min(320px, var(--reka-select-content-available-height));
 		overflow: hidden;
-		border: 1px solid var(--ui-select-border, var(--ui-border, #eae7f0));
+		border: 1px solid var(--ui-select-border, var(--_ui-select-menu-border));
 		border-radius: var(--ui-select-menu-radius, 12px);
-		background: var(--ui-select-menu-background, var(--ui-surface, #fff));
+		background: var(--ui-select-menu-background, var(--_ui-select-menu-fill));
 		color: var(--ui-select-text, var(--ui-text, #302d40));
 		font-family: var(--ui-font-family, inherit);
 		font-size: var(--ui-select-option-font-size, 13px);
-		box-shadow: var(--ui-select-shadow, 0 12px 36px #17132d24);
+		box-shadow: var(--ui-select-shadow, var(--_ui-select-menu-shadow));
+		text-align: start;
 		user-select: none;
 		-webkit-user-select: none;
 		caret-color: transparent;
+	}
+	:global(.ui-select-content[data-text-align='center']) {
+		text-align: center;
+	}
+	:global(.ui-select-content[data-appearance='filled']) {
+		--_ui-select-menu-border: color-mix(in srgb, var(--ui-muted, #8b879a) 19%, var(--ui-border, #eae7f0));
+		--_ui-select-menu-fill: light-dark(
+			color-mix(in srgb, white 40%, var(--ui-surface, #fff)),
+			color-mix(in srgb, var(--ui-muted, #8b879a) 10%, var(--ui-surface, #23202d))
+		);
+		--_ui-select-menu-shadow:
+			0 12px 28px light-dark(#2010332e, #07050b99), 0 2px 5px light-dark(#20103317, #07050b73);
+	}
+	:global(.ui-select-content[data-appearance='filled'] .ui-select-viewport) {
+		padding: 4px;
+	}
+	:global(.ui-select-content[data-appearance='filled'] .ui-select-option) {
+		padding-inline: 19px;
+	}
+	:global(.ui-select-content[data-appearance='filled'] .ui-select-option[data-state='checked']) {
+		background: color-mix(in srgb, var(--ui-primary, #8b63d3) 10%, transparent);
+		font-weight: 500;
+	}
+	:global(.ui-select-content[data-appearance='filled'] .ui-select-option[data-highlighted]) {
+		background: color-mix(in srgb, var(--ui-primary, #8b63d3) 17%, transparent);
+	}
+	:global(.ui-select-content .ui-select-option__indicator) {
+		position: absolute;
+		inset-block-start: 50%;
+		inset-inline-end: 6px;
+		display: flex;
+		color: var(--ui-primary, #8b63d3);
+		transform: translateY(-50%);
 	}
 	:global(.ui-select-content[data-positioning]) {
 		opacity: 0;

@@ -151,6 +151,70 @@ async function serveFrontend(app: App, outDir: string) {
 	});
 }
 
+test('Chrome 应用标题栏颜色即时更新，重新打开后保留并支持恢复默认', async ({ page }) => {
+	const directory = await mkdtemp(join(tmpdir(), 'nexus-window-color-'));
+	const app = new App({ dataDirectory: join(directory, 'data'), logLevel: 'fatal' });
+	let server: Awaited<ReturnType<typeof preview>> | undefined;
+	try {
+		await app.initialize();
+		await app.startBuiltinPlugins();
+		await app.startExternalPlugins();
+		server = await serveFrontend(app, join(directory, 'app'));
+		const origin = frontendOrigin(server);
+		await page.goto(origin);
+		const meta = page.locator('meta[name="theme-color"]');
+		await expect(meta).toHaveAttribute('content', '#343a40');
+		const manifest = await (await page.request.get(origin + '/manifest.json')).json();
+		expect(manifest).toMatchObject({ display: 'standalone', start_url: '/', theme_color: '#343a40' });
+		for (const size of [192, 512]) {
+			const icon = manifest.icons.find((entry: { sizes: string }) => entry.sizes === `${size}x${size}`);
+			expect((await page.request.get(new URL(icon.src, origin).href)).headers()['content-type']).toMatch(
+				/^image\/png/u,
+			);
+		}
+		await page.getByRole('textbox', { name: 'Username' }).fill('owner');
+		await page.getByLabel('Password', { exact: true }).fill('color-test-password');
+		await page.getByRole('button', { name: 'Create account', exact: true }).click();
+		const settingsButton = page.getByRole('button', { name: 'Settings', exact: true });
+		const settings = page.getByRole('region', { name: 'Settings', exact: true });
+		const general = settings
+			.locator('section')
+			.filter({ has: page.getByRole('heading', { name: 'General', exact: true }) });
+		const color = general.getByLabel('Chrome app title bar color');
+		await settingsButton.click();
+		const saved = page.waitForResponse(
+			(response) => response.url().endsWith(settingsBase) && response.request().method() === 'PATCH',
+		);
+		await color.fill('#345d8a');
+		await expect(meta).toHaveAttribute('content', '#345d8a');
+		expect(SettingsSnapshotSchema.parse(await (await saved).json()).preferences.windowThemeColor).toBe('#345d8a');
+		await page.reload();
+		await expect(meta).toHaveAttribute('content', '#345d8a');
+		await page.setViewportSize({ width: 320, height: 800 });
+		await settingsButton.click();
+		await expect(color).toHaveValue('#345d8a');
+		const resetButton = general.getByRole('button', { name: 'Reset to default', exact: true });
+		const [colorBox, resetBox] = await Promise.all([color.boundingBox(), resetButton.boundingBox()]);
+		expect(await color.evaluate((input) => input.clientWidth)).toBeGreaterThanOrEqual(20);
+		expect(resetBox!.x).toBeGreaterThan(colorBox!.x + colorBox!.width);
+		expect(resetBox!.y + resetBox!.height / 2).toBeCloseTo(colorBox!.y + colorBox!.height / 2, 0);
+		const reset = page.waitForResponse(
+			(response) => response.url().endsWith(settingsBase) && response.request().method() === 'PATCH',
+		);
+		await resetButton.click();
+		await expect(meta).toHaveAttribute('content', '#343a40');
+		expect(SettingsSnapshotSchema.parse(await (await reset).json()).preferences.windowThemeColor).toBeNull();
+		await expect(color).toHaveValue('#343a40');
+	} finally {
+		await page.close();
+		try {
+			await Promise.all([server?.close(), app.close()]);
+		} finally {
+			await rm(directory, { recursive: true, force: true });
+		}
+	}
+});
+
 test('已安装插件的加载与撤销，以及内置设置和备份恢复', async ({ page, playwright }) => {
 	test.setTimeout(60_000);
 	const directory = await mkdtemp(join(tmpdir(), 'nexus-installed-browser-'));
@@ -521,6 +585,7 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 			escapeAction: 'close',
 			wallpaper: 'silk',
 			windowTitlebarSize: 'standard',
+			windowThemeColor: null,
 		});
 		const secondTab = await page.context().newPage();
 		try {
@@ -560,9 +625,13 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 		expect((await page.request.get(firstURL)).status()).toBe(404);
 
 		await page.getByRole('button', { name: '设置', exact: true }).click();
-		await page.getByLabel('当前密码', { exact: true }).fill('test-password');
-		await page.getByLabel('新密码', { exact: true }).fill('updated-test-password');
-		await page.getByRole('button', { name: '保存密码', exact: true }).click();
+		await page.getByRole('button', { name: '修改密码', exact: true }).click();
+		const passwordDialog = page.getByRole('dialog', { name: '修改密码', exact: true });
+		await passwordDialog.getByLabel('当前密码', { exact: true }).fill('test-password');
+		await passwordDialog.getByLabel('新密码', { exact: true }).fill('updated-test-password');
+		await passwordDialog.getByLabel('确认新密码', { exact: true }).fill('updated-test-password');
+		await passwordDialog.getByRole('button', { name: '保存密码', exact: true }).click();
+		await expect(passwordDialog).toBeHidden();
 		await expect(page.getByText('密码已修改。', { exact: true })).toBeVisible();
 		await expect.poll(() => settingsSubscriptions).toBe(2);
 		await expect(widget).toBeVisible();

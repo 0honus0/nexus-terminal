@@ -15,6 +15,8 @@
 	<DesktopTileCover
 		class="settings-tile"
 		:data-theme="theme"
+		:data-portrait="size.rows > size.columns || undefined"
+		:data-unframed-art="(size.rows > 1 && size.rows >= size.columns) || undefined"
 		:size="size"
 		:label="t('settings')"
 		:icon="Settings"
@@ -56,5 +58,39 @@
 			--ui-settings-system-background,
 			var(--ui-settings-tile-background, light-dark(#e9e3f1, #302b3b))
 		);
+	}
+	.settings-tile :deep(.desktop-cover__summary) {
+		padding: 0;
+		border: 0;
+		border-radius: 0;
+		background: transparent;
+	}
+	.settings-tile :deep(.desktop-cover__summary > :nth-child(2)) {
+		padding-inline-start: 0;
+		border-inline-start: 0;
+	}
+	.settings-tile[data-unframed-art] :deep(.desktop-cover__art) {
+		border: 0;
+		background: transparent;
+	}
+	.settings-tile[data-portrait] :deep(.desktop-cover__art) {
+		inset-block-start: 53%;
+		inset-inline: auto max(3px, 5cqi);
+		width: min(60cqi, 28cqb, 130px);
+		margin-inline: 0;
+	}
+	@container (max-width: 109px) and (min-height: 65px) {
+		.settings-tile[data-summary] :deep(.desktop-cover__identity),
+		.settings-tile[data-summary] :deep(.desktop-cover__summary) {
+			align-items: flex-start;
+			justify-content: flex-start;
+			text-align: start;
+		}
+	}
+	@container (min-width: 71px) and (max-width: 109px) and (min-height: 65px) {
+		.settings-tile[data-summary] :deep(.desktop-cover__identity) {
+			flex-direction: row;
+			align-items: center;
+		}
 	}
 </style>

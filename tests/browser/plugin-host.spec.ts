@@ -329,6 +329,57 @@ test('市场封面的安装统计在方形、竖向和横向格位都不显示�
 	}
 });
 
+test('设置封面在桌面和手机的竖向格位左对齐，摘要保持平铺', async ({ page, host: _host }) => {
+	await page.addInitScript(() => {
+		const [w, h] = new URLSearchParams(location.search).get('size')!.split('x').map(Number);
+		const layout = {
+			pages: [{ id: 'home', tiles: [{ key: 'builtin:settings', label: 'Settings', x: 0, y: 0, w, h }] }],
+			hidden: ['builtin:marketplace', 'builtin:log', 'builtin:backup'],
+			current: 'home',
+		};
+		localStorage.setItem('nexus.desktop.pages', JSON.stringify({ wide: layout, compact: layout }));
+	});
+
+	const tile = page.locator('[data-tile="builtin:settings"]');
+	const identity = tile.locator('.desktop-cover__identity');
+	const summary = tile.locator('.desktop-cover__summary');
+	const art = tile.locator('.desktop-cover__art');
+	for (const [width, height, sizes] of [
+		[1440, 900, ['1x1', '1x2', '2x2', '2x3', '3x1']],
+		[320, 640, ['1x2', '4x5']],
+	] as const) {
+		await page.setViewportSize({ width, height });
+		for (const size of sizes) {
+			await page.goto('/?size=' + size);
+			await expect(tile.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
+			await expect
+				.poll(() =>
+					tile.evaluate((el) => ['gs-w', 'gs-h'].map((attr) => el.getAttribute(attr) || '1').join('x')),
+				)
+				.toBe(size);
+			if (size === '1x1') {
+				await expect(summary).toHaveCount(0);
+				await expect(identity).toHaveCSS('text-align', 'center');
+			} else {
+				await expect(summary).toBeVisible();
+				await expect(summary).toHaveCSS('border-width', '0px');
+				await expect(summary).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+				await expect(art).toHaveCSS('border-width', size === '3x1' ? '1px' : '0px');
+				if (size === '1x2') {
+					await expect(identity).toHaveCSS('text-align', 'start');
+					await expect(identity).toHaveCSS('flex-direction', width === 320 ? 'column' : 'row');
+					const offset = await tile.evaluate((element) => {
+						const icon = element.querySelector('.application-tile__icon')!.getBoundingClientRect();
+						const field = element.querySelector('.desktop-cover__field')!.getBoundingClientRect();
+						return field.left - icon.left;
+					});
+					expect(offset).toBeCloseTo(0, 1);
+				}
+			}
+		}
+	}
+});
+
 test('首份插件清单超时后仍可打开内置应用', async ({ page, host: _host }) => {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await page.clock.install();
@@ -660,6 +711,15 @@ test('全局标题栏高度同时调整系统窗口与插件标签栏', async ({
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
 	await expect(control).toContainText('Comfortable');
 	await expect(settingsBar).toHaveCSS('height', '52px');
+
+	await page.setViewportSize({ width: 320, height: 800 });
+	await expect(control).toHaveCSS('text-align', 'center');
+	const selectedLabel = control.locator('.ui-select__value');
+	await expect.poll(() => selectedLabel.evaluate((label) => label.scrollWidth - label.clientWidth)).toBe(0);
+	await control.press('ArrowDown');
+	await expect(page.getByRole('option', { name: 'Comfortable', exact: true })).toHaveCSS('text-align', 'center');
+	await page.keyboard.press('Escape');
+	await expect(control).toBeFocused();
 });
 
 test('窗口布局只读取当前分档的位置', async ({ page, host: _host }) => {
@@ -889,7 +949,7 @@ test.describe('窄屏触屏历史导航', () => {
 		await expect(market.getByRole('searchbox')).toHaveValue('Logs');
 		await page.goBack();
 		await expect(tile).toBeVisible();
-		await page.goBack();
+		await page.goBack({ waitUntil: 'commit' });
 		await expect(page.getByRole('heading', { name: 'Previous page' })).toBeVisible();
 	});
 
@@ -913,7 +973,7 @@ test.describe('窄屏触屏历史导航', () => {
 		await settings.getByRole('button', { name: 'Close application' }).tap();
 		await expect(settings).toBeHidden();
 		await expect.poll(() => page.evaluate(() => history.state)).toEqual(baseState);
-		await page.goBack();
+		await page.goBack({ waitUntil: 'commit' });
 		await expect(page.getByRole('heading', { name: 'Previous page' })).toBeVisible();
 	});
 
@@ -925,7 +985,7 @@ test.describe('窄屏触屏历史导航', () => {
 		await page.setViewportSize({ width: 1024, height: 844 });
 		await expect.poll(() => page.evaluate(() => history.state)).toEqual(baseState);
 		await expect(settings).toBeVisible();
-		await page.goBack();
+		await page.goBack({ waitUntil: 'commit' });
 		await expect(page.getByRole('heading', { name: 'Previous page' })).toBeVisible();
 	});
 
@@ -936,7 +996,7 @@ test.describe('窄屏触屏历史导航', () => {
 		await page.reload();
 		await expect(tile).toBeVisible();
 		await expect.poll(() => page.evaluate(() => history.state)).toBeNull();
-		await page.goBack();
+		await page.goBack({ waitUntil: 'commit' });
 		await expect(page.getByRole('heading', { name: 'Previous page' })).toBeVisible();
 	});
 });
@@ -1161,8 +1221,9 @@ test('窗口缩放动画期间选择框弹层保持触发器的布局宽度', as
 	});
 	await expect(options).toHaveCSS('min-width', `${width}px`);
 	await language.evaluate((element) => {
-		element.style.width = '180px';
+		element.closest<HTMLElement>('[data-ui="form-row"]')!.style.gridTemplateColumns = 'minmax(0, 1fr) 180px';
 	});
+	await expect.poll(() => language.evaluate((element: HTMLElement) => element.offsetWidth)).toBe(180);
 	await expect(options).toHaveCSS('min-width', '180px');
 	await page.keyboard.press('Escape');
 	await expect(language).toBeFocused();
@@ -2064,7 +2125,10 @@ test('点搜索图标和密码框边缘时焦点进入输入框', async ({ page,
 	await market.getByRole('button', { name: 'Close application' }).click();
 
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
-	const password = page.getByLabel('Current password', { exact: true });
+	await page.getByRole('button', { name: 'Change password', exact: true }).click();
+	const dialog = page.getByRole('dialog', { name: 'Change password', exact: true });
+	await dialog.getByLabel('New password', { exact: true }).focus();
+	const password = dialog.getByLabel('Current password', { exact: true });
 	const field = password.locator('..');
 	await field.click({ position: { x: 5, y: 16 } });
 	await expect(password).toBeFocused();
@@ -2073,65 +2137,130 @@ test('点搜索图标和密码框边缘时焦点进入输入框', async ({ page,
 	await expect(password).toHaveValue('fixture-only');
 });
 
-test('账户密码等宽排列，保存按钮在操作行，窄屏时控件占满宽度', async ({ page, host: _host }) => {
+test('账户卡片与改密弹窗在宽窄屏对齐，确认密码后提交', async ({ page, host: _host }) => {
+	const requests: unknown[] = [];
+	const finish = Promise.withResolvers<void>();
+	await page.route('**/api/auth/password', async (route) => {
+		requests.push(route.request().postDataJSON());
+		if (requests.length === 1) {
+			await route.fulfill({
+				status: 401,
+				json: { type: 'about:blank', status: 401, code: 'AUTH_INVALID_CREDENTIALS' },
+			});
+			return;
+		}
+		await finish.promise;
+		await route.fulfill({ json: {} });
+	});
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.setViewportSize({ width: 1440, height: 1000 });
 	await page.goto('/');
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
-	const settings = page.getByRole('region', { name: 'Settings', exact: true });
-	const current = settings.getByLabel('Current password', { exact: true });
-	const next = settings.getByLabel('New password', { exact: true });
-	for (const field of [current, next]) await expect(field).toHaveAttribute('id', /\S/u);
-	await expect(current).toHaveAccessibleName('Current password');
-	await expect(next).toHaveAccessibleName('New password');
-	const brokenLabels = await settings
-		.locator('label[for]')
-		.evaluateAll((labels) =>
-			labels.filter((label) => !(label as HTMLLabelElement).control).map((label) => label.textContent),
-		);
-	expect(brokenLabels).toEqual([]);
-	const form = settings.getByRole('form', { name: 'Change password' });
-	await expect(form).toHaveAccessibleDescription('Changing your password signs out other sessions on this server.');
-	const update = form.getByRole('button', { name: 'Save password', exact: true });
-	const logout = settings.getByRole('button', { name: 'Sign out', exact: true });
-	await expect(update).toBeVisible();
-	await expect(logout).toBeVisible();
-	await expect
-		.poll(async () => {
-			const [first, second, save, signOut] = await Promise.all([
-				current.boundingBox(),
-				next.boundingBox(),
-				update.boundingBox(),
-				logout.boundingBox(),
-			]);
-			if (!first || !second || !save || !signOut) return false;
-			return (
-				first.x < second.x &&
-				Math.abs(first.y - second.y) <= 2 &&
-				Math.abs(first.width - second.width) <= 2 &&
-				second.y + second.height < save.y &&
-				Math.abs(save.x + save.width - (signOut.x + signOut.width)) <= 2
-			);
-		})
-		.toBe(true);
+	const account = page.getByRole('region', { name: 'Account', exact: true });
+	const opener = account.getByRole('button', { name: 'Change password', exact: true });
+	const dialog = page.getByRole('dialog', { name: 'Change password', exact: true });
+	const current = dialog.getByLabel('Current password', { exact: true });
+	const next = dialog.getByLabel('New password', { exact: true });
+	const confirmation = dialog.getByLabel('Confirm new password', { exact: true });
+	const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true });
+	const save = dialog.getByRole('button', { name: 'Save password', exact: true });
+	await expect(account.getByText('test', { exact: true })).toBeVisible();
 
-	await page.setViewportSize({ width: 390, height: 844 });
-	const fields = settings.locator('.account-fields');
-	await expect
-		.poll(async () => {
-			const [first, second, save, form] = await Promise.all([
-				current.boundingBox(),
-				next.boundingBox(),
-				update.boundingBox(),
-				fields.boundingBox(),
-			]);
-			if (!first || !second || !save || !form) return false;
-			return (
-				first.y + first.height < second.y &&
-				second.y + second.height < save.y &&
-				Math.abs(save.x - form.x) <= 2 &&
-				Math.abs(save.width - form.width) <= 2
-			);
-		})
-		.toBe(true);
+	for (const width of [1440, 320]) {
+		await page.setViewportSize({ width, height: 800 });
+		await expect(account.locator('input[type="password"]')).toHaveCount(0);
+		await expect
+			.poll(() =>
+				account.evaluate((element) => {
+					const title = element.querySelector('h2')!.getBoundingClientRect();
+					const username = element.querySelector('.account-username')!.getBoundingClientRect();
+					const select = element
+						.closest('.settings-app')!
+						.querySelector('.settings-compact-control [data-ui="select"]')!
+						.getBoundingClientRect();
+					const actions = [...element.querySelectorAll('button')].map((button) =>
+						button.getBoundingClientRect(),
+					);
+					return (
+						username.left > title.right &&
+						Math.abs(username.left - select.left) < 1 &&
+						Math.abs(username.right - select.right) < 1 &&
+						Math.abs(title.top + title.height / 2 - username.top - username.height / 2) < 1 &&
+						Math.abs(actions[0]!.width - actions[1]!.width) < 1 &&
+						Math.abs(actions[0]!.top - actions[1]!.top) < 1
+					);
+				}),
+			)
+			.toBe(true);
+		await opener.click();
+		await expect(current).toBeFocused();
+		await expect(dialog).toHaveCSS('width', Math.min(408, width - 32) + 'px');
+		await expect(confirmation).toHaveAttribute('autocomplete', 'new-password');
+		await expect
+			.poll(() =>
+				dialog.evaluate((element) => {
+					const fields = [...element.querySelectorAll('[data-ui="input"]')].map((field) =>
+						field.getBoundingClientRect(),
+					);
+					const [cancel, save] = [...element.querySelectorAll('footer button')].map((button) =>
+						button.getBoundingClientRect(),
+					);
+					return (
+						fields.length === 3 &&
+						fields.every(
+							(field, index) =>
+								Math.abs(field.left - fields[0]!.left) < 1 &&
+								Math.abs(field.width - fields[0]!.width) < 1 &&
+								(index === 0 || fields[index - 1]!.bottom < field.top),
+						) &&
+						Math.abs(cancel!.width - save!.width) < 1 &&
+						Math.abs(cancel!.left - fields[0]!.left) < 1 &&
+						Math.abs(save!.right - fields[0]!.right) < 1 &&
+						fields[2]!.bottom < save!.top
+					);
+				}),
+			)
+			.toBe(true);
+		await current.fill('discarded');
+		await cancel.click();
+		await expect(dialog).toBeHidden();
+		await expect(opener).toBeFocused();
+	}
+
+	await opener.click();
+	await expect(current).toHaveValue('');
+	await current.fill('wrong-fixture');
+	await next.fill('new-fixture');
+	await confirmation.fill('different-fixture');
+	await confirmation.press('Tab');
+	await expect(confirmation).toHaveAccessibleDescription('The new passwords do not match.');
+	await expect(save).toBeDisabled();
+	await dialog.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+	expect(requests).toHaveLength(0);
+
+	await confirmation.fill('new-fixture');
+	await save.click();
+	await expect(page.getByText('The username or password is incorrect.', { exact: true })).toBeVisible();
+	for (const field of [current, next, confirmation]) await expect(field).toHaveValue('');
+
+	await current.fill('old-fixture');
+	await next.fill('new-fixture');
+	await confirmation.fill('new-fixture');
+	try {
+		await save.click();
+		await expect(cancel).toBeDisabled();
+		await page.keyboard.press('Escape');
+		await expect(dialog).toBeVisible();
+	} finally {
+		finish.resolve();
+	}
+	await expect(dialog).toBeHidden();
+	await expect(opener).toBeFocused();
+	await expect(page.getByText('Password changed.', { exact: true })).toBeVisible();
+	expect(requests).toEqual([
+		{ currentPassword: 'wrong-fixture', newPassword: 'new-fixture' },
+		{ currentPassword: 'old-fixture', newPassword: 'new-fixture' },
+	]);
 });
 
 test('已安装卡片按清单区分应用与扩展，启用意图独立于运行状态', async ({ page, host }) => {

@@ -8,9 +8,10 @@
 <template>
 	<div class="ui-form-row" data-ui="form-row">
 		<div class="ui-form-row__body">
-			<label :for="props.id ?? generatedId"
-				><component :is="icon" v-if="icon" :size="18" aria-hidden="true" />{{ label }}</label
-			>
+			<label :for="props.id ?? generatedId">
+				<component :is="icon" v-if="icon" :size="18" aria-hidden="true" />
+				<slot name="label">{{ label }}</slot>
+			</label>
 			<p v-if="description" :id="`${props.id ?? generatedId}-description`">{{ description }}</p>
 		</div>
 		<div class="ui-form-row__control">

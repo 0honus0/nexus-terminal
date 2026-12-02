@@ -36,7 +36,6 @@ const proxy = { '/api': backendProxy(process.env.BACKEND_URL ?? 'http://127.0.0.
 
 export default defineConfig({
 	root: fileURLToPath(new URL('./src/app/browser', import.meta.url)),
-	publicDir: false,
 	plugins: [
 		vue(),
 		{

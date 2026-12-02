@@ -67,6 +67,10 @@ export interface UiSelectProps {
 	invalid?: boolean;
 	block?: boolean;
 	density?: UiSelectDensity;
+	/** filled 为选择框和弹层提供独立背景，并标记当前选项。 */
+	appearance?: 'plain' | 'filled';
+	/** 所选值和下拉选项的文字对齐方式，默认从阅读方向的起始侧对齐。 */
+	textAlign?: 'start' | 'center';
 	/** 弹层比选择框宽时默认向两侧等量展开；start / end 按阅读方向与边缘对齐。 */
 	contentAlign?: 'start' | 'center' | 'end';
 }

@@ -10,6 +10,8 @@ export const WindowTitlebarSizeSchema = z.enum(['compact', 'standard', 'comforta
 
 export const WindowTitlebarHeights = { compact: 36, standard: 44, comfortable: 52 } as const;
 
+export const DefaultWindowThemeColor = '#343a40';
+
 export const SettingsPreferencesSchema = z.strictObject({
 	locale: z.enum(['en', 'zh']),
 	theme: z.enum(['system', 'light', 'dark']),
@@ -19,6 +21,10 @@ export const SettingsPreferencesSchema = z.strictObject({
 	animationSpeed: AnimationSpeedSchema,
 	escapeAction: z.enum(['minimize', 'close']),
 	windowTitlebarSize: WindowTitlebarSizeSchema,
+	windowThemeColor: z
+		.string()
+		.regex(/^#[0-9a-f]{6}$/iu)
+		.nullish(),
 });
 
 export type SettingsPreferences = z.infer<typeof SettingsPreferencesSchema>;
@@ -41,6 +47,7 @@ export const defaultSettings: SettingsPreferences = Object.freeze({
 	animationSpeed: 1.2,
 	escapeAction: 'minimize',
 	windowTitlebarSize: 'standard',
+	windowThemeColor: null,
 });
 
 export const SettingsPluginId = '@nexus-terminal/settings';

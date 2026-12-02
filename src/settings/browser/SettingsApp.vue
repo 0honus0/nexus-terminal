@@ -4,25 +4,20 @@
 		Globe,
 		Image,
 		Keyboard,
-		KeyRound,
-		LogOut,
 		Monitor,
 		Moon,
 		Palette,
-		ShieldCheck,
 		SlidersHorizontal,
 		Sparkles,
 		Sun,
-		UserRound,
 	} from '@lucide/vue';
 	import { usePreferredReducedMotion } from '@vueuse/core';
-	import { computed, onScopeDispose, ref, useId, watch } from 'vue';
-	import { useI18n } from 'vue-i18n';
+	import { computed, onScopeDispose, useId, watch } from 'vue';
+	import { Translation, useI18n } from 'vue-i18n';
 	import type { AuthApi } from '../../auth/browser/auth-api.js';
 	import type { LogApi } from '../../log/browser/log-api.js';
 	import {
 		UiButton,
-		UiField,
 		UiFormRow,
 		UiInput,
 		UiSection,
@@ -31,8 +26,14 @@
 		UiSwitch,
 	} from '../../ui/browser/ui-components-api.js';
 	import { useUiThemes } from '../../ui/browser/ui-theme-api.js';
-	import { AnimationSpeedSchema, WindowTitlebarSizeSchema, type DesktopWallpaper } from '../settings-types.js';
+	import {
+		AnimationSpeedSchema,
+		DefaultWindowThemeColor,
+		WindowTitlebarSizeSchema,
+		type DesktopWallpaper,
+	} from '../settings-types.js';
 	import type { SettingsPreferencesApi } from './settings-preferences-api.js';
+	import SettingsAccount from './SettingsAccount.vue';
 
 	const { auth, preferences, log, minimized } = defineProps<{
 		signingOut: boolean;
@@ -47,9 +48,12 @@
 	const reducedMotion = usePreferredReducedMotion();
 	const motionEnabled = computed(() => state.value.motionEffects && reducedMotion.value !== 'reduce');
 	const { t, n } = useI18n({ useScope: 'global' });
+	const windowThemeColorParts = computed(() => ({
+		application: t('desktop.chromeApp'),
+		color: t('desktop.titlebarColor'),
+	}));
 	const themeApi = useUiThemes();
 	const speedLabel = useId();
-	const passwordHint = useId();
 	const languages = [
 		{ value: 'en', label: 'English' },
 		{ value: 'zh', label: '简体中文' },
@@ -69,15 +73,10 @@
 			options.push({ value: state.value.themeId, label: t('desktop.unavailableTheme') });
 		return options;
 	});
-	const current = ref('');
-	const next = ref('');
-	const changing = ref(false);
-	let disposed = false;
 	watch([motionEnabled, () => minimized], ([enabled, hidden]) => {
 		if (!enabled || hidden) previewSpeed.value = undefined;
 	});
 	onScopeDispose(() => {
-		disposed = true;
 		previewSpeed.value = undefined;
 	});
 
@@ -97,22 +96,6 @@
 			await themeApi.selectTheme(value === 'builtin' ? '' : value);
 		} catch {
 			log.report({ source: 'settings', level: 'error', code: 'UI_THEME_SELECT_FAILED', userVisible: true });
-		}
-	}
-
-	async function changePassword(): Promise<void> {
-		if (changing.value || !current.value || !next.value) return;
-		changing.value = true;
-		try {
-			await auth.changePassword({ currentPassword: current.value, newPassword: next.value });
-			log.report({ source: 'settings', level: 'info', code: 'SETTINGS_PASSWORD_CHANGED', userVisible: true });
-		} catch (cause) {
-			auth.reportFailure(cause);
-		} finally {
-			if (!disposed) {
-				current.value = next.value = '';
-				changing.value = false;
-			}
 		}
 	}
 </script>
@@ -232,6 +215,8 @@
 						:id="field.id"
 						:aria-describedby="field.describedby"
 						:aria-label="t('desktop.windowTitlebarSize')"
+						text-align="center"
+						appearance="filled"
 						:model-value="state.windowTitlebarSize"
 						:options="
 							WindowTitlebarSizeSchema.options.map((value) => ({
@@ -250,6 +235,46 @@
 				<div class="settings-row-divider" aria-hidden="true" />
 				<UiFormRow
 					class="settings-compact-control"
+					:label="t('desktop.windowThemeColor', windowThemeColorParts)"
+					:icon="Palette"
+				>
+					<template #label>
+						<Translation keypath="desktop.windowThemeColor" scope="global" tag="span">
+							<template #application>
+								<span class="window-theme-color-label-part">{{
+									windowThemeColorParts.application
+								}}</span>
+							</template>
+							<template #color>
+								<wbr />
+								<span class="window-theme-color-label-part">{{ windowThemeColorParts.color }}</span>
+							</template>
+						</Translation>
+					</template>
+					<template #default="field">
+						<div class="window-theme-color">
+							<UiInput
+								:id="field.id"
+								density="compact"
+								type="color"
+								:model-value="state.windowThemeColor ?? DefaultWindowThemeColor"
+								@change="
+									preferences.update({ windowThemeColor: ($event.target as HTMLInputElement).value })
+								"
+							/>
+							<UiButton
+								density="compact"
+								:disabled="!state.windowThemeColor"
+								@click="preferences.update({ windowThemeColor: null })"
+							>
+								{{ t('desktop.resetWindowThemeColor') }}
+							</UiButton>
+						</div>
+					</template>
+				</UiFormRow>
+				<div class="settings-row-divider" aria-hidden="true" />
+				<UiFormRow
+					class="settings-compact-control"
 					:label="t('desktop.escapeActionLabel')"
 					:icon="Keyboard"
 					v-slot="field"
@@ -259,6 +284,8 @@
 						:aria-describedby="field.describedby"
 						:model-value="state.escapeAction"
 						:aria-label="t('desktop.escapeAction')"
+						text-align="center"
+						appearance="filled"
 						:options="[
 							{ value: 'minimize', label: t('desktop.minimize') },
 							{ value: 'close', label: t('desktop.escapeClose') },
@@ -278,6 +305,8 @@
 						:model-value="state.locale"
 						:options="languages"
 						:aria-label="t('language')"
+						text-align="center"
+						appearance="filled"
 						@update:model-value="
 							(locale) => (locale === 'zh' || locale === 'en') && preferences.update({ locale })
 						"
@@ -286,82 +315,14 @@
 			</div>
 		</UiSection>
 
-		<UiSection class="settings-card" :title="t('desktop.account')" :icon="ShieldCheck">
-			<div class="account-identity">
-				<span class="account-avatar" aria-hidden="true"><UserRound :size="20" /></span>
-				<div class="account-name">
-					<span>{{ t('auth.username') }}</span>
-					<strong data-ui-selection="text">{{ auth.state.value?.account?.username }}</strong>
-				</div>
-				<UiButton
-					tone="danger"
-					:loading="signingOut"
-					:disabled="changing"
-					loading-animation="spinner"
-					@click="emit('logout')"
-				>
-					<template #leading><LogOut :size="15" /></template>
-					{{ t('auth.logout') }}
-				</UiButton>
-			</div>
-			<form
-				class="account-password"
-				:aria-label="t('desktop.changePassword')"
-				:aria-describedby="passwordHint"
-				:aria-busy="changing"
-				@submit.prevent="changePassword"
-			>
-				<input
-					class="account-autofill"
-					type="text"
-					name="username"
-					autocomplete="username"
-					:aria-label="t('auth.username')"
-					:value="auth.state.value?.account?.username"
-					readonly
-					tabindex="-1"
-					aria-hidden="true"
-				/>
-				<div class="account-fields">
-					<UiField :label="t('desktop.currentPassword')" v-slot="field">
-						<UiInput
-							:id="field.id"
-							v-model="current"
-							type="password"
-							name="current-password"
-							autocomplete="current-password"
-							:disabled="changing || signingOut"
-							required
-						/>
-					</UiField>
-					<UiField :label="t('desktop.newPassword')" v-slot="field">
-						<UiInput
-							:id="field.id"
-							v-model="next"
-							type="password"
-							name="new-password"
-							autocomplete="new-password"
-							:disabled="changing || signingOut"
-							required
-						/>
-					</UiField>
-				</div>
-				<div class="account-password-actions">
-					<p :id="passwordHint">{{ t('desktop.passwordHint') }}</p>
-					<UiButton
-						class="account-save"
-						type="submit"
-						tone="primary"
-						:loading="changing"
-						:disabled="signingOut || !current || !next"
-						loading-animation="spinner"
-					>
-						<template #leading><KeyRound :size="15" /></template>
-						{{ t('desktop.savePassword') }}
-					</UiButton>
-				</div>
-			</form>
-		</UiSection>
+		<SettingsAccount
+			class="settings-account"
+			:auth="auth"
+			:log="log"
+			:signing-out="signingOut"
+			:minimized="minimized"
+			@logout="emit('logout')"
+		/>
 	</div>
 </template>
 
@@ -374,8 +335,12 @@
 		display: grid;
 		gap: 14px;
 	}
-	.settings-card {
+	.settings-card,
+	.settings-account {
 		--settings-card-inline: 20px;
+		--settings-control-column: 150px;
+	}
+	.settings-card {
 		--settings-card-bottom: 18px;
 		--ui-section-title-size: 16px;
 		--ui-layout-gap: 12px;
@@ -412,8 +377,41 @@
 		background: color-mix(in srgb, var(--ui-border) 55%, transparent);
 	}
 	.settings-compact-control {
-		--ui-form-control-width: 150px;
+		--ui-form-control-width: 100%;
 		--ui-control-gap: 6px;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) var(--settings-control-column);
+		gap: 12px;
+	}
+	.settings-compact-control :deep(label) {
+		text-wrap: balance;
+	}
+	.settings-compact-control :deep(label > svg) {
+		flex: none;
+	}
+	.settings-compact-control :deep(.ui-form-row__control) {
+		margin-inline-start: 0;
+	}
+	.window-theme-color-label-part {
+		display: inline-block;
+		white-space: nowrap;
+	}
+	.window-theme-color {
+		--ui-control-height-compact: var(--ui-control-height-default);
+		--ui-control-padding-inline: 6px;
+		display: grid;
+		grid-template-columns: minmax(34px, 1fr) minmax(0, max-content);
+		inline-size: 100%;
+		align-items: center;
+		gap: 8px;
+	}
+	.window-theme-color :deep(input) {
+		cursor: pointer;
+	}
+	.window-theme-color :deep(button) {
+		--ui-button-padding-inline: 8px;
+		white-space: normal;
+		text-wrap: balance;
 	}
 	p {
 		color: var(--ui-muted);
@@ -620,103 +618,29 @@
 		color: var(--ui-muted);
 		font-size: 11px;
 	}
-	.account-identity {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-	}
-	.account-avatar {
-		display: grid;
-		place-items: center;
-		width: 42px;
-		height: 42px;
-		flex: none;
-		border-radius: 13px;
-		color: var(--ui-primary);
-		background: color-mix(in srgb, var(--ui-primary) 11%, var(--ui-surface));
-	}
-	.account-name {
-		display: grid;
-		gap: 3px;
-		flex: 1;
-		min-width: 0;
-	}
-	.account-name span {
-		color: var(--ui-muted);
-		font-size: 11.5px;
-	}
-	.account-name strong {
-		font-size: 14px;
-		font-weight: 600;
-		overflow-wrap: anywhere;
-	}
-	.account-password {
-		margin-top: 14px;
-		padding-top: 16px;
-		border-top: 1px solid color-mix(in srgb, var(--ui-border) 55%, transparent);
-		display: grid;
-		gap: 14px;
-		position: relative;
-	}
-	.account-password p {
-		margin: 0;
-		font-size: 12px;
-		line-height: 1.65;
-		color: var(--ui-muted);
-	}
-	.account-fields {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 12px;
-	}
-	.account-password-actions {
-		display: flex;
-		align-items: center;
-		gap: 12px 16px;
-	}
-	.account-password-actions p {
-		flex: 1;
-	}
-	.account-save {
-		flex: none;
-	}
-	.account-autofill {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip-path: inset(50%);
-	}
 	@container (max-width: 460px) {
-		.settings-card {
+		.settings-card,
+		.settings-account {
 			--settings-card-inline: 15px;
+			--settings-control-column: clamp(min(120px, 50%), 44%, 140px);
+		}
+		.settings-card {
 			--settings-card-bottom: 14px;
 		}
 		.settings-rows {
+			--ui-select-center-inset: 18px;
 			gap: 8px;
 		}
 		.settings-compact-control {
-			--ui-form-control-width: 100%;
 			--ui-control-padding-inline: 6px;
-			display: grid;
-			grid-template-columns: minmax(0, 1fr) min(44%, 140px);
 			gap: 8px;
 		}
 		.settings-compact-control :deep(label) {
 			gap: 6px;
 			font-size: 13px;
 		}
-		.settings-compact-control :deep(label > svg) {
-			flex: none;
-		}
-		.settings-compact-control :deep(.ui-form-row__control) {
-			margin-inline-start: 0;
-		}
-		.account-fields {
-			grid-template-columns: minmax(0, 1fr);
-		}
-		.account-password-actions {
-			display: grid;
+		.window-theme-color {
+			gap: 6px;
 		}
 		.theme-options {
 			gap: 8px;
