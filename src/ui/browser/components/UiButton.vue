@@ -37,7 +37,8 @@
 		:data-tone="props.tone"
 		:data-density="props.density"
 		:type="props.type"
-		:disabled="props.disabled || props.loading"
+		:disabled="props.disabled || (props.loading && (!props.loadingFocusable || props.type !== 'button'))"
+		:aria-disabled="(props.loading && props.loadingFocusable && props.type === 'button') || undefined"
 		:aria-busy="props.loading || undefined"
 		@click.capture="
 			(event) => {

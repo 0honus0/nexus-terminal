@@ -1,5 +1,4 @@
 <script setup lang="ts">
-	import { LoaderCircle } from '@lucide/vue';
 	import { useI18n } from 'vue-i18n';
 	import { UiButton, UiLoadingTiles } from '../../ui/browser/ui-components-api.js';
 
@@ -10,7 +9,11 @@
 
 <template>
 	<div class="app-startup">
-		<UiLoadingTiles class="app-startup__content" :active="motionEnabled && !failed">
+		<UiLoadingTiles
+			class="app-startup__content"
+			:active="motionEnabled && !failed"
+			:label="failed ? undefined : t('startup.loading')"
+		>
 			<template #caption>
 				<div class="app-startup__caption">
 					<span class="app-startup__brand" aria-hidden="true">NEXUS TERMINAL</span>
@@ -18,10 +21,6 @@
 						<p role="alert">{{ t('notices.APP_DESKTOP_LOAD_FAILED') }}</p>
 						<UiButton tone="primary" @click="$emit('retry')">{{ t('startup.reload') }}</UiButton>
 					</template>
-					<p v-else role="status" :aria-label="t('startup.loading')">
-						<LoaderCircle v-if="!motionEnabled" :size="16" aria-hidden="true" />
-						{{ t('startup.loading') }}
-					</p>
 				</div>
 			</template>
 		</UiLoadingTiles>

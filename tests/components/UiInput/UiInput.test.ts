@@ -33,6 +33,22 @@ describe('form primitives', () => {
 		expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['value']);
 		wrapper.unmount();
 	});
+	it('focuses the field from its icon and preserves the focus of a leading button', async () => {
+		const wrapper = mount(UiInput, {
+			attachTo: document.body,
+			slots: { leading: '<svg class="field-icon" /><button type="button"><svg /></button>' },
+		});
+		try {
+			await wrapper.get('.field-icon').trigger('click');
+			expect(document.activeElement).toBe(wrapper.get('input').element);
+			const button = wrapper.get('button');
+			button.element.focus();
+			await button.get('svg').trigger('click');
+			expect(document.activeElement).toBe(button.element);
+		} finally {
+			wrapper.unmount();
+		}
+	});
 	it('connects the label and help text without duplicate identifiers', () => {
 		const component = defineComponent({
 			components: { UiInput, UiField },

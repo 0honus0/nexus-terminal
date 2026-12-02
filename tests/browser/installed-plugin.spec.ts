@@ -850,7 +850,9 @@ test('插件市场加载真实仓库，刷新失败保留目录，编辑和移�
 			await discover.click();
 			await initial.click();
 			const details = page.getByRole('dialog', { name: 'Plugin details', exact: true });
-			await expect(details.getByRole('combobox', { name: 'Version and source' })).toContainText(expected + ' ·');
+			await expect(details.getByRole('combobox', { name: 'Version', exact: true })).toContainText(
+				expected + ' ·',
+			);
 			await details.getByRole('button', { name: 'Close application', exact: true }).click();
 			await expect(details).toHaveCount(0);
 			await manage.click();
@@ -983,11 +985,7 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 			ctx.self.readiness.set({state:'ready'});
 		}
 	`;
-	const support = await pack(
-		dependency,
-		'1.0.0',
-		"export function activate(ctx) { ctx.self.readiness.set({state:'ready'}); }",
-	);
+	const support = await pack(dependency, '1.0.0', code);
 	const first = await pack(id, '1.0.0', code, { [dependency]: '^1.0.0' });
 	const second = await pack(id, '2.0.0', code, { [dependency]: '^1.0.0' });
 	catalog = [
@@ -1017,20 +1015,18 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 	await discover.click();
 	const listing = market.getByRole('button', { name: 'View Lifecycle Fixture', exact: true });
 	await listing.click();
-	await page
-		.getByRole('dialog', { name: 'Plugin details' })
-		.getByRole('button', { name: 'Install', exact: true })
-		.click();
-	const plan = page.getByRole('dialog', { name: 'Plugin installation' });
-	await expect(plan.getByText(dependency, { exact: false })).toBeVisible();
+	const pluginDetails = page.getByRole('dialog', { name: 'Plugin details', exact: true });
+	await expect(pluginDetails.getByRole('button', { name: 'Install', exact: true })).toBeEnabled();
 	expect(downloads).toEqual([]);
-	await plan.getByRole('button', { name: 'Install', exact: true }).click();
+	await pluginDetails.getByRole('button', { name: 'Install', exact: true }).click();
+	const plan = page.getByRole('dialog', { name: 'Plugin installation' });
 	await plan.getByRole('button', { name: 'Done', exact: true }).click({ timeout: 15000 });
 	const card = market
 		.getByRole('article')
 		.filter({ has: page.getByRole('button', { name: 'Manage Lifecycle Fixture', exact: true }) });
 	await expect(card).toContainText('1.0.0');
-	await expect(card.getByRole('status')).toHaveText('Available');
+	await expect(card).toHaveAttribute('data-status', 'available');
+	await expect(card.getByRole('status')).toHaveCount(0);
 	await discover.click();
 	await expect(listing).toHaveCount(0);
 	await manage.click();
@@ -1049,6 +1045,11 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 
 	const records = () => database.withClient((db) => sql`select id from ${sql.id(table)}`.execute(db));
 
+	const recordTables = (pluginId: string) =>
+		database.withClient((db) =>
+			sql`select name from sqlite_schema where name = ${pluginTablePrefix(pluginId) + 'records'}`.execute(db),
+		);
+
 	expect((await records()).rows).toEqual([{ id: 'retained' }]);
 	await database.withClient((db) => sql`insert into ${sql.id(table)} (id) values ('user-fixture')`.execute(db));
 
@@ -1061,8 +1062,10 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 	const updatePath = '/' + encodeURIComponent(id) + '-2.0.0.tgz';
 	rejectedPath = updatePath;
 	await update.click();
-	await plan.getByRole('button', { name: 'Update', exact: true }).click();
-	await expect(plan.getByText('The plugin package could not be downloaded.', { exact: true })).toBeVisible();
+	await pluginDetails.getByRole('button', { name: 'Update to 2.0.0', exact: true }).click();
+	await expect(
+		page.locator('[data-ui="toast"]').getByText('The plugin package could not be downloaded.', { exact: true }),
+	).toBeVisible();
 	expect(rejectedDownloads).toEqual([updatePath]);
 	expect(downloads).toHaveLength(2);
 	const failedInstallations = await page.request.get(origin + marketplace + '/plugins');
@@ -1075,7 +1078,6 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 	});
 	expect((await records()).rows).toEqual([{ id: 'retained' }, { id: 'user-fixture' }]);
 	rejectedPath = undefined;
-	await plan.getByRole('button', { name: 'Preview again', exact: true }).click();
 	const secondTab = await page.context().newPage();
 	resources.defer(() => secondTab.close());
 	await secondTab.emulateMedia({ reducedMotion: 'reduce' });
@@ -1085,12 +1087,13 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 	await secondMarket.getByRole('button', { name: 'Manage installed plugins', exact: true }).click();
 	await secondMarket.getByRole('button', { name: 'Update Lifecycle Fixture to 2.0.0', exact: true }).click();
 	const secondPlan = secondTab.getByRole('dialog', { name: 'Plugin installation' });
-	const confirm = plan.getByRole('button', { name: 'Update', exact: true });
-	const secondConfirm = secondPlan.getByRole('button', { name: 'Update', exact: true });
-	await expect(confirm).toBeEnabled();
+	const retry = plan.getByRole('button', { name: 'Retry installation', exact: true });
+	const secondConfirm = secondTab
+		.getByRole('dialog', { name: 'Plugin details', exact: true })
+		.getByRole('button', { name: 'Update to 2.0.0', exact: true });
+	await expect(retry).toBeEnabled();
 	await expect(secondConfirm).toBeEnabled();
-	// Both tabs confirm the same preview before either POST reaches the host.
-	// Release the real requests together; do not stub their responses.
+	// Both tabs resolve their plans before either installation POST reaches the host.
 	const gate = Promise.withResolvers<void>();
 	let submitted = 0;
 	const confirmURL = '**' + marketplace + '/install';
@@ -1103,7 +1106,7 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 	}
 	try {
 		await page.bringToFront();
-		await confirm.click();
+		await retry.click();
 		await secondTab.bringToFront();
 		await secondConfirm.click();
 		await expect.poll(() => submitted).toBe(2);
@@ -1111,11 +1114,17 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 			.poll(
 				async () => {
 					const states = await Promise.all(
-						[plan, secondPlan].map(async (dialog) => {
+						(
+							[
+								[plan, page],
+								[secondPlan, secondTab],
+							] as const
+						).map(async ([dialog, tab]) => {
 							if (await dialog.getByRole('button', { name: 'Done', exact: true }).isVisible())
 								return 'success';
 							if (
-								await dialog
+								await tab
+									.locator('[data-ui="toast"]')
 									.getByText('The plan changed. Preview it again.', { exact: true })
 									.isVisible()
 							)
@@ -1149,7 +1158,7 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 	const detail = page.getByRole('dialog', { name: 'Manage installed plugin', exact: true });
 	await detail.getByRole('switch', { name: 'Enable plugin' }).click();
 	const impactDialog = page.getByRole('dialog', { name: 'Disable plugin?', exact: true });
-	await expect(impactDialog.getByText(id, { exact: true })).toBeVisible();
+	await expect(impactDialog.getByRole('region', { name: 'Affected plugins' }).getByRole('listitem')).toHaveText([id]);
 	await impactDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
 	await expect(impactDialog).toHaveCount(0);
 	await expect(detail.getByRole('switch', { name: 'Enable plugin' })).toBeChecked();
@@ -1163,7 +1172,7 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 	await expect(disable).toHaveCount(0);
 	await expect(enable).toBeChecked();
 	await enable.click();
-	await disable.getByRole('button', { name: 'Disable', exact: true }).click();
+	await disable.getByRole('button', { name: 'Confirm', exact: true }).click();
 	await expect(enable).not.toBeChecked();
 	await expect(detail.getByText('Disabled', { exact: true })).toBeVisible();
 	await enable.click();
@@ -1176,7 +1185,7 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 		(response) =>
 			response.request().method() === 'POST' && new URL(response.url()).pathname === marketplace + '/reload',
 	);
-	await reload.getByRole('button', { name: 'Reload', exact: true }).click();
+	await reload.getByRole('button', { name: 'Confirm', exact: true }).click();
 	const reloaded = await accepted;
 	expect(reloaded.status()).toBe(202);
 	const operation = MarketplaceOperationSchema.parse(await reloaded.json());
@@ -1193,16 +1202,19 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 	await detail.getByRole('button', { name: 'Uninstall', exact: true }).click();
 	const uninstall = page.getByRole('dialog', { name: 'Uninstall', exact: true });
 	const permanent = uninstall.getByRole('switch', { name: 'Permanently clear plugin data' });
-	await expect(permanent).not.toBeChecked();
-	await permanent.click();
+	const confirmUninstall = uninstall.getByRole('contentinfo').getByRole('button', { name: 'Confirm', exact: true });
 	await expect(permanent).toBeChecked();
+	await uninstall.getByText('Permanently clear plugin data', { exact: true }).click();
+	await expect(permanent).not.toBeChecked();
 	await uninstall.getByRole('button', { name: 'Cancel', exact: true }).click();
 	await expect(uninstall).toHaveCount(0);
 	await expect(detail).toBeVisible();
 	expect((await records()).rows).toHaveLength(2);
 	await detail.getByRole('button', { name: 'Uninstall', exact: true }).click();
+	await expect(permanent).toBeChecked();
+	await permanent.click();
 	await expect(permanent).not.toBeChecked();
-	await uninstall.getByRole('contentinfo').getByRole('button', { name: 'Uninstall', exact: true }).click();
+	await confirmUninstall.click();
 	await expect(uninstall).toHaveCount(0);
 	await expect(card).toHaveCount(0);
 	const retained = market.getByText(id, { exact: true });
@@ -1218,20 +1230,17 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 	await clear.getByRole('contentinfo').getByRole('button', { name: 'Clear data', exact: true }).click();
 	await expect(clear).toHaveCount(0);
 	await expect(retained).toHaveCount(0);
-	await expect
-		.poll(
-			async () =>
-				(
-					await database.withClient((db) =>
-						sql`select name from sqlite_schema where name = ${table}`.execute(db),
-					)
-				).rows,
-		)
-		.toEqual([]);
-	await expect(
-		market
-			.getByRole('article')
-			.filter({ has: page.getByRole('button', { name: 'Manage Lifecycle Support', exact: true }) })
-			.getByRole('status'),
-	).toHaveText('Available');
+	await expect.poll(async () => (await recordTables(id)).rows).toEqual([]);
+
+	const manageSupport = page.getByRole('button', { name: 'Manage Lifecycle Support', exact: true });
+	const supportCard = market.getByRole('article').filter({ has: manageSupport });
+	await expect(supportCard).toHaveAttribute('data-status', 'available');
+	await expect(supportCard.getByRole('status')).toHaveCount(0);
+	expect((await recordTables(dependency)).rows).toHaveLength(1);
+	await manageSupport.click();
+	await detail.getByRole('button', { name: 'Uninstall', exact: true }).click();
+	await expect(permanent).toBeChecked();
+	await confirmUninstall.click();
+	await expect(manageSupport).toHaveCount(0);
+	await expect.poll(async () => (await recordTables(dependency)).rows).toEqual([]);
 });

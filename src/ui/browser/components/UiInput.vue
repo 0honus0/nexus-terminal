@@ -1,10 +1,20 @@
 <script setup lang="ts">
-	import { useId } from 'vue';
+	import { useId, useTemplateRef } from 'vue';
 	import type { UiInputProps } from '../ui-component-types.js';
 	defineOptions({ inheritAttrs: false });
 	withDefaults(defineProps<UiInputProps>(), { type: 'text', density: 'default' });
 	const model = defineModel<string>({ default: '' });
 	const inputId = useId();
+	const input = useTemplateRef<HTMLInputElement>('input');
+
+	function focusFromLeading(event: MouseEvent): void {
+		if (event.defaultPrevented || !(event.target instanceof Element)) return;
+		const control = event.target.closest(
+			'button, a[href], input, select, textarea, label, [role="button"], [tabindex], [contenteditable]',
+		);
+		if (control && (event.currentTarget as HTMLElement).contains(control)) return;
+		input.value?.focus({ preventScroll: true });
+	}
 </script>
 <template>
 	<div
@@ -13,9 +23,13 @@
 		:data-density="density"
 		:data-invalid="invalid || undefined"
 		:data-disabled="disabled || undefined"
+		@click.self="input?.focus({ preventScroll: true })"
 	>
-		<span v-if="$slots.leading" class="ui-input__accessory"><slot name="leading" /></span>
+		<span v-if="$slots.leading" class="ui-input__accessory" @click="focusFromLeading">
+			<slot name="leading" />
+		</span>
 		<input
+			ref="input"
 			v-bind="{ ...$attrs, ...(invalid ? { 'aria-invalid': true } : {}) }"
 			:id="typeof $attrs.id === 'string' && $attrs.id ? $attrs.id : inputId"
 			v-model="model"
@@ -60,6 +74,10 @@
 		font: inherit;
 		font-size: var(--ui-input-font-size, 16px);
 		user-select: text;
+	}
+	.ui-input input:not(:focus) {
+		/* 光标浏览可以把光标画在未聚焦的输入框边缘。 */
+		caret-color: transparent;
 	}
 	.ui-input input[type='password'] {
 		/* Keep native masking glyph metrics stable while web fonts finish loading. */

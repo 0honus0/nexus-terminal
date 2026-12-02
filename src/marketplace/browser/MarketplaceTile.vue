@@ -12,6 +12,7 @@
 <template>
 	<DesktopTileCover
 		class="marketplace-tile"
+		:data-portrait="size.rows > size.columns || undefined"
 		:size="size"
 		:label="t('market')"
 		:short-label="t('marketplaceTile.shortTitle')"
@@ -37,6 +38,20 @@
 		--desktop-cover-muted: var(--ui-marketplace-tile-muted, light-dark(#77566a, #b8a9c3));
 		--desktop-cover-art: var(--ui-marketplace-tile-art, light-dark(#a97a94, #b291c8));
 		--desktop-cover-background: var(--ui-marketplace-tile-background, light-dark(#f0dfe6, #352b3e));
+	}
+	.marketplace-tile :deep(.desktop-cover__summary) {
+		padding: 0;
+		border: 0;
+		border-radius: 0;
+		background: transparent;
+	}
+	.marketplace-tile[data-portrait] :deep(.desktop-cover__art) {
+		inset-block-start: 55%;
+		inset-inline: auto max(2px, 4cqi);
+		width: min(68cqi, 28cqb, 110px);
+		margin-inline: 0;
+		border: 0;
+		background: transparent;
 	}
 	.marketplace-tile__stat {
 		display: flex;
@@ -72,9 +87,17 @@
 			display: inline;
 		}
 	}
-	@container (max-width: 109px) and (min-height: 156px) {
-		.marketplace-tile__stat {
+	@container (max-width: 109px) and (min-height: 65px) {
+		.marketplace-tile[data-summary] :deep(.desktop-cover__identity) {
+			flex-direction: row;
+			flex-wrap: wrap;
+			justify-content: flex-start;
 			align-items: center;
+			text-align: start;
+		}
+		.marketplace-tile[data-summary] :deep(.desktop-cover__summary) {
+			align-items: flex-start;
+			text-align: start;
 		}
 	}
 </style>

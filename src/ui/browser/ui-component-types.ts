@@ -37,6 +37,8 @@ export interface UiButtonProps {
 	disabled?: boolean;
 	/** 加载时保留原内容占位及无障碍名称，禁止重复提交，不改变按钮尺寸。 */
 	loading?: boolean;
+	/** 普通按钮在加载期间可保留键盘焦点，仍禁止重复触发。 */
+	loadingFocusable?: boolean;
 	/**
 	 * icon 旋转 leading 原图标，iconOnly 则旋转原内容；无图标时回退 spinner。
 	 * spinner 在 leading 原位置显示圆圈并保留文字；纯图标或无 leading 时居中显示圆圈。
@@ -252,10 +254,10 @@ export type UiProgressState = 'pending' | 'running' | 'succeeded' | 'failed';
 
 export interface UiProgressRowProps {
 	density?: 'default' | 'compact';
-	/** 默认显示横向进度条；关闭时保留状态图标、名称及百分比。 */
+	/** 是否显示横向进度条。 */
 	showProgress?: boolean;
-	/** percent 显示可计量进度；label 用状态文字表示不可计量的工作，不推算百分比。 */
-	statusDisplay?: 'percent' | 'label';
+	/** icon 通过带有无障碍名称的图标表达状态。percent 和 label 分别显示百分比和文案。 */
+	statusDisplay?: 'percent' | 'label' | 'icon';
 	label: string;
 	state: UiProgressState;
 	statusLabel: string;
@@ -269,7 +271,7 @@ export interface UiTransitionProps {
 }
 
 export interface UiLoadingTilesProps {
-	/** 已翻译的加载提示。使用 caption 插槽时由调用方提供可访问状态。 */
+	/** 已翻译的加载状态无障碍名称。 */
 	label?: string;
 	icons?: readonly Component[];
 	/** 静态显示方块时关闭动画。宿主的减少动态效果设置始终生效。 */

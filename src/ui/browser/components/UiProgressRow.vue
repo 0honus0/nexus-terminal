@@ -19,16 +19,24 @@
 </script>
 
 <template>
-	<div class="ui-progress-row" data-ui="progress-row" :data-state="state" :data-density="density">
+	<div
+		class="ui-progress-row"
+		data-ui="progress-row"
+		:data-state="state"
+		:data-density="density"
+		:data-status-display="statusDisplay"
+	>
 		<div class="ui-progress-row__heading">
 			<component
 				:is="icons[state]"
 				:size="density === 'compact' ? 15 : 18"
 				class="ui-progress-row__icon"
-				aria-hidden="true"
+				:role="statusDisplay === 'icon' ? 'img' : undefined"
+				:aria-label="statusDisplay === 'icon' ? statusLabel : undefined"
+				:aria-hidden="statusDisplay === 'icon' ? undefined : true"
 			/>
 			<span class="ui-progress-row__label" :title="label">{{ label }}</span>
-			<span class="ui-progress-row__status" :aria-label="statusLabel"
+			<span v-if="statusDisplay !== 'icon'" class="ui-progress-row__status" :aria-label="statusLabel"
 				><template v-if="statusDisplay === 'percent' && percent !== undefined">{{ percent }}%</template
 				><template v-else>{{ statusLabel }}</template></span
 			>
@@ -62,6 +70,9 @@
 		gap: 8px;
 		min-height: 24px;
 		font-size: 12px;
+	}
+	.ui-progress-row[data-status-display='icon'] .ui-progress-row__heading {
+		grid-template-columns: auto minmax(0, 1fr);
 	}
 	.ui-progress-row__label {
 		overflow: hidden;

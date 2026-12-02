@@ -1,10 +1,9 @@
 <script setup lang="ts">
-	import { Check, Package, X } from '@lucide/vue';
+	import { AppWindow, Check, Package, Puzzle, X } from '@lucide/vue';
 	import { useTimeoutFn } from '@vueuse/core';
 	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import type { PluginManifest } from '../../plugin/plugin-manifest-types.js';
-	import type { PluginReadiness, PluginRuntimeInfo } from '../../plugin/plugin-state-types.js';
 	import { resolvePluginIcon } from '../../plugin/plugin-api.browser.js';
 	import type { UiProgressState } from '../../ui/browser/ui-component-types.js';
 	import {
@@ -16,49 +15,53 @@
 		UiProgressRow,
 		UiScrollArea,
 		UiSection,
+		UiTransition,
 	} from '../../ui/browser/ui-components-api.js';
-	import type { MarketplaceInstallPlan, MarketplaceRepositorySource } from '../marketplace-install-types.js';
-	import type { MarketplaceOperation, MarketplacePlugin } from '../marketplace-types.js';
+	import MarketplaceDependencyResult from './MarketplaceDependencyResult.vue';
+	import MarketplaceOperationButton from './MarketplaceOperationButton.vue';
+	import MarketplaceStatusBadge from './MarketplaceStatusBadge.vue';
+	import type { MarketplaceInstallDialogState } from './marketplace-install-dialog-types.js';
 	import {
 		marketplaceInstalledStatus,
 		marketplaceLabel,
 		marketplacePackageName,
 		marketplacePluginRuntime,
-		marketplaceStatusTones,
 	} from './marketplace-presentation.js';
+	import { useMarketplaceLoading } from './use-marketplace-loading.js';
 
-	const props = defineProps<{
-		target: MarketplaceRepositorySource;
-		targetPackage?: PluginManifest;
-		plan?: MarketplaceInstallPlan;
-		planning: boolean;
-		operation?: MarketplaceOperation;
-		submitting: boolean;
-		busy: boolean;
-		installed?: readonly MarketplacePlugin[];
-		loadingInstalled: boolean;
-		pluginRuntime?: ReadonlyMap<string, PluginRuntimeInfo>;
-		applications: readonly { key: string; id: string; pluginId: string; readiness: PluginReadiness }[];
+	const { installation, previewPackage, previewVersion } = defineProps<{
+		installation?: MarketplaceInstallDialogState;
+		previewPackage?: PluginManifest;
+		previewVersion?: string;
 	}>();
 	const open = defineModel<boolean>('open', { required: true });
-	const emit = defineEmits<{ confirm: []; retry: []; configure: [key: string]; finish: [] }>();
+	const emit = defineEmits<{ retry: []; configure: [key: string]; finish: [] }>();
 	const { t, locale } = useI18n({ useScope: 'global' });
-	const targetPackage = computed(
-		() =>
-			props.targetPackage ??
-			props.plan?.steps.find(({ package: item }) => item.name === props.target.pluginId)?.package,
-	);
+	const plan = computed(() => installation?.plan);
+	const planning = computed(() => !!installation?.planning);
+	const operation = computed(() => installation?.operation);
+	const targetId = computed(() => installation?.target.pluginId ?? previewPackage?.name);
+	const targetVersion = computed(() => installation?.target.version ?? previewVersion);
+	const targetPackage = computed(() => {
+		if (!installation) return previewPackage;
+		const { target, targetPackage: pack } = installation;
+		return pack ?? plan.value?.steps.find(({ package: item }) => item.name === target.pluginId)?.package;
+	});
 	const targetName = computed(() =>
 		targetPackage.value
 			? marketplacePackageName(targetPackage.value, locale.value)
-			: marketplaceLabel(props.target.pluginId),
+			: targetId.value && marketplaceLabel(targetId.value),
 	);
-	const targetIcon = computed(() => resolvePluginIcon(targetPackage.value?.nexus.icon));
-	const stages = ['resolve', 'install', 'configure'] as const;
-	const failed = computed(() => props.operation?.state === 'failed');
-	const succeeded = computed(() => props.operation?.state === 'succeeded');
+	const targetIcon = computed(() => {
+		const pack = targetPackage.value;
+		if (!pack) return Package;
+		return resolvePluginIcon(pack.nexus.icon) ?? (pack.nexus.kind === 'application' ? AppWindow : Puzzle);
+	});
+	const stages = ['details', 'resolve', 'install', 'configure'] as const;
+	const failed = computed(() => installation?.submissionFailed || operation.value?.state === 'failed');
+	const succeeded = computed(() => operation.value?.state === 'succeeded');
 	const installing = computed(
-		() => props.submitting || props.operation?.state === 'queued' || props.operation?.state === 'running',
+		() => installation?.submitting || operation.value?.state === 'queued' || operation.value?.state === 'running',
 	);
 	// 快速完成时跳过进度页，已展开的进度至少保留到可以看清。
 	const progressVisible = ref(false);
@@ -85,27 +88,53 @@
 		}
 	});
 	const stage = computed(() => {
+		if (!installation) return 'details';
 		if (succeeded.value) return holdingProgress.value ? 'install' : 'configure';
 		return failed.value || progressVisible.value ? 'install' : 'resolve';
 	});
-	const awaitingProgress = computed(() => stage.value === 'resolve' && installing.value);
-	const stageBody = ref<HTMLElement>();
-	watch(stage, () => stageBody.value?.scrollTo({ top: 0 }), { flush: 'post' });
-	const canConfirm = computed(() => !!props.plan?.steps.length && !props.plan.blockers.length);
-	const changes = computed(() => props.plan?.steps.filter(({ action }) => action !== 'reuse') ?? []);
+	const pendingResolution = computed(() => stage.value === 'resolve' && (planning.value || installing.value));
+	const showResolution = useMarketplaceLoading(pendingResolution);
+	const keepDetails = ref(false);
+	watch([stage, pendingResolution], ([, pending], [previous]) => {
+		keepDetails.value = pending && (previous === 'details' || keepDetails.value);
+	});
+	const reviewingPlan = ref(false);
+	const bodyStage = computed(() => {
+		if (reviewingPlan.value && stage.value === 'configure') return 'resolve';
+		if (!pendingResolution.value) return stage.value;
+		const matchesDetails = previewPackage?.name === targetId.value && previewVersion === targetVersion.value;
+		return keepDetails.value && matchesDetails && !showResolution.value ? 'details' : 'loading';
+	});
+	const stageScroll = ref<HTMLElement>();
+	const secondaryAction = ref<InstanceType<typeof UiButton>>();
+	watch(
+		stage,
+		(current, previous) => {
+			if (current !== 'configure') reviewingPlan.value = false;
+			if (previous === 'details' && current !== 'details')
+				secondaryAction.value?.$el.focus({ preventScroll: true });
+		},
+		{ flush: 'post' },
+	);
+	watch(bodyStage, () => stageScroll.value?.scrollTo({ top: 0 }), { flush: 'post' });
+	const hasInstallablePlan = computed(() => !!plan.value?.steps.length && !plan.value.blockers.length);
+	const canRetry = computed(
+		() => failed.value || (stage.value === 'resolve' && !planning.value && !hasInstallablePlan.value),
+	);
+	const update = computed(() => installation?.installed?.some(({ pluginId }) => pluginId === targetId.value));
+	const changes = computed(() => plan.value?.steps.filter(({ action }) => action !== 'reuse') ?? []);
 	const hasUpdates = computed(() => changes.value.some(({ action }) => action === 'update'));
 	const groupedUpdate = computed(() => hasUpdates.value && changes.value.length > 1);
 	const resolutionRows = computed(() => {
-		const steps = props.plan?.steps ?? [];
+		const steps = plan.value?.steps ?? [];
 		return groupedUpdate.value ? [...changes.value, ...steps.filter(({ action }) => action === 'reuse')] : steps;
 	});
-	const checking = computed(() => !props.installed || props.loadingInstalled);
+	const checking = computed(() => !installation?.installed || installation.loadingInstalled);
 
 	const installationRows = computed(() =>
-		(props.plan?.steps ?? []).map<{ id: string; name: string; state: UiProgressState }>(({ package: pack }) => {
-			const { operation } = props;
-			const completed = succeeded.value || operation?.completedPackages?.includes(pack.name);
-			const step = operation?.step;
+		(plan.value?.steps ?? []).map<{ id: string; name: string; state: UiProgressState }>(({ package: pack }) => {
+			const completed = succeeded.value || operation.value?.completedPackages?.includes(pack.name);
+			const step = operation.value?.step;
 			const current = step?.pluginId === pack.name && (step.phase === 'download' || step.phase === 'register');
 			const state = completed ? 'succeeded' : current ? (failed.value ? 'failed' : 'running') : 'pending';
 			return { id: pack.name, name: marketplacePackageName(pack, locale.value), state };
@@ -113,17 +142,17 @@
 	);
 
 	const configurationRows = computed(() =>
-		(props.plan?.steps ?? []).map(({ package: pack }) => {
-			const item = props.installed?.find(
+		(plan.value?.steps ?? []).map(({ package: pack }) => {
+			const item = installation?.installed?.find(
 				({ pluginId, version }) => pluginId === pack.name && version === pack.version,
 			);
-			const runtime = item ? marketplacePluginRuntime(item, props.pluginRuntime?.get(pack.name)) : null;
+			const runtime = item ? marketplacePluginRuntime(item, installation?.pluginRuntime?.get(pack.name)) : null;
 			const installedStatus = item
 				? marketplaceInstalledStatus({ ...item, runtime })
 				: checking.value
 					? 'starting'
 					: 'unavailable';
-			const entries = props.applications.filter(({ pluginId }) => pluginId === pack.name);
+			const entries = installation?.applications.filter(({ pluginId }) => pluginId === pack.name) ?? [];
 			const frontend = entries[0]?.readiness;
 			const reason =
 				(runtime?.readiness.state === 'pending' ? runtime.readiness.reason : undefined) ??
@@ -150,7 +179,7 @@
 	);
 	const stageSteps = computed(() => {
 		const current = stages.indexOf(stage.value);
-		const blocked = stage.value === 'resolve' && !props.planning && !canConfirm.value;
+		const blocked = stage.value === 'resolve' && !planning.value && !hasInstallablePlan.value;
 		const currentState = failed.value || blocked ? 'failed' : 'current';
 		return stages.map((id, index) => {
 			const complete =
@@ -164,257 +193,259 @@
 			};
 		});
 	});
+	const secondaryLabel = computed(() => {
+		if (stage.value === 'configure')
+			return t(reviewingPlan.value ? 'marketplace.installFlow.back' : 'marketplace.installFlow.reviewPlan');
+		return t(installing.value || holdingProgress.value ? 'marketplace.close' : 'marketplace.cancel');
+	});
+	const primaryLabel = computed(() => {
+		if (canRetry.value) return t('marketplace.retryInstallation');
+		if (stage.value === 'configure')
+			return t(configured.value ? 'marketplace.installFlow.done' : 'marketplace.installFlow.later');
+		return t(update.value ? 'marketplace.confirmUpdate' : 'marketplace.confirmInstall');
+	});
+
+	function secondary() {
+		if (stage.value === 'configure') reviewingPlan.value = !reviewingPlan.value;
+		else open.value = false;
+	}
+
+	function primary() {
+		if (canRetry.value && !installation?.busy) emit('retry');
+		else if (stage.value === 'configure') emit('finish');
+	}
 </script>
 
 <template>
 	<UiDialog
 		v-model:open="open"
-		class="marketplace-install-dialog"
-		:title="t('marketplace.installFlow.title')"
+		class="marketplace-install-dialog marketplace-operation-dialog"
+		draggable
+		transition-preset="fade"
+		persistence-key="marketplace.install"
+		:title="t(stage === 'details' ? 'marketplace.pluginDetails' : 'marketplace.installFlow.title')"
 		:close-label="t('closeApplication')"
 	>
 		<template #body>
-			<div class="install-body">
-				<UiScrollArea class="install-overview-frame" gutter="symmetric" overflow="hidden">
-					<div class="install-overview">
-						<div class="install-target">
-							<span class="install-target__icon" aria-hidden="true">
-								<component :is="targetIcon ?? Package" :size="20" />
-							</span>
-							<strong :title="targetName">{{ targetName }}</strong>
-							<UiBadge class="install-target__version">v{{ target.version }}</UiBadge>
+			<UiScrollArea as-child gutter="symmetric">
+				<div
+					ref="stageScroll"
+					class="install-body"
+					role="region"
+					:aria-label="t('marketplace.installFlow.' + stage)"
+					tabindex="0"
+				>
+					<div class="install-overview-frame">
+						<div class="install-overview">
+							<div v-if="targetName" class="install-target" :data-kind="targetPackage?.nexus.kind">
+								<span class="install-target__icon" aria-hidden="true">
+									<component :is="targetIcon" :size="20" />
+								</span>
+								<div class="install-target__identity" data-ui-selection="text">
+									<strong :title="targetName">{{ targetName }}</strong>
+									<span v-if="targetId !== targetName" :title="targetId">{{ targetId }}</span>
+								</div>
+								<UiBadge v-if="targetVersion" class="install-target__version" :title="targetVersion"
+									>v{{ targetVersion }}</UiBadge
+								>
+							</div>
+							<ol class="install-stages" role="list" :aria-label="t('marketplace.installFlow.title')">
+								<li
+									v-for="(step, index) in stageSteps"
+									:key="step.id"
+									:aria-label="t('marketplace.installFlow.' + step.id)"
+									:aria-current="step.current ? 'step' : undefined"
+									:data-state="step.state"
+								>
+									<span class="install-stages__marker" aria-hidden="true">
+										<Check v-if="step.state === 'complete'" :size="15" />
+										<X v-else-if="step.state === 'failed'" :size="15" />
+										<template v-else>{{ index + 1 }}</template>
+									</span>
+									<span class="install-stages__label" aria-hidden="true">
+										<span class="install-stages__label-full">{{
+											t('marketplace.installFlow.' + step.id)
+										}}</span>
+										<span class="install-stages__label-compact">{{
+											t('marketplace.installFlow.shortStage.' + step.id)
+										}}</span>
+									</span>
+								</li>
+							</ol>
 						</div>
-						<ol class="install-stages" role="list" :aria-label="t('marketplace.installFlow.title')">
-							<li
-								v-for="(step, index) in stageSteps"
-								:key="step.id"
-								:aria-label="t('marketplace.installFlow.' + step.id)"
-								:aria-current="step.current ? 'step' : undefined"
-								:data-state="step.state"
-							>
-								<span class="install-stages__marker" aria-hidden="true">
-									<Check v-if="step.state === 'complete'" :size="15" />
-									<X v-else-if="step.state === 'failed'" :size="15" />
-									<template v-else>{{ index + 1 }}</template>
-								</span>
-								<span class="install-stages__label" aria-hidden="true">
-									<span class="install-stages__label-full">{{
-										t('marketplace.installFlow.' + step.id)
-									}}</span>
-									<span class="install-stages__label-compact">{{
-										t('marketplace.installFlow.shortStage.' + step.id)
-									}}</span>
-								</span>
-							</li>
-						</ol>
 					</div>
-				</UiScrollArea>
-				<UiScrollArea as-child gutter="symmetric">
-					<div
-						ref="stageBody"
-						class="install-stage-body"
-						role="region"
-						:aria-label="t('marketplace.installFlow.' + stage)"
-						:aria-busy="planning || awaitingProgress"
-						tabindex="0"
-					>
-						<h3>{{ t('marketplace.installFlow.' + stage) }}</h3>
-						<template v-if="stage === 'resolve'">
-							<UiProgressRow
-								v-if="planning"
-								class="install-progress"
-								:label="t('marketplace.installFlow.resolving')"
-								state="running"
-								status-label=""
-								:show-progress="false"
-							/>
-							<p v-else-if="!plan" class="install-error" role="status">
-								{{ t('notices.MARKETPLACE_INSTALL_PLAN_FAILED') }}
-							</p>
-							<template v-else>
-								<UiSection v-if="plan.blockers.length" :title="t('marketplace.blockers')">
-									<UiList>
-										<UiListItem
-											v-for="(issue, index) in plan.blockers"
-											:key="index"
-											class="install-blocker"
-											:title="issue.pluginId"
-										>
-											<template #description>
-												{{ t('marketplace.blocker.' + issue.code) }}
-												<dl
-													v-if="issue.required || issue.actual || issue.path?.length"
-													class="install-plan-versions"
+					<div class="install-stage-body">
+						<UiTransition preset="fade" :appear="false">
+							<div
+								:key="bodyStage === 'install' && failed ? 'install-failed' : bodyStage"
+								class="install-stage-view"
+							>
+								<div v-if="bodyStage === 'details'" :inert="stage !== 'details'">
+									<slot name="details" />
+								</div>
+								<MarketplaceDependencyResult
+									v-else-if="bodyStage === 'loading'"
+									pending
+									resolving-install
+									:immediate="showResolution"
+								/>
+								<template v-else-if="bodyStage === 'resolve'">
+									<MarketplaceDependencyResult
+										v-if="!plan || (!plan.steps.length && !plan.blockers.length)"
+										resolving-install
+										:error="t('notices.MARKETPLACE_INSTALL_PLAN_FAILED')"
+									/>
+									<template v-else>
+										<h3>{{ t('marketplace.installFlow.resolve') }}</h3>
+										<UiSection v-if="plan.blockers.length" :title="t('marketplace.blockers')">
+											<UiList>
+												<UiListItem
+													v-for="(issue, index) in plan.blockers"
+													:key="index"
+													class="install-blocker"
+													:title="issue.pluginId"
 												>
-													<div v-if="issue.required">
-														<dt>{{ t('marketplace.installFlow.requiredVersion') }}</dt>
-														<dd>{{ issue.required }}</dd>
+													<template #description>
+														{{ t('marketplace.blocker.' + issue.code) }}
+														<dl
+															v-if="issue.required || issue.actual || issue.path?.length"
+															class="install-plan-versions"
+														>
+															<div v-if="issue.required">
+																<dt>
+																	{{ t('marketplace.installFlow.requiredVersion') }}
+																</dt>
+																<dd>{{ issue.required }}</dd>
+															</div>
+															<div v-if="issue.actual">
+																<dt>
+																	{{ t('marketplace.installFlow.actualVersion') }}
+																</dt>
+																<dd>{{ issue.actual }}</dd>
+															</div>
+															<div v-if="issue.path?.length" class="install-plan-path">
+																<dt>
+																	{{ t('marketplace.installFlow.dependencyPath') }}
+																</dt>
+																<dd>{{ issue.path.join(' · ') }}</dd>
+															</div>
+														</dl>
+													</template>
+												</UiListItem>
+											</UiList>
+										</UiSection>
+										<p v-if="groupedUpdate && hasInstallablePlan">
+											{{ t('marketplace.installFlow.groupedUpdate') }}
+										</p>
+										<UiList v-if="plan.steps.length" class="install-plan">
+											<li
+												v-for="step in resolutionRows"
+												:key="step.package.name"
+												class="install-plan-row"
+											>
+												<div class="install-plan-identity" data-ui-selection="text">
+													<strong>{{ marketplacePackageName(step.package, locale) }}</strong>
+													<small>
+														<span :title="step.package.name">{{ step.package.name }}</span>
+														<span v-if="step.repository" :title="step.repository.label">{{
+															step.repository.label
+														}}</span>
+													</small>
+												</div>
+												<dl class="install-plan-versions" data-ui-selection="text">
+													<div v-if="step.action === 'update' && step.previous">
+														<dt>{{ t('marketplace.installFlow.currentVersion') }}</dt>
+														<dd>{{ step.previous.version }}</dd>
 													</div>
-													<div v-if="issue.actual">
-														<dt>{{ t('marketplace.installFlow.actualVersion') }}</dt>
-														<dd>{{ issue.actual }}</dd>
-													</div>
-													<div v-if="issue.path?.length" class="install-plan-path">
-														<dt>{{ t('marketplace.installFlow.dependencyPath') }}</dt>
-														<dd>{{ issue.path.join(' · ') }}</dd>
+													<div>
+														<dt>
+															{{
+																t(
+																	step.action === 'update'
+																		? 'marketplace.installFlow.targetVersion'
+																		: 'marketplace.packageVersion',
+																)
+															}}
+														</dt>
+														<dd>{{ step.package.version }}</dd>
 													</div>
 												</dl>
+												<UiBadge
+													class="install-plan-action"
+													:tone="step.action === 'update' ? 'primary' : 'neutral'"
+												>
+													{{ t('marketplace.planAction.' + step.action) }}
+												</UiBadge>
+											</li>
+										</UiList>
+										<MarketplaceDependencyResult
+											v-if="plan.affected?.length"
+											:dependents="plan.affected"
+										/>
+									</template>
+								</template>
+								<template v-else-if="bodyStage === 'install'">
+									<h3>{{ t('marketplace.installFlow.install') }}</h3>
+									<UiList class="install-progress">
+										<li v-for="row in installationRows" :key="row.id">
+											<UiProgressRow
+												:label="row.name"
+												:state="row.state"
+												:status-label="t('marketplace.installFlow.progress.' + row.state)"
+												:show-progress="false"
+												status-display="icon"
+											/>
+										</li>
+									</UiList>
+									<MarketplaceDependencyResult
+										v-if="plan?.affected?.length"
+										:dependents="plan.affected"
+									/>
+								</template>
+								<template v-else>
+									<h3>{{ t('marketplace.installFlow.configure') }}</h3>
+									<UiList>
+										<UiListItem
+											v-for="row in configurationRows"
+											:key="row.id"
+											:title="row.name"
+											:description="row.version"
+										>
+											<template #actions>
+												<MarketplaceStatusBadge :status="row.status" />
+												<UiButton
+													v-if="row.application"
+													@click="emit('configure', row.application.key)"
+												>
+													{{ t('marketplace.installFlow.openConfiguration') }}
+												</UiButton>
 											</template>
 										</UiListItem>
 									</UiList>
-								</UiSection>
-								<p v-if="groupedUpdate && canConfirm">
-									{{ t('marketplace.installFlow.groupedUpdate') }}
-								</p>
-								<UiList v-if="plan.steps.length" class="install-plan">
-									<li
-										v-for="step in resolutionRows"
-										:key="step.package.name"
-										class="install-plan-row"
-									>
-										<div class="install-plan-identity" data-ui-selection="text">
-											<strong>{{ marketplacePackageName(step.package, locale) }}</strong>
-											<small>
-												<span :title="step.package.name">{{ step.package.name }}</span>
-												<span v-if="step.repository" :title="step.repository.label">{{
-													step.repository.label
-												}}</span>
-											</small>
-										</div>
-										<dl class="install-plan-versions" data-ui-selection="text">
-											<div v-if="step.action === 'update' && step.previous">
-												<dt>{{ t('marketplace.installFlow.currentVersion') }}</dt>
-												<dd>{{ step.previous.version }}</dd>
-											</div>
-											<div>
-												<dt>
-													{{
-														t(
-															step.action === 'update'
-																? 'marketplace.installFlow.targetVersion'
-																: 'marketplace.packageVersion',
-														)
-													}}
-												</dt>
-												<dd>{{ step.package.version }}</dd>
-											</div>
-										</dl>
-										<UiBadge
-											class="install-plan-action"
-											:tone="step.action === 'update' ? 'primary' : 'neutral'"
-										>
-											{{ t('marketplace.planAction.' + step.action) }}
-										</UiBadge>
-									</li>
-								</UiList>
-								<UiSection v-if="plan.affected?.length" :title="t('marketplace.affected')">
-									<UiList>
-										<UiListItem v-for="id in plan.affected" :key="id" :title="id" />
-									</UiList>
-								</UiSection>
-							</template>
-						</template>
-						<template v-else-if="stage === 'install'">
-							<p v-if="failed" class="install-error" role="status">
-								{{ t('notices.' + (operation?.error ?? 'MARKETPLACE_OPERATION_FAILED')) }}
-							</p>
-							<UiList class="install-progress">
-								<li v-for="row in installationRows" :key="row.id">
-									<UiProgressRow
-										:label="row.name"
-										:state="row.state"
-										:status-label="t('marketplace.installFlow.progress.' + row.state)"
-										:show-progress="false"
-										status-display="label"
-									/>
-								</li>
-								<li v-if="operation?.step?.phase === 'activate' && !failed && !succeeded">
-									<UiProgressRow
-										:label="t('marketplace.installFlow.activating')"
-										state="running"
-										status-label=""
-										:show-progress="false"
-									/>
-								</li>
-							</UiList>
-						</template>
-						<template v-else>
-							<p role="status">
-								{{
-									t(
-										configured
-											? 'marketplace.installFlow.ready'
-											: 'marketplace.installFlow.checkHint',
-									)
-								}}
-							</p>
-							<UiList>
-								<UiListItem
-									v-for="row in configurationRows"
-									:key="row.id"
-									:title="row.name"
-									:description="row.version"
-								>
-									<template #actions>
-										<UiBadge :tone="marketplaceStatusTones[row.status]" dot>
-											{{ t('marketplace.status.' + row.status) }}
-										</UiBadge>
-										<UiButton
-											v-if="row.application"
-											@click="emit('configure', row.application.key)"
-										>
-											{{ t('marketplace.installFlow.openConfiguration') }}
-										</UiButton>
-									</template>
-								</UiListItem>
-							</UiList>
-						</template>
+								</template>
+							</div>
+						</UiTransition>
 					</div>
-				</UiScrollArea>
-			</div>
+				</div>
+			</UiScrollArea>
 		</template>
 		<template #footer>
-			<UiButton
-				v-if="stage === 'resolve'"
-				class="install-cancel"
-				:disabled="awaitingProgress"
-				@click="open = false"
-			>
-				{{ t('marketplace.cancel') }}
-			</UiButton>
-			<UiButton
-				v-if="stage === 'resolve' && canConfirm"
-				tone="primary"
-				appearance="solid"
-				:disabled="busy"
-				:loading="awaitingProgress"
-				@click="emit('confirm')"
-			>
-				{{
-					t(
-						groupedUpdate
-							? 'marketplace.installFlow.applyAll'
-							: hasUpdates
-								? 'marketplace.confirmUpdate'
-								: 'marketplace.confirmInstall',
-					)
-				}}
-			</UiButton>
-			<UiButton
-				v-else-if="failed || (stage === 'resolve' && !planning && !canConfirm)"
-				class="install-retry"
-				@click="emit('retry')"
-			>
-				{{ t('marketplace.retryInstallation') }}
-			</UiButton>
-			<UiButton
-				v-else-if="stage === 'configure'"
-				:tone="configured ? 'primary' : 'neutral'"
-				:appearance="configured ? 'solid' : 'soft'"
-				@click="emit('finish')"
-			>
-				{{ t(configured ? 'marketplace.installFlow.done' : 'marketplace.installFlow.later') }}
-			</UiButton>
+			<slot v-if="stage === 'details'" name="detailsFooter" />
+			<template v-else>
+				<UiButton ref="secondaryAction" class="install-cancel" @click="secondary">
+					{{ secondaryLabel }}
+				</UiButton>
+				<MarketplaceOperationButton
+					:class="{ 'install-retry': canRetry }"
+					:tone="stage !== 'configure' || configured ? 'primary' : 'neutral'"
+					:appearance="stage !== 'configure' || configured ? 'solid' : 'soft'"
+					:pending="stage !== 'configure' && !canRetry"
+					:disabled="canRetry && installation?.busy"
+					@click="primary"
+				>
+					{{ primaryLabel }}
+				</MarketplaceOperationButton>
+			</template>
 		</template>
 	</UiDialog>
 </template>
@@ -427,19 +458,27 @@
 
 	:global(.marketplace-install-dialog) {
 		--ui-dialog-footer-min-content-height: var(--ui-dialog-action-height, 40px);
-		block-size: 460px;
 	}
 
 	.install-body {
-		display: flex;
+		container-type: size;
 		flex: 1 1 auto;
-		flex-direction: column;
 		min-block-size: 0;
+		padding: 0 var(--ui-dialog-padding, 26px) 10px;
 	}
 
 	.install-overview-frame {
-		flex: none;
-		padding: 0 var(--ui-dialog-padding, 26px) 14px;
+		position: sticky;
+		inset-block-start: 0;
+		z-index: 1;
+		padding-block: 14px;
+		background: var(--ui-dialog-background, var(--ui-surface));
+	}
+
+	@container (max-height: 260px) {
+		.install-overview-frame {
+			position: static;
+		}
 	}
 
 	.install-overview {
@@ -450,38 +489,57 @@
 	}
 
 	.install-target {
-		display: flex;
+		--target-accent: var(--ui-primary);
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) fit-content(32%);
 		align-items: center;
 		gap: 10px;
 		min-width: 0;
-		padding: 8px 12px;
+		padding: 10px 12px;
 		border-bottom: 1px solid var(--ui-border);
-		background: color-mix(in srgb, var(--ui-primary) 4%, var(--ui-surface));
+		background: color-mix(in srgb, var(--target-accent) 4%, var(--ui-surface));
 	}
 
-	.install-target strong {
-		flex: 1;
+	.install-target[data-kind='extension'] {
+		--target-accent: var(--ui-success);
+	}
+
+	.install-target__identity {
+		display: grid;
+		gap: 3px;
+		min-width: 0;
+	}
+
+	.install-target__identity > * {
 		min-width: 0;
 		overflow: hidden;
-		font-size: 14px;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 
+	.install-target__identity strong {
+		font-size: 15px;
+		font-weight: 650;
+	}
+
+	.install-target__identity span {
+		color: var(--ui-muted);
+		font-size: 11px;
+	}
+
 	.install-target__icon {
 		display: grid;
-		flex: none;
-		width: 32px;
-		height: 32px;
+		width: 36px;
+		height: 36px;
 		place-items: center;
 		border-radius: 8px;
-		background: color-mix(in srgb, var(--ui-primary) 12%, transparent);
-		color: var(--ui-primary);
+		background: color-mix(in srgb, var(--target-accent) 12%, transparent);
+		color: var(--target-accent);
 	}
 
 	.install-target__version {
-		flex: none;
-		max-inline-size: 48%;
+		display: block;
+		min-width: 0;
 		overflow: hidden;
 		font-variant-numeric: tabular-nums;
 		text-overflow: ellipsis;
@@ -489,7 +547,7 @@
 
 	.install-stages {
 		display: grid;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
+		grid-template-columns: repeat(4, minmax(0, 1fr));
 		margin: 0;
 		padding: 12px 0;
 		list-style: none;
@@ -565,13 +623,24 @@
 		display: none;
 	}
 
-	@container (max-width: 340px) {
+	@container (max-width: 540px) {
 		.install-stages__label-full {
 			display: none;
 		}
 
 		.install-stages__label-compact {
 			display: inline;
+		}
+	}
+
+	@container (max-width: 340px) {
+		.install-stages li {
+			--step-size: 24px;
+			gap: 4px;
+			padding-inline: 2px;
+		}
+		.install-stages__label {
+			font-size: 11px;
 		}
 	}
 
@@ -583,12 +652,21 @@
 	}
 
 	.install-stage-body {
+		position: relative;
+	}
+
+	.install-stage-view {
+		--marketplace-impact-content-height: max(170px, calc(100cqh - 230px));
 		display: grid;
-		flex: 1 1 auto;
-		align-content: start;
 		gap: 8px;
-		min-block-size: 0;
-		padding: 0 var(--ui-dialog-padding, 26px) 10px;
+		min-inline-size: 0;
+	}
+
+	.install-stage-view[inert] {
+		position: absolute;
+		inset: 0;
+		overflow: clip;
+		pointer-events: none;
 	}
 
 	.install-stage-body h3 {
@@ -719,14 +797,8 @@
 		}
 	}
 
-	.install-progress:not(ul),
 	.install-progress > li {
 		padding: 9px 12px;
-	}
-
-	.install-progress:not(ul) {
-		border: 1px solid var(--ui-border);
-		border-radius: 14px;
 	}
 
 	.install-progress > li + li {
@@ -739,31 +811,5 @@
 
 	.install-progress :deep(.ui-progress-row__label) {
 		font-weight: 600;
-	}
-
-	.install-progress :deep(.ui-progress-row__status:not(:empty)) {
-		justify-self: end;
-		max-inline-size: 100%;
-		padding: 4px 8px;
-		border-radius: 7px;
-		background: color-mix(in srgb, currentColor 10%, transparent);
-		font-size: 11px;
-		font-weight: 600;
-	}
-
-	.install-progress :deep([data-state='pending'] .ui-progress-row__status) {
-		color: var(--ui-muted);
-	}
-
-	.install-progress :deep([data-state='running'] .ui-progress-row__status) {
-		color: var(--ui-primary);
-	}
-
-	.install-stage-body .install-error {
-		padding: 8px 12px;
-		border: 1px solid color-mix(in srgb, var(--ui-danger) 25%, var(--ui-border));
-		border-radius: 8px;
-		background: color-mix(in srgb, var(--ui-danger) 6%, var(--ui-surface));
-		color: var(--ui-danger);
 	}
 </style>

@@ -1,11 +1,16 @@
-import { shallowRef } from 'vue';
+import jsonPatch from 'fast-json-patch';
+import { shallowReadonly, shallowRef } from 'vue';
 import { v4 as uuid } from 'uuid';
 import type { z } from 'zod';
 import { HttpProblemSchema } from '../../http/http-problem-http-types.js';
 import type { LogApi } from '../../log/browser/log-api.js';
 import type { StateClient } from '../../state/browser/state-api.js';
 import { CodedError } from '../../utils/error.js';
-import { MarketplaceRepositorySchema } from '../marketplace-catalog-types.js';
+import {
+	MarketplaceRepositorySchema,
+	type MarketplaceCatalogPlugin,
+	type MarketplaceRepository,
+} from '../marketplace-catalog-types.js';
 import {
 	MarketplaceCatalogListSchema,
 	MarketplaceInstallAttemptsSchema,
@@ -28,6 +33,7 @@ import {
 	MarketplacePluginId,
 	type MarketplaceOperation,
 } from '../marketplace-types.js';
+import { sortMarketplacePlugins } from './marketplace-presentation.js';
 
 export { default as MarketplaceApp } from './MarketplaceApp.vue';
 
@@ -81,7 +87,11 @@ export class MarketplaceDesktopApi {
 	readonly #log: Pick<LogApi, 'report'>;
 	readonly #owned = new Set<string>();
 	readonly #operations = shallowRef<readonly MarketplaceOperation[]>([]);
+	readonly #catalog = shallowRef<readonly MarketplaceCatalogPlugin[]>();
+	readonly #repositories = shallowRef<readonly MarketplaceRepository[]>([]);
 	readonly operations = this.#operations;
+	readonly catalog = shallowReadonly(this.#catalog);
+	readonly repositories = shallowReadonly(this.#repositories);
 	#publication = 0;
 
 	constructor(signal: AbortSignal, log: Pick<LogApi, 'report'>) {
@@ -110,12 +120,41 @@ export class MarketplaceDesktopApi {
 		return (await request('/manager/plugins', MarketplacePluginListSchema, signal)).items;
 	}
 
-	async readCatalog(signal: AbortSignal) {
+	async refreshCatalog(refreshOfficial: boolean, view: AbortSignal): Promise<void> {
+		const signal = AbortSignal.any([this.#signal, view]);
+		// 首次读取留一份服务端缓存兜底，重开时有会话缓存，只读取一次最终目录。
+		const [catalog, repositories] = await Promise.allSettled([
+			!refreshOfficial || this.#catalog.value === undefined ? this.#readCatalog(signal) : undefined,
+			request('/repositories', MarketplaceRepositoryListSchema, signal),
+		]);
+		signal.throwIfAborted();
+		if (repositories.status === 'fulfilled') {
+			const { items } = repositories.value;
+			if (jsonPatch.compare(this.#repositories.value, items).length) this.#repositories.value = items;
+		}
+		const cached = catalog.status === 'fulfilled' ? catalog.value : undefined;
+		const official = refreshOfficial && this.#repositories.value.find((repository) => repository.official);
+		try {
+			if (official) await this.refreshRepository(official.id, signal);
+			else if (catalog.status === 'rejected') throw catalog.reason;
+
+			const updated = official || cached === undefined ? await this.#readCatalog(signal) : cached;
+			signal.throwIfAborted();
+			this.#publishCatalog(updated);
+		} catch (cause) {
+			if (!signal.aborted && this.#catalog.value === undefined && cached?.length) this.#publishCatalog(cached);
+			throw cause;
+		}
+	}
+
+	async #readCatalog(signal: AbortSignal) {
 		return (await request('/plugins', MarketplaceCatalogListSchema, signal)).items;
 	}
 
-	async readRepositories(signal: AbortSignal) {
-		return (await request('/repositories', MarketplaceRepositoryListSchema, signal)).items;
+	#publishCatalog(items: readonly MarketplaceCatalogPlugin[]): void {
+		const next = sortMarketplacePlugins(items);
+		if (this.#catalog.value === undefined || jsonPatch.compare(this.#catalog.value, next).length)
+			this.#catalog.value = next;
 	}
 
 	async readRetained(signal: AbortSignal) {

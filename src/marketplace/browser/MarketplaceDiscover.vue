@@ -8,11 +8,10 @@
 	import type { MarketplacePlugin } from '../marketplace-types.js';
 	import { marketplaceDescription, marketplacePackageName } from './marketplace-presentation.js';
 	const props = defineProps<{
-		plugins: readonly MarketplaceCatalogPlugin[];
+		plugins?: readonly MarketplaceCatalogPlugin[];
 		installed?: readonly MarketplacePlugin[];
 		query: string;
 		refreshing: boolean;
-		failed: boolean;
 	}>();
 	const emit = defineEmits<{ inspect: [pluginId: string] }>();
 	const { t, n, locale } = useI18n({ useScope: 'global' });
@@ -23,7 +22,7 @@
 		(['application', 'extension'] as const)
 			.map((kind) => ({
 				kind,
-				plugins: props.plugins.flatMap((plugin) => {
+				plugins: (props.plugins ?? []).flatMap((plugin) => {
 					const pack = plugin.versions[0]?.package;
 					if (pack?.nexus.kind !== kind || installedIds.value.has(plugin.id)) return [];
 
@@ -45,12 +44,8 @@
 						: [];
 				}),
 			}))
-			.filter(
-				({ kind, plugins }) =>
-					kind === 'application' || (!props.refreshing && !searchQuery.value) || plugins.length,
-			),
+			.filter(({ plugins }) => !searchQuery.value || plugins.length),
 	);
-	const noMatches = computed(() => !!searchQuery.value && groups.value.every(({ plugins }) => !plugins.length));
 </script>
 
 <template>
@@ -63,14 +58,15 @@
 				<AppWindow :size="40" :stroke-width="1.3" /><Puzzle :size="26" :stroke-width="1.4" />
 			</div>
 		</div>
-		<div v-if="refreshing && (!plugins.length || installed === undefined)" class="catalog-placeholder">
+		<div v-if="refreshing && (plugins === undefined || installed === undefined)" class="catalog-placeholder">
 			<UiLoadingTiles class="catalog-loading" :icons="loadingIcons" :label="t('marketplace.loadingCatalog')" />
 		</div>
 		<UiEmptyState
-			v-else-if="failed || installed === undefined"
+			v-else-if="plugins === undefined || installed === undefined"
 			:icon="Puzzle"
 			:title="t('marketplace.catalogUnavailable')"
 		/>
+		<UiEmptyState v-else-if="!groups.length" :icon="Puzzle" :title="t('marketplace.noMatchingPlugins')" />
 		<template v-else>
 			<section v-for="group in groups" :key="group.kind" class="catalog-section" :data-kind="group.kind">
 				<header class="catalog-heading">
@@ -116,11 +112,16 @@
 						</span>
 					</button>
 				</div>
-				<UiEmptyState v-else-if="noMatches" :icon="Puzzle" :title="t('marketplace.noMatchingPlugins')" />
 				<UiEmptyState
-					v-else-if="!searchQuery"
+					v-else
 					:icon="group.kind === 'application' ? AppWindow : Puzzle"
-					:title="t(`marketplace.empty${group.kind === 'application' ? 'Applications' : 'Extensions'}`)"
+					:title="
+						t(
+							group.kind === 'application'
+								? 'marketplace.emptyApplications'
+								: 'marketplace.emptyExtensions',
+						)
+					"
 				/>
 			</section>
 		</template>
@@ -144,7 +145,6 @@
 		--ui-loading-tile-gap: 9px;
 		--ui-loading-tile-radius: var(--marketplace-card-radius);
 		--ui-loading-icon-size: 20px;
-		--ui-loading-caption-size: 12px;
 	}
 	.market-hero {
 		position: relative;

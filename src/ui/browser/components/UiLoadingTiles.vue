@@ -54,15 +54,13 @@
 </script>
 
 <template>
-	<div class="ui-loading">
+	<div class="ui-loading" :role="label ? 'status' : undefined" :aria-label="label">
 		<div ref="tiles" class="ui-loading-tiles" aria-hidden="true">
 			<span v-for="(icon, index) in icons" :key="index" class="ui-loading-tiles__tile">
 				<component :is="icon" :stroke-width="1.5" />
 			</span>
 		</div>
-		<slot name="caption">
-			<p v-if="label" class="ui-loading__caption" role="status">{{ label }}</p>
-		</slot>
+		<slot name="caption" />
 	</div>
 </template>
 
@@ -73,11 +71,6 @@
 		gap: var(--ui-loading-caption-gap, 16px);
 		color: var(--ui-muted);
 		text-align: center;
-	}
-	.ui-loading__caption {
-		margin: 0;
-		font-size: var(--ui-loading-caption-size, 14px);
-		line-height: 1.5;
 	}
 	.ui-loading-tiles {
 		display: grid;

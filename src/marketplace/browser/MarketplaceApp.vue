@@ -1,6 +1,6 @@
 <script setup lang="ts">
-	import { AppWindow, Blocks, CircleHelp, Database, Package, Puzzle, RotateCw, Search } from '@lucide/vue';
-	import { computed, nextTick, onScopeDispose, ref, shallowRef, watch, type Component } from 'vue';
+	import { AppWindow, Blocks, CircleHelp, Database, Package, Puzzle, RotateCw, Search, Trash2 } from '@lucide/vue';
+	import { computed, nextTick, onScopeDispose, ref, shallowRef, useId, watch, type Component } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import type { LogApi } from '../../log/browser/log-api.js';
 	import type { z } from 'zod';
@@ -15,7 +15,6 @@
 	import type { PluginReadiness, PluginRuntimeInfo } from '../../plugin/plugin-state-types.js';
 	import { resolvePluginIcon } from '../../plugin/plugin-api.browser.js';
 	import type { MarketplaceInstallPlan, MarketplaceRepositorySource } from '../marketplace-install-types.js';
-	import type { MarketplaceCatalogPlugin, MarketplaceRepository } from '../marketplace-catalog-types.js';
 	import {
 		UiBadge,
 		UiButton,
@@ -30,11 +29,15 @@
 	} from '../../ui/browser/ui-components-api.js';
 
 	import MarketplaceActionDialog from './MarketplaceActionDialog.vue';
+	import MarketplaceDependencyResult from './MarketplaceDependencyResult.vue';
 	import MarketplaceDiscover from './MarketplaceDiscover.vue';
 	import MarketplaceInstalledCard from './MarketplaceInstalledCard.vue';
-	import MarketplaceInstallDialog from './MarketplaceInstallDialog.vue';
+	import MarketplaceOperationButton from './MarketplaceOperationButton.vue';
+	import MarketplaceOperationDetails from './MarketplaceOperationDetails.vue';
 	import MarketplacePluginDialog from './MarketplacePluginDialog.vue';
 	import MarketplaceRepositories from './MarketplaceRepositories.vue';
+	import MarketplaceStatusBadge from './MarketplaceStatusBadge.vue';
+	import type { MarketplaceInstallDialogState } from './marketplace-install-dialog-types.js';
 	import {
 		isMarketplaceUpdate,
 		marketplaceDescription,
@@ -43,8 +46,6 @@
 		marketplaceLabel,
 		marketplacePackageName,
 		marketplacePluginRuntime,
-		marketplaceStatusTones,
-		sortMarketplacePlugins,
 	} from './marketplace-presentation.js';
 
 	const {
@@ -77,7 +78,6 @@
 			label: string;
 			description: string;
 			icon?: Component;
-			color?: string;
 			visible: boolean;
 			version: string;
 		}[];
@@ -91,15 +91,16 @@
 	}>();
 	const { t, n, locale } = useI18n({ useScope: 'global' });
 	const root = ref<HTMLElement>();
-	const catalog = shallowRef<readonly MarketplaceCatalogPlugin[]>();
-	const repositories = shallowRef<readonly MarketplaceRepository[]>([]);
+	const { catalog, repositories } = api;
+	const catalogById = computed(() => new Map(catalog.value?.map((plugin) => [plugin.id, plugin])));
+	const installedById = computed(() => new Map(installed?.map((plugin) => [plugin.pluginId, plugin])));
 	const installedGroupOpen = ref({ application: true, extension: true, unknown: true, builtin: true });
 	const selectedId = ref<string>();
-	const detailOpen = ref(false);
-	const planOpen = ref(false);
+	const pluginDialogOpen = ref(false);
 	const plan = shallowRef<MarketplaceInstallPlan>();
 	const installTarget = shallowRef<MarketplaceRepositorySource>();
 	const installOperation = shallowRef<MarketplaceOperation>();
+	const installSubmissionFailed = ref(false);
 	const planning = ref(false);
 	const submittingIds = ref(new Set<string>());
 	const dismissing = ref<string>();
@@ -108,7 +109,7 @@
 	const managedId = ref<string>();
 	const managedOpen = ref(false);
 	let managedFocusId: string | undefined;
-	const managed = computed(() => installed?.find(({ pluginId }) => pluginId === managedId.value));
+	const managed = computed(() => (managedId.value ? installedById.value.get(managedId.value) : undefined));
 	const managedStatus = computed(() => (managed.value ? installedStatus(managed.value) : 'unavailable'));
 	const applicationsByPlugin = computed(() => {
 		const groups = new Map<string, (typeof applications)[number][]>();
@@ -135,20 +136,37 @@
 	const uninstallPlan = shallowRef<z.infer<typeof MarketplaceUninstallPlanSchema>>();
 	const confirmingUninstall = ref(false);
 	const uninstallLoading = ref(false);
+	const uninstallError = ref<string>();
+	const uninstallSubmitting = computed(() => !!managed.value && submittingIds.value.has(managed.value.pluginId));
+	const clearOnUninstall = ref(true);
+	const uninstallDataId = useId();
 	const uninstallTrigger = ref<InstanceType<typeof UiButton>>();
-	const uninstallBody = ref<HTMLElement>();
+	const uninstallBody = ref<InstanceType<typeof MarketplaceOperationDetails>>();
 	const currentUninstallPlan = computed(() =>
 		uninstallPlan.value?.pluginId === managed.value?.pluginId &&
 		uninstallPlan.value?.version === managed.value?.version
 			? uninstallPlan.value
 			: undefined,
 	);
+	const retryUninstall = computed(() => !uninstallLoading.value && !currentUninstallPlan.value);
+	const uninstallFailure = computed(() => {
+		if (currentUninstallPlan.value?.required) return 'MARKETPLACE_PLUGIN_REQUIRED';
+		if (!retryUninstall.value) return;
+		return (
+			uninstallError.value ??
+			(uninstallPlan.value ? 'MARKETPLACE_INSTALL_PLAN_CHANGED' : 'MARKETPLACE_REQUEST_FAILED')
+		);
+	});
 	const runtimeChange = shallowRef<
 		{ action: 'set-enabled'; pluginId: string; enabled: false } | { action: 'reload'; pluginId: string }
 	>();
 	const runtimeChangeOpen = ref(false);
 	const runtimeImpact = shallowRef<z.infer<typeof MarketplaceRuntimeImpactSchema>>();
 	const runtimeImpactLoading = ref(false);
+	const runtimeImpactError = ref<string>();
+	const runtimeSubmitting = computed(
+		() => !!runtimeChange.value && submittingIds.value.has(runtimeChange.value.pluginId),
+	);
 	let runtimeImpactRequest: AbortController | undefined;
 	watch(
 		runtimeChangeOpen,
@@ -165,13 +183,14 @@
 			runtimeImpact.value?.version === managed.value?.version &&
 			!!runtimeImpact.value,
 	);
-	const runtimeDependents = computed(() =>
-		(runtimeImpact.value?.dependents ?? []).map((id) => {
-			const item = installed?.find(({ pluginId }) => pluginId === id);
-			const application = applicationsByPlugin.value.get(id)?.[0];
-			return { id, name: item ? marketplaceInstalledName(item, locale.value, application?.label) : id };
-		}),
-	);
+	const retryRuntimeChange = computed(() => !runtimeImpactLoading.value && !runtimeImpactMatches.value);
+	const runtimeFailure = computed(() => {
+		if (!retryRuntimeChange.value) return;
+		return (
+			runtimeImpactError.value ??
+			(runtimeImpact.value ? 'MARKETPLACE_INSTALL_PLAN_CHANGED' : 'MARKETPLACE_REQUEST_FAILED')
+		);
+	});
 	const runtimeChangeAllowed = computed(
 		() =>
 			!!runtimeChange.value &&
@@ -183,11 +202,10 @@
 			!activeIds.value.has(runtimeChange.value.pluginId),
 	);
 
-	const clearOnUninstall = ref(false);
 	const clearTarget = shallowRef<z.infer<typeof MarketplaceRetainedDataListSchema>['items'][number]>();
 	const clearPackage = computed(() => {
 		const target = clearTarget.value;
-		const versions = catalog.value?.find(({ id }) => id === target?.pluginId)?.versions;
+		const versions = target && catalogById.value.get(target.pluginId)?.versions;
 		return (versions?.find(({ package: item }) => item.version === target?.version) ?? versions?.[0])?.package;
 	});
 	const clearOpen = ref(false);
@@ -206,13 +224,39 @@
 	let planRequest: AbortController | undefined;
 	let configuration: AbortController | undefined;
 	let uninstallRequest: AbortController | undefined;
-	const selected = computed(() => catalog.value?.find(({ id }) => id === selectedId.value));
-	const selectedInstalled = computed(() => installed?.find(({ pluginId }) => pluginId === selectedId.value));
+	const selected = computed(() => (selectedId.value ? catalogById.value.get(selectedId.value) : undefined));
+	const selectedInstalled = computed(() =>
+		selectedId.value ? installedById.value.get(selectedId.value) : undefined,
+	);
+	const installation = computed<MarketplaceInstallDialogState | undefined>(() => {
+		const target = installTarget.value;
+		if (!target) return;
+		return {
+			target,
+			targetPackage: catalogById.value
+				.get(target.pluginId)
+				?.versions.find(
+					({ package: item, repositoryId }) =>
+						item.version === target.version && repositoryId === target.repositoryId,
+				)?.package,
+			plan: plan.value,
+			operation: installOperation.value,
+			submissionFailed: installSubmissionFailed.value,
+			planning: planning.value,
+			submitting: submittingIds.value.has(target.pluginId),
+			busy: activeIds.value.has(target.pluginId),
+			installed,
+			loadingInstalled: loading,
+			pluginRuntime,
+			applications,
+		};
+	});
 	const updates = computed(() => {
-		const versions = new Map(catalog.value?.map(({ id, versions }) => [id, versions]));
 		const targets = new Map<string, MarketplaceRepositorySource>();
 		for (const item of installed ?? []) {
-			const next = versions.get(item.pluginId)?.find((candidate) => isMarketplaceUpdate(item, candidate));
+			const next = catalogById.value
+				.get(item.pluginId)
+				?.versions.find((candidate) => isMarketplaceUpdate(item, candidate));
 			if (next)
 				targets.set(item.pluginId, {
 					kind: 'repository',
@@ -226,7 +270,6 @@
 	const managing = ref(false);
 	const query = ref('');
 	const refreshing = ref(false);
-	const catalogFailed = ref(false);
 	const scope = new AbortController();
 	let catalogRead: AbortController | undefined;
 	const catalogDescriptions = computed(() => {
@@ -265,6 +308,14 @@
 		});
 	}
 
+	function dependencyName(pluginId: string): string | undefined {
+		const item = installedById.value.get(pluginId);
+		if (item)
+			return marketplaceInstalledName(item, locale.value, applicationsByPlugin.value.get(pluginId)?.[0]?.label);
+		const pack = catalogById.value.get(pluginId)?.versions[0]?.package;
+		return pack && marketplacePackageName(pack, locale.value);
+	}
+
 	const installedGroups = computed(() =>
 		(
 			[
@@ -282,13 +333,12 @@
 		() => minimized,
 		(hidden) => {
 			if (hidden) {
-				detailOpen.value = false;
 				managedOpen.value = false;
 				builtinOpen.value = false;
-				dismissInstallation();
+				dismissPluginDialog();
 				runtimeChangeOpen.value = false;
 				clearOpen.value = false;
-			}
+			} else if (!catalogRead) void discover(true);
 		},
 	);
 	onScopeDispose(() => scope.abort());
@@ -334,48 +384,33 @@
 		}
 	}
 
-	async function discover(refreshOfficial = false): Promise<void> {
+	async function discover(refreshOfficial = false, showProgress = catalog.value === undefined): Promise<void> {
 		// 仓库变更可能在读取期间提交，此时旧快照不能覆盖新目录。
 		catalogRead?.abort();
 		const request = new AbortController();
 		catalogRead = request;
 		const signal = AbortSignal.any([scope.signal, request.signal]);
-		refreshing.value = true;
-		catalogFailed.value = false;
+		refreshing.value = showProgress;
 		try {
-			const [items, sources] = await Promise.allSettled([api.readCatalog(signal), api.readRepositories(signal)]);
-			signal.throwIfAborted();
-			if (sources.status === 'fulfilled') repositories.value = sources.value;
-			if (items.status === 'rejected') throw items.reason;
-			catalog.value = sortMarketplacePlugins(items.value);
-
-			const official = refreshOfficial && repositories.value.find(({ official }) => official);
-			if (!official) return;
-
-			await api.refreshRepository(official.id, signal);
-			const updated = await api.readCatalog(signal);
-			signal.throwIfAborted();
-			catalog.value = sortMarketplacePlugins(updated);
+			await api.refreshCatalog(refreshOfficial, signal);
 		} catch {
-			if (!signal.aborted) {
-				catalogFailed.value = !catalog.value?.length;
+			if (!signal.aborted)
 				log.report({ source: 'marketplace', code: 'MARKETPLACE_CATALOG_READ_FAILED', level: 'warn' });
-			}
 		} finally {
 			if (catalogRead === request) {
 				catalogRead = undefined;
-				refreshing.value = false;
+				if (!scope.signal.aborted) refreshing.value = false;
 			}
 		}
 	}
 
 	function inspect(pluginId: string): void {
 		selectedId.value = pluginId;
-		detailOpen.value = true;
+		pluginDialogOpen.value = true;
 	}
 
 	function manage(pluginId: string): void {
-		detailOpen.value = false;
+		dismissPluginDialog();
 		managing.value = true;
 		query.value = pluginId;
 		emit('refresh');
@@ -397,28 +432,28 @@
 		managedFocusId = undefined;
 		if (minimized || !managing.value || scope.signal.aborted) return;
 		const button = root.value?.querySelector<HTMLButtonElement>(
-			`[data-marketplace-plugin="${CSS.escape(id)}"] .installed-card__main`,
+			`[data-marketplace-plugin="${CSS.escape(id)}"] .ui-card__main`,
 		);
 		if (!button?.isConnected || button.disabled) return;
 		event.preventDefault();
 		button.focus();
 	}
 
-	async function preview(source: MarketplaceRepositorySource): Promise<void> {
-		dismissInstallation();
+	async function startInstallation(source: MarketplaceRepositorySource): Promise<void> {
+		if (planning.value || activeIds.value.has(source.pluginId)) return;
+		resetInstallation();
 		const request = new AbortController();
 		planRequest = request;
 		const signal = AbortSignal.any([request.signal, scope.signal]);
 		installTarget.value = source;
-		detailOpen.value = false;
 		managedOpen.value = false;
-		planOpen.value = true;
+		pluginDialogOpen.value = true;
 		planning.value = true;
+		let result: MarketplaceInstallPlan;
 		try {
-			const result = await api.previewInstall(source, signal);
-			signal.throwIfAborted();
-			if (minimized || !planOpen.value) return;
-			plan.value = result;
+			result = await api.previewInstall(source, signal);
+			if (!result.steps.length && !result.blockers.length)
+				throw new CodedError('MARKETPLACE_INSTALL_PLAN_FAILED');
 		} catch {
 			if (!signal.aborted)
 				log.report({
@@ -427,45 +462,56 @@
 					level: 'error',
 					userVisible: true,
 				});
+			return;
 		} finally {
 			if (planRequest === request) {
 				planRequest = undefined;
 				if (!scope.signal.aborted) planning.value = false;
 			}
 		}
+		if (signal.aborted || minimized || !pluginDialogOpen.value) return;
+		plan.value = result;
+		if (result.steps.length && !result.blockers.length) await submit({ action: 'install', plan: result });
 	}
 
 	function openConfiguration(key: string): void {
-		if (configuration || !planOpen.value || scope.signal.aborted) return;
+		if (configuration || !pluginDialogOpen.value || scope.signal.aborted) return;
 		const closed = openConfigurationApplication(key);
 		if (!closed || closed.aborted) return;
 		const request = new AbortController();
 		configuration = request;
-		planOpen.value = false;
+		pluginDialogOpen.value = false;
 		closed.addEventListener(
 			'abort',
 			() => {
 				configuration = undefined;
-				planOpen.value = true;
+				pluginDialogOpen.value = true;
 				emit('refresh');
 			},
 			{ once: true, signal: AbortSignal.any([request.signal, scope.signal]) },
 		);
 	}
 
-	function dismissInstallation(): void {
+	function resetInstallation(): void {
 		planRequest?.abort();
+		planRequest = undefined;
 		configuration?.abort();
 		configuration = undefined;
-		planOpen.value = false;
+		planning.value = false;
 		installOperation.value = undefined;
+		installSubmissionFailed.value = false;
 		installTarget.value = undefined;
 		plan.value = undefined;
 	}
 
+	function dismissPluginDialog(): void {
+		pluginDialogOpen.value = false;
+		resetInstallation();
+	}
+
 	function finishInstallation(): void {
 		const fromDiscover = !managing.value;
-		dismissInstallation();
+		dismissPluginDialog();
 		managing.value = true;
 		query.value = '';
 		if (fromDiscover) root.value?.closest('.application-window__body')?.scrollTo(0, 0);
@@ -482,32 +528,59 @@
 			});
 	}
 
-	async function submit(command: Parameters<MarketplaceDesktopApi['submit']>[0]): Promise<void> {
+	async function submit(
+		command: Parameters<MarketplaceDesktopApi['submit']>[0],
+	): Promise<MarketplaceOperation | undefined> {
 		const pluginId =
 			command.action === 'install'
 				? command.plan.target.pluginId
 				: command.action === 'uninstall'
 					? command.plan.pluginId
 					: command.pluginId;
-		if (activeIds.value.has(pluginId)) return;
+		if (activeIds.value.has(pluginId)) {
+			if (command.action === 'install' && plan.value === command.plan) {
+				installSubmissionFailed.value = true;
+				reportFailure(new CodedError('MARKETPLACE_OPERATION_FAILED'));
+			}
+			return;
+		}
 
 		submittingIds.value.add(pluginId);
 		try {
 			const operation = await api.submit(command);
-			if (scope.signal.aborted || command.action === 'set-enabled' || command.action === 'reload') return;
+			if (scope.signal.aborted || command.action === 'set-enabled' || command.action === 'reload')
+				return operation;
 
 			// 等待受理时用户可能已切换目标，只关闭仍属于本次操作的界面。
 			if (command.action === 'install') {
 				if (plan.value === command.plan) installOperation.value = operation;
-				return;
+				return operation;
 			}
-			if (command.action === 'uninstall' && uninstallPlan.value === command.plan) managedOpen.value = false;
+			if (command.action === 'uninstall') {
+				if (uninstallPlan.value !== command.plan) return operation;
+				managedOpen.value = false;
+			}
 			if (command.action === 'clear-data' && clearTarget.value?.pluginId === pluginId) clearOpen.value = false;
 
 			managing.value = true;
 			query.value = '';
 			void readManagement();
+			return operation;
 		} catch (cause) {
+			if (scope.signal.aborted) return;
+			const code = cause instanceof CodedError ? cause.code : 'MARKETPLACE_REQUEST_FAILED';
+			const currentInstallation = command.action === 'install' && plan.value === command.plan;
+			const currentUninstall = command.action === 'uninstall' && uninstallPlan.value === command.plan;
+			const currentRuntimeChange =
+				runtimeChangeOpen.value &&
+				runtimeChange.value?.pluginId === pluginId &&
+				runtimeChange.value.action === command.action;
+			if (currentInstallation) installSubmissionFailed.value = true;
+			if (currentUninstall) {
+				uninstallPlan.value = undefined;
+				uninstallError.value = code;
+			}
+			if (currentRuntimeChange) runtimeImpactError.value = code;
 			reportFailure(cause);
 		} finally {
 			submittingIds.value.delete(pluginId);
@@ -527,12 +600,13 @@
 
 	async function readRuntimeImpact(): Promise<void> {
 		const command = runtimeChange.value;
-		if (!command || !runtimeChangeOpen.value) return;
+		if (!command || !runtimeChangeOpen.value || runtimeSubmitting.value) return;
 		runtimeImpactRequest?.abort();
 		const request = new AbortController();
 		runtimeImpactRequest = request;
 		const signal = AbortSignal.any([request.signal, scope.signal]);
 		runtimeImpact.value = undefined;
+		runtimeImpactError.value = undefined;
 		runtimeImpactLoading.value = true;
 		try {
 			const impact = await api.previewRuntimeImpact(command.pluginId, signal);
@@ -541,13 +615,23 @@
 				throw new CodedError('MARKETPLACE_INSTALL_PLAN_CHANGED');
 			runtimeImpact.value = impact;
 		} catch (cause) {
-			if (!signal.aborted) reportFailure(cause);
+			if (!signal.aborted) {
+				runtimeImpactError.value = cause instanceof CodedError ? cause.code : 'MARKETPLACE_REQUEST_FAILED';
+				reportFailure(cause);
+			}
 		} finally {
-			if (runtimeImpactRequest === request) runtimeImpactLoading.value = false;
+			if (runtimeImpactRequest === request) {
+				runtimeImpactRequest = undefined;
+				runtimeImpactLoading.value = false;
+			}
 		}
 	}
 
 	function restoreRuntimeChangeFocus(event: Event): void {
+		if (runtimeChangeOpen.value) {
+			event.preventDefault();
+			return;
+		}
 		const trigger = runtimeChangeTrigger;
 		runtimeChangeTrigger = undefined;
 		if (
@@ -562,32 +646,42 @@
 		trigger.focus();
 	}
 
-	function confirmRuntimeChange(): void {
+	async function confirmRuntimeChange(): Promise<void> {
 		const command = runtimeChange.value;
-		if (!command || !runtimeChangeAllowed.value || !runtimeImpact.value) return;
-		const impactRevision = runtimeImpact.value.revision;
-		runtimeChangeOpen.value = false;
-		void submit({ ...command, impactRevision });
+		if (!command || runtimeImpactLoading.value || runtimeSubmitting.value) return;
+		if (!runtimeImpactMatches.value) {
+			await readRuntimeImpact();
+			return;
+		}
+		if (!runtimeChangeAllowed.value || !runtimeImpact.value) return;
+		const operation = await submit({ ...command, impactRevision: runtimeImpact.value.revision });
+		if (scope.signal.aborted || !runtimeChangeOpen.value || runtimeChange.value !== command) return;
+		if (operation) runtimeChangeOpen.value = false;
+		else runtimeImpact.value = undefined;
 	}
 
 	async function prepareUninstall(item: MarketplacePlugin): Promise<void> {
 		if (uninstallLoading.value || activeIds.value.has(item.pluginId)) return;
 		if (!confirmingUninstall.value) {
 			confirmingUninstall.value = true;
-			clearOnUninstall.value = false;
-			void nextTick(() => uninstallBody.value?.focus());
+			void nextTick(() => uninstallBody.value?.$el.focus());
 		}
 		const request = new AbortController();
 		uninstallRequest = request;
 		const signal = AbortSignal.any([request.signal, scope.signal]);
 		uninstallLoading.value = true;
 		uninstallPlan.value = undefined;
+		uninstallError.value = undefined;
 		try {
 			const result = await api.previewUninstall(item.pluginId, signal);
 			if (signal.aborted || !managedOpen.value || !confirmingUninstall.value) return;
 			uninstallPlan.value = result;
+			if (result.required) reportFailure(new CodedError('MARKETPLACE_PLUGIN_REQUIRED'));
 		} catch (cause) {
-			if (!signal.aborted) reportFailure(cause);
+			if (!signal.aborted) {
+				uninstallError.value = cause instanceof CodedError ? cause.code : 'MARKETPLACE_REQUEST_FAILED';
+				reportFailure(cause);
+			}
 		} finally {
 			if (uninstallRequest === request) {
 				uninstallRequest = undefined;
@@ -601,14 +695,25 @@
 		uninstallRequest = undefined;
 		uninstallLoading.value = false;
 		uninstallPlan.value = undefined;
+		uninstallError.value = undefined;
 		confirmingUninstall.value = false;
+		clearOnUninstall.value = true;
 	}
 
 	function cancelUninstall(event?: KeyboardEvent): void {
-		if (!confirmingUninstall.value) return;
+		if (!confirmingUninstall.value || uninstallSubmitting.value) return;
 		event?.preventDefault();
 		resetUninstall();
 		void nextTick(() => uninstallTrigger.value?.$el.focus());
+	}
+
+	function confirmUninstall(): void {
+		const item = managed.value;
+		if (!item || uninstallLoading.value || activeIds.value.has(item.pluginId)) return;
+		const result = currentUninstallPlan.value;
+		if (!result) void prepareUninstall(item);
+		else if (!result.required)
+			void submit({ action: 'uninstall', plan: result, data: clearOnUninstall.value ? 'clear' : 'keep' });
 	}
 
 	watch(managedOpen, (open) => {
@@ -625,7 +730,7 @@
 	}
 
 	function refresh(): void {
-		void discover(true);
+		void discover(true, true);
 		if (managing.value) refreshManagement();
 		else if (installed === undefined) emit('refresh');
 	}
@@ -642,6 +747,25 @@
 <template>
 	<div ref="root" class="marketplace-app">
 		<UiToolbar class="marketplace-toolbar">
+			<div class="marketplace-nav" role="group" :aria-label="t('market')">
+				<button
+					type="button"
+					class="marketplace-nav__item"
+					:aria-pressed="!managing"
+					@click="setManaging(false)"
+				>
+					{{ t('marketplace.discover') }}
+				</button>
+				<button
+					type="button"
+					class="marketplace-nav__item"
+					:aria-label="t('marketplaceTile.manage')"
+					:aria-pressed="managing"
+					@click="setManaging(true)"
+				>
+					{{ t('marketplace.installed') }}
+				</button>
+			</div>
 			<UiInput
 				v-model="query"
 				type="search"
@@ -650,46 +774,23 @@
 			>
 				<template #leading><Search :size="17" /></template>
 			</UiInput>
-			<template #actions>
-				<div class="marketplace-actions">
-					<div class="marketplace-nav" role="group" :aria-label="t('market')">
-						<button
-							type="button"
-							class="marketplace-nav__item"
-							:aria-pressed="!managing"
-							@click="setManaging(false)"
-						>
-							{{ t('marketplace.discover') }}
-						</button>
-						<button
-							type="button"
-							class="marketplace-nav__item"
-							:aria-label="t('marketplaceTile.manage')"
-							:aria-pressed="managing"
-							@click="setManaging(true)"
-						>
-							{{ t('marketplace.installed') }}
-						</button>
-					</div>
-					<UiButton
-						appearance="ghost"
-						icon-only
-						:aria-label="t('desktop.refresh')"
-						:loading="refreshing || (managing && loading)"
-						@click="refresh()"
-						><RotateCw :size="17"
-					/></UiButton>
-				</div>
-			</template>
+			<UiButton
+				class="marketplace-refresh"
+				appearance="ghost"
+				icon-only
+				:aria-label="t('desktop.refresh')"
+				:loading="refreshing || (managing && loading)"
+				@click="refresh()"
+				><RotateCw :size="17"
+			/></UiButton>
 		</UiToolbar>
 		<div class="marketplace-content">
 			<MarketplaceDiscover
 				v-if="!managing"
-				:plugins="catalog ?? []"
+				:plugins="catalog"
 				:installed="installed"
 				:query="query"
 				:refreshing="refreshing || (loading && installed === undefined)"
-				:failed="catalogFailed"
 				@inspect="inspect"
 			/>
 			<template v-else>
@@ -728,7 +829,7 @@
 									:openable="item.kind === 'application' && item.enabled && entries.length === 1"
 									@manage="inspectInstalled(item.pluginId)"
 									@open="entries[0] && emit('openApplication', entries[0].key)"
-									@update="update && preview(update)"
+									@update="inspect(item.pluginId)"
 								/>
 							</ul>
 						</UiSection>
@@ -751,7 +852,6 @@
 								:name="item.label"
 								:description="item.description"
 								:icon="item.icon"
-								:accent="item.color"
 								:version="item.version"
 								kind="application"
 								status="available"
@@ -810,12 +910,19 @@
 							v-for="{ target, state } in attempts"
 							:key="target.pluginId"
 							:title="target.pluginId"
-							:description="target.version + ' · ' + t('marketplace.attemptState.' + state)"
+							:description="
+								target.version +
+								(state === 'installing' ? '' : ' · ' + t('marketplace.attemptState.' + state))
+							"
 						>
 							<template #actions>
 								<UiButton
 									:disabled="state === 'installing' || planning || activeIds.has(target.pluginId)"
-									@click="preview(target)"
+									:loading="state === 'installing'"
+									:aria-label="
+										state === 'installing' ? t('marketplace.attemptState.installing') : undefined
+									"
+									@click="startInstallation(target)"
 								>
 									{{ t('marketplace.retryInstallation') }}
 								</UiButton>
@@ -832,14 +939,20 @@
 			</template>
 		</div>
 		<MarketplacePluginDialog
-			v-model:open="detailOpen"
+			:open="pluginDialogOpen"
 			:plugin="selected"
 			:repositories="repositories"
 			:installed="selectedInstalled"
 			:update="selectedId ? updates.get(selectedId) : undefined"
 			:installing="planning || (!!selectedId && activeIds.has(selectedId))"
+			:installation="installation"
+			:dependency-name="dependencyName"
+			@update:open="!$event && dismissPluginDialog()"
 			@manage="manage"
-			@install="preview"
+			@install="startInstallation"
+			@retry="installTarget && startInstallation(installTarget)"
+			@configure="openConfiguration"
+			@finish="finishInstallation"
 		/>
 		<UiDialog
 			v-model:open="builtinOpen"
@@ -883,21 +996,20 @@
 		</UiDialog>
 		<UiDialog
 			v-model:open="managedOpen"
-			:class="{ 'marketplace-uninstall-dialog': confirmingUninstall }"
+			class="marketplace-operation-dialog"
+			draggable
+			transition-preset="fade"
 			@close-auto-focus="restoreManagedFocus"
 			@escape-key-down="cancelUninstall"
 			:title="t(confirmingUninstall ? 'marketplace.uninstall' : 'marketplace.manageInstalled')"
 			size="md"
 			:close-label="t('closeApplication')"
-			:close-disabled="confirmingUninstall && !!managed && submittingIds.has(managed.pluginId)"
 		>
 			<template v-if="managed">
 				<div v-if="!confirmingUninstall" class="marketplace-managed-summary">
 					<div class="marketplace-managed-heading">
 						<h3>{{ managedName }}</h3>
-						<UiBadge :tone="marketplaceStatusTones[managedStatus]" dot>{{
-							t('marketplace.status.' + managedStatus)
-						}}</UiBadge>
+						<MarketplaceStatusBadge :status="managedStatus" />
 					</div>
 					<div class="marketplace-managed-meta marketplace-managed-package" data-ui-selection="text">
 						<span>{{ managed.pluginId }}</span>
@@ -907,68 +1019,34 @@
 						{{ catalogDescriptions.get(managed.pluginId) }}
 					</p>
 				</div>
-				<div v-if="confirmingUninstall" ref="uninstallBody" class="marketplace-uninstall" tabindex="-1">
-					<div class="marketplace-uninstall-target">
-						<div class="marketplace-uninstall-target__heading">
-							<span class="marketplace-uninstall-target__icon" aria-hidden="true">
-								<component
-									:is="resolvePluginIcon(managed.icon) ?? managedEntries[0]?.icon ?? Package"
-									:size="20"
-								/>
-							</span>
-							<h3 data-ui-selection="text">{{ managedName }}</h3>
-						</div>
-						<dl class="marketplace-uninstall-target__details">
-							<div>
-								<dt>{{ t('marketplace.packageName') }}</dt>
-								<dd data-ui-selection="text">{{ managed.pluginId }}</dd>
-							</div>
-							<div>
-								<dt>{{ t('marketplace.packageVersion') }}</dt>
-								<dd class="marketplace-uninstall-target__version" data-ui-selection="text">
-									{{ managed.version }}
-								</dd>
-							</div>
-						</dl>
-					</div>
-					<p v-if="uninstallLoading" role="status">{{ t('marketplace.loadingImpact') }}</p>
-					<template v-else-if="currentUninstallPlan">
-						<UiSection
-							v-if="currentUninstallPlan.dependents.length"
-							class="marketplace-uninstall-dependents"
-							:title="t('marketplace.affected')"
-							:description="t('marketplace.uninstallDependents')"
-						>
-							<UiList>
-								<UiListItem v-for="id in currentUninstallPlan.dependents" :key="id" :title="id" />
-							</UiList>
-						</UiSection>
-						<p v-if="currentUninstallPlan.required">{{ t('notices.MARKETPLACE_PLUGIN_REQUIRED') }}</p>
-						<UiList v-else class="marketplace-uninstall-data">
-							<UiListItem
-								:title="t('marketplace.clearOnUninstall')"
-								:description="t('marketplace.uninstallDataHint')"
-							>
-								<template #actions>
-									<UiSwitch
-										v-model="clearOnUninstall"
-										:aria-label="t('marketplace.clearOnUninstall')"
-										:disabled="activeIds.has(managed.pluginId)"
-									/>
-								</template>
-							</UiListItem>
-						</UiList>
-					</template>
-					<p v-else role="status">
-						{{
-							t(
-								uninstallPlan
-									? 'notices.MARKETPLACE_INSTALL_PLAN_CHANGED'
-									: 'notices.MARKETPLACE_REQUEST_FAILED',
-							)
-						}}
-					</p>
-				</div>
+				<MarketplaceOperationDetails
+					v-if="confirmingUninstall"
+					ref="uninstallBody"
+					:name="managedName"
+					:plugin-id="managed.pluginId"
+					:version="managed.version"
+					:icon="resolvePluginIcon(managed.icon) ?? managedEntries[0]?.icon"
+					tabindex="-1"
+				>
+					<label
+						:for="uninstallDataId"
+						class="marketplace-uninstall-data"
+						:data-clear="clearOnUninstall || undefined"
+					>
+						<Trash2 :size="17" aria-hidden="true" />
+						<span>{{ t('marketplace.clearOnUninstall') }}</span>
+						<UiSwitch
+							:id="uninstallDataId"
+							v-model="clearOnUninstall"
+							:disabled="!!currentUninstallPlan?.required || activeIds.has(managed.pluginId)"
+						/>
+					</label>
+					<MarketplaceDependencyResult
+						:pending="uninstallLoading"
+						:dependents="currentUninstallPlan?.dependents"
+						:error="uninstallFailure && t('notices.' + uninstallFailure)"
+					/>
+				</MarketplaceOperationDetails>
 				<UiList v-else>
 					<UiListItem :title="t('marketplace.enablePlugin')">
 						<template #actions>
@@ -1020,30 +1098,22 @@
 			<template v-if="managed" #footer>
 				<template v-if="confirmingUninstall">
 					<UiButton
-						appearance="ghost"
-						:disabled="submittingIds.has(managed.pluginId)"
-						@click="cancelUninstall()"
+						class="marketplace-operation-cancel"
+						@click="uninstallSubmitting ? (managedOpen = false) : cancelUninstall()"
 					>
-						{{ t('marketplace.cancel') }}
+						{{ t(uninstallSubmitting ? 'marketplace.close' : 'marketplace.cancel') }}
 					</UiButton>
-					<UiButton v-if="!currentUninstallPlan && !uninstallLoading" @click="prepareUninstall(managed)">{{
-						t('marketplace.retryInstallation')
-					}}</UiButton>
-					<UiButton
-						v-else-if="!currentUninstallPlan?.required"
-						tone="danger"
-						:loading="submittingIds.has(managed.pluginId)"
-						:disabled="!currentUninstallPlan || activeIds.has(managed.pluginId)"
-						@click="
-							currentUninstallPlan &&
-							submit({
-								action: 'uninstall',
-								plan: currentUninstallPlan,
-								data: clearOnUninstall ? 'clear' : 'keep',
-							})
+					<MarketplaceOperationButton
+						:tone="retryUninstall ? 'primary' : 'danger'"
+						:pending="uninstallLoading || uninstallSubmitting"
+						:disabled="
+							!uninstallSubmitting &&
+							(!!currentUninstallPlan?.required || activeIds.has(managed.pluginId))
 						"
-						>{{ t('marketplace.uninstall') }}</UiButton
+						@click="confirmUninstall"
 					>
+						{{ t(retryUninstall ? 'marketplace.retryImpact' : 'marketplace.confirm') }}
+					</MarketplaceOperationButton>
 				</template>
 				<template v-else>
 					<UiButton
@@ -1073,51 +1143,34 @@
 			:version="managed?.version"
 			:icon="resolvePluginIcon(managed?.icon) ?? managedEntries[0]?.icon"
 			:notice="t('marketplace.runtimeChangeWarning')"
-			:tone="runtimeReload ? 'warning' : 'danger'"
+			:notice-hint="t('marketplace.runtimeChangeSaveWork')"
+			tone="warning"
 			@close-auto-focus="restoreRuntimeChangeFocus"
 		>
-			<section class="marketplace-runtime-impact" :aria-label="t('marketplace.affected')">
-				<h3>{{ t('marketplace.affected') }}</h3>
-				<p v-if="runtimeImpactLoading" role="status">{{ t('marketplace.loadingImpact') }}</p>
-				<template v-else-if="runtimeImpactMatches">
-					<UiList v-if="runtimeDependents.length">
-						<UiListItem
-							v-for="{ id, name } in runtimeDependents"
-							:key="id"
-							:title="name"
-							:description="name === id ? undefined : id"
-						/>
-					</UiList>
-					<p v-else>{{ t('marketplace.noDependents') }}</p>
-				</template>
-				<p v-else role="status">
-					{{
-						t(
-							runtimeImpact
-								? 'notices.MARKETPLACE_INSTALL_PLAN_CHANGED'
-								: 'notices.MARKETPLACE_REQUEST_FAILED',
-						)
-					}}
-				</p>
-			</section>
+			<MarketplaceDependencyResult
+				:pending="runtimeImpactLoading"
+				:dependents="runtimeImpactMatches ? runtimeImpact?.dependents : undefined"
+				:error="runtimeFailure && t('notices.' + runtimeFailure)"
+			/>
 			<template #footer>
-				<UiButton appearance="ghost" @click="runtimeChangeOpen = false">{{ t('marketplace.cancel') }}</UiButton>
-				<UiButton v-if="!runtimeImpactLoading && !runtimeImpactMatches" @click="readRuntimeImpact">
-					{{ t('marketplace.retryInstallation') }}
-				</UiButton>
-				<UiButton
-					appearance="solid"
-					:tone="runtimeReload ? 'primary' : 'danger'"
-					:disabled="!runtimeChangeAllowed"
+				<UiButton class="marketplace-operation-cancel" @click="runtimeChangeOpen = false">{{
+					t(runtimeSubmitting ? 'marketplace.close' : 'marketplace.cancel')
+				}}</UiButton>
+				<MarketplaceOperationButton
+					:appearance="runtimeReload ? 'solid' : 'soft'"
+					:tone="runtimeReload || retryRuntimeChange ? 'primary' : 'danger'"
+					:pending="runtimeImpactLoading || runtimeSubmitting"
+					:disabled="runtimeImpactMatches && !runtimeSubmitting && !runtimeChangeAllowed"
 					@click="confirmRuntimeChange"
 				>
-					{{ t(runtimeReload ? 'marketplace.reload' : 'marketplace.disable') }}
-				</UiButton>
+					{{ t(retryRuntimeChange ? 'marketplace.retryImpact' : 'marketplace.confirm') }}
+				</MarketplaceOperationButton>
 			</template>
 		</MarketplaceActionDialog>
 		<MarketplaceActionDialog
 			v-if="clearTarget"
 			v-model:open="clearOpen"
+			compact
 			:title="t('marketplace.clearData')"
 			:name="clearPackage ? marketplacePackageName(clearPackage, locale) : marketplaceLabel(clearTarget.pluginId)"
 			:plugin-id="clearTarget.pluginId"
@@ -1129,7 +1182,7 @@
 		>
 			<template #footer>
 				<UiButton
-					appearance="ghost"
+					class="marketplace-operation-cancel"
 					:disabled="submittingIds.has(clearTarget.pluginId)"
 					@click="clearOpen = false"
 				>
@@ -1146,33 +1199,6 @@
 				</UiButton>
 			</template>
 		</MarketplaceActionDialog>
-		<MarketplaceInstallDialog
-			v-if="installTarget"
-			:open="planOpen"
-			:target="installTarget"
-			:target-package="
-				catalog
-					?.find(({ id }) => id === installTarget?.pluginId)
-					?.versions.find(
-						({ package: item, repositoryId }) =>
-							item.version === installTarget?.version && repositoryId === installTarget?.repositoryId,
-					)?.package
-			"
-			:plan="plan"
-			:planning="planning"
-			:operation="installOperation"
-			:submitting="submittingIds.has(installTarget.pluginId)"
-			:busy="activeIds.has(installTarget.pluginId)"
-			:installed="installed"
-			:loading-installed="loading"
-			:plugin-runtime="pluginRuntime"
-			:applications="applications"
-			@update:open="!$event && dismissInstallation()"
-			@confirm="plan && submit({ action: 'install', plan })"
-			@retry="preview(installTarget)"
-			@configure="openConfiguration"
-			@finish="finishInstallation"
-		/>
 	</div>
 </template>
 <style scoped>
@@ -1184,34 +1210,25 @@
 		container-type: inline-size;
 	}
 	.marketplace-toolbar {
-		flex-wrap: nowrap;
-		--ui-toolbar-content-basis: 0px;
+		--ui-control-height: 38px;
 		position: sticky;
 		top: 0;
 		z-index: 5;
-		align-items: center;
-		gap: 10px;
 		padding: 16px 28px;
 		background: color-mix(in srgb, var(--ui-surface) 92%, transparent);
 		backdrop-filter: blur(16px);
 	}
 	.marketplace-toolbar :deep(.ui-toolbar__content) {
-		flex: 1 1 0;
-		min-width: 0;
-	}
-	.marketplace-toolbar :deep(.ui-toolbar__content > [data-ui='input']) {
-		width: 100%;
-	}
-	.marketplace-toolbar :deep(.ui-toolbar__actions) {
-		flex: none;
-		margin-inline-start: 0;
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		align-items: center;
+		gap: inherit;
 	}
 	.marketplace-nav {
-		display: inline-flex;
-		align-items: center;
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: 2px;
 		padding: 3px;
-		flex: none;
 		border-radius: 11px;
 		background: color-mix(in srgb, var(--ui-text) 5%, transparent);
 		border: 1px solid color-mix(in srgb, var(--ui-border) 60%, transparent);
@@ -1219,7 +1236,8 @@
 	.marketplace-nav__item {
 		display: inline-flex;
 		align-items: center;
-		height: 30px;
+		justify-content: center;
+		height: calc(var(--ui-control-height) - 8px);
 		padding: 0 12px;
 		border: 0;
 		border-radius: 8px;
@@ -1227,7 +1245,7 @@
 		color: var(--ui-muted);
 		font: inherit;
 		font-size: 13px;
-		font-weight: 520;
+		font-weight: 600;
 		white-space: nowrap;
 		cursor: pointer;
 		transition:
@@ -1241,16 +1259,9 @@
 	.marketplace-nav__item[aria-pressed='true'] {
 		background: var(--ui-surface);
 		color: var(--ui-primary);
-		font-weight: 600;
 		box-shadow: 0 1px 4px color-mix(in srgb, #241b35 10%, transparent);
 	}
-	.marketplace-actions {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-	}
-	.marketplace-actions > :deep(button) {
-		flex: none;
+	.marketplace-refresh {
 		--ui-button-background: var(--ui-surface);
 		box-shadow: 0 3px 12px color-mix(in srgb, var(--ui-text) 5%, transparent);
 	}
@@ -1262,30 +1273,17 @@
 	}
 	@container (max-width: 560px) {
 		.marketplace-toolbar {
-			flex-wrap: wrap;
+			--ui-control-height: 44px;
+			--ui-toolbar-gap: 8px;
 			padding: 10px 16px;
-			gap: 8px;
 		}
 		.marketplace-toolbar :deep(.ui-toolbar__content) {
-			flex-basis: 100%;
-		}
-		.marketplace-toolbar :deep(.ui-toolbar__actions) {
-			flex-basis: 100%;
-		}
-		.marketplace-actions {
-			--ui-button-height: 44px;
-			display: grid;
 			grid-template-columns: minmax(0, 1fr) auto;
-			width: 100%;
-			gap: 8px;
 		}
 		.marketplace-nav {
-			display: grid;
-			grid-template-columns: repeat(2, minmax(0, 1fr));
+			grid-column: 1 / -1;
 		}
 		.marketplace-nav__item {
-			justify-content: center;
-			height: 36px;
 			padding-inline: 4px;
 		}
 		.marketplace-content {
@@ -1334,123 +1332,37 @@
 	.marketplace-management-section {
 		margin-top: 28px;
 	}
-	:global(.marketplace-uninstall-dialog) {
-		--ui-dialog-width: 460px;
-		--ui-dialog-radius: 16px;
-		--ui-dialog-padding: 20px;
+	:global(.marketplace-operation-dialog) {
+		--ui-dialog-width: 680px;
+		block-size: 560px;
 	}
-	.marketplace-uninstall {
-		display: grid;
-		gap: 12px;
-	}
-	.marketplace-uninstall-target {
-		container-type: inline-size;
-		min-width: 0;
-		border: 1px solid var(--ui-border);
-		border-radius: 10px;
-	}
-	.marketplace-uninstall-target__heading {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		padding: 10px 12px;
-		border-radius: 9px 9px 0 0;
-		background: color-mix(in srgb, var(--ui-primary) 4%, var(--ui-surface));
-	}
-	.marketplace-uninstall-target__heading h3 {
-		min-width: 0;
-		margin: 0;
-		font-size: 16px;
-		font-weight: 650;
-		overflow-wrap: anywhere;
-	}
-	.marketplace-uninstall-target__icon {
-		display: grid;
-		flex: none;
-		inline-size: 34px;
-		block-size: 34px;
-		place-items: center;
-		border-radius: 7px;
-		background: color-mix(in srgb, var(--ui-primary) 12%, transparent);
-		color: var(--ui-primary);
-	}
-	.marketplace-uninstall-target__details {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(0, 34%);
-		margin: 0;
-		border-block-start: 1px solid var(--ui-border);
-	}
-	.marketplace-uninstall-target__details > div {
-		display: grid;
-		align-content: start;
-		gap: 4px;
-		min-width: 0;
-		padding: 9px 12px 10px;
-	}
-	.marketplace-uninstall-target__details > div + div {
-		border-inline-start: 1px solid var(--ui-border);
-	}
-	.marketplace-uninstall-target__details dt {
-		color: var(--ui-muted);
-		font-size: 11px;
-	}
-	.marketplace-uninstall-target__details dd {
-		margin: 0;
-		font-size: 12px;
-		overflow-wrap: anywhere;
-	}
-	.marketplace-uninstall-target__version {
-		font-weight: 600;
-		font-variant-numeric: tabular-nums;
-	}
-	@container (max-width: 300px) {
-		.marketplace-uninstall-target__details {
-			grid-template-columns: minmax(0, 1fr);
-		}
-		.marketplace-uninstall-target__details > div {
-			grid-template-columns: 60px minmax(0, 1fr);
-			align-items: baseline;
-			gap: 8px;
-		}
-		.marketplace-uninstall-target__details > div + div {
-			border-inline-start: 0;
-			border-block-start: 1px solid var(--ui-border);
-		}
-	}
-	.marketplace-uninstall p {
-		margin: 0;
-		color: var(--ui-muted);
-		font-size: 13px;
-	}
-	.marketplace-uninstall :deep(.ui-list-item__description) {
-		white-space: normal;
-	}
-	.marketplace-uninstall-dependents {
-		--ui-layout-gap: 8px;
-		--ui-section-title-size: 13px;
+	.marketplace-operation-cancel {
+		--ui-button-border: color-mix(in srgb, var(--ui-text) 28%, var(--ui-border));
+		--ui-button-hover-border: color-mix(in srgb, var(--ui-text) 44%, var(--ui-border));
 	}
 	.marketplace-uninstall-data {
-		--ui-list-radius: 10px;
-		--ui-list-item-padding: 10px 12px;
-	}
-	.marketplace-runtime-impact {
+		--data-accent: var(--ui-muted);
 		display: grid;
-		gap: 6px;
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 10px;
+		padding: 12px;
+		border: 1px solid color-mix(in srgb, var(--data-accent) 28%, var(--ui-border));
+		border-radius: 10px;
+		background: color-mix(in srgb, var(--data-accent) 7%, var(--ui-surface));
+		font-size: 13px;
+		font-weight: 600;
+		line-height: 1.4;
+		cursor: pointer;
 	}
-	.marketplace-runtime-impact h3,
-	.marketplace-runtime-impact p {
-		margin: 0;
-		font-size: 12px;
+	.marketplace-uninstall-data[data-clear] {
+		--data-accent: var(--ui-danger);
 	}
-	.marketplace-runtime-impact p {
-		color: var(--ui-muted);
+	.marketplace-uninstall-data > svg {
+		color: var(--data-accent);
 	}
-	.marketplace-runtime-impact :deep(.ui-list-item) {
-		--ui-list-item-padding: 7px 10px;
-	}
-	.marketplace-runtime-impact :deep(.ui-list-item__description) {
-		overflow-wrap: anywhere;
-		white-space: normal;
+	.marketplace-uninstall-data:has(:disabled) {
+		cursor: default;
 	}
 	.marketplace-installed-group + .marketplace-installed-group {
 		margin-top: 22px;
