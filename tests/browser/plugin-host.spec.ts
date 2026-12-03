@@ -1304,12 +1304,12 @@ test('窗口布局只读取当前分档的位置', async ({ page, host: _host })
 	await expect.poll(async () => (await market.boundingBox())?.width).toBe(760);
 });
 
-test('窗口布局拒绝旧分档记录并使用默认位置', async ({ page, host: _host }) => {
+test('窗口布局拒绝未定义的分档记录并使用默认位置', async ({ page, host: _host }) => {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await page.setViewportSize({ width: 1440, height: 1000 });
 	await page.addInitScript(() => {
 		const bounds = { x: 120, y: 40, width: 760, height: 420 };
-		localStorage.setItem('nexus.windows.bounds', JSON.stringify({ medium: {}, wide: { 'builtin:log': bounds } }));
+		localStorage.setItem('nexus.windows.bounds', JSON.stringify({ narrow: {}, wide: { 'builtin:log': bounds } }));
 	});
 	await page.goto('/');
 	await page.getByRole('button', { name: 'Logs', exact: true }).click();
@@ -3306,7 +3306,7 @@ test('市场按清单显示插件名称，停用及刷新后仍随语言变化',
 
 	await page.getByRole('button', { name: '插件市场', exact: true }).click();
 	await market.getByRole('button', { name: '管理已安装插件', exact: true }).click();
-	await expect(card.getByRole('button', { name: '启动清单名称' })).toBeVisible();
+	await expect(card.getByRole('button', { name: '打开清单名称' })).toBeVisible();
 	await card.getByRole('button', { name: '管理清单名称', exact: true }).click();
 	const details = page.getByRole('dialog', { name: '管理已安装插件', exact: true });
 	const target = details.locator('.marketplace-operation-target');
@@ -3321,7 +3321,7 @@ test('市场按清单显示插件名称，停用及刷新后仍随语言变化',
 	await expect(packageName).toHaveCSS('white-space', 'nowrap');
 	await expect(packageName).toHaveCSS('text-overflow', 'ellipsis');
 	await expect(packageName).toHaveCSS('user-select', 'all');
-	await expectMarketplaceOperationLayout(details, 3);
+	await expectMarketplaceOperationLayout(details, 2);
 	await page.setViewportSize(viewport);
 	await details.getByRole('switch', { name: '启用插件', exact: true }).click();
 	await page
@@ -3334,7 +3334,7 @@ test('市场按清单显示插件名称，停用及刷新后仍随语言变化',
 	await details.getByRole('button', { name: '关闭应用' }).press('Enter');
 	await expect(card).toHaveAttribute('data-status', 'disabled');
 	await expect(card.getByRole('status')).toHaveCount(0);
-	await expect(card.getByRole('button', { name: '启动清单名称' })).toHaveCount(0);
+	await expect(card.getByRole('button', { name: '打开清单名称' })).toHaveCount(0);
 
 	await page.reload();
 	await page.getByRole('button', { name: '插件市场', exact: true }).click();
