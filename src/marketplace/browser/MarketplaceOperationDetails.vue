@@ -19,7 +19,13 @@
 			<span class="marketplace-operation-target__icon" aria-hidden="true">
 				<component :is="icon ?? Package" :size="20" />
 			</span>
-			<h3 data-ui-selection="text">{{ name }}</h3>
+			<h3
+				:class="{ 'marketplace-operation-target__identifier': name === pluginId }"
+				:title="name"
+				data-ui-selection="text"
+			>
+				{{ name }}
+			</h3>
 			<UiBadge
 				v-if="version"
 				class="marketplace-operation-target__version"
@@ -27,7 +33,12 @@
 				data-ui-selection="text"
 				>v{{ version }}</UiBadge
 			>
-			<span v-if="name !== pluginId" class="marketplace-operation-target__package" data-ui-selection="text">
+			<span
+				v-if="name !== pluginId"
+				class="marketplace-operation-target__package marketplace-operation-target__identifier"
+				:title="pluginId"
+				data-ui-selection="text"
+			>
 				{{ pluginId }}
 			</span>
 		</div>
@@ -37,6 +48,7 @@
 
 <style scoped>
 	.marketplace-operation-details {
+		container-type: inline-size;
 		display: flex;
 		flex-direction: column;
 		gap: 14px;
@@ -86,7 +98,13 @@
 		color: var(--ui-muted);
 		font-size: 12px;
 		line-height: 1.35;
-		overflow-wrap: anywhere;
+	}
+	.marketplace-operation-target__identifier {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		-webkit-user-select: all;
+		user-select: all;
 	}
 	.marketplace-operation-target__version {
 		display: block;
@@ -98,5 +116,21 @@
 		font-variant-numeric: tabular-nums;
 		line-height: 26px;
 		text-overflow: ellipsis;
+	}
+	@container (max-width: 340px) {
+		.marketplace-operation-target {
+			padding: 8px;
+			column-gap: 8px;
+		}
+		.marketplace-operation-target h3 {
+			font-size: 15px;
+		}
+		.marketplace-operation-target__icon {
+			inline-size: 32px;
+			block-size: 32px;
+		}
+		.marketplace-operation-target__version {
+			padding-inline: 6px;
+		}
 	}
 </style>

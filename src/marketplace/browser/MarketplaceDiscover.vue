@@ -40,7 +40,14 @@
 						.join(' ')
 						.toLowerCase();
 					return search.includes(searchQuery.value)
-						? [{ plugin, pack, name, icon: resolvePluginIcon(pack.nexus.icon) }]
+						? [
+								{
+									plugin,
+									name,
+									description: marketplaceDescription(pack, locale.value),
+									icon: resolvePluginIcon(pack.nexus.icon),
+								},
+							]
 						: [];
 				}),
 			}))
@@ -78,7 +85,7 @@
 				<div v-if="group.plugins.length" class="catalog-grid">
 					<button
 						v-selectable-action
-						v-for="{ plugin, pack, name, icon } in group.plugins"
+						v-for="{ plugin, name, description, icon } in group.plugins"
 						:key="plugin.id"
 						type="button"
 						class="catalog-card"
@@ -86,30 +93,27 @@
 						@click="emit('inspect', plugin.id)"
 					>
 						<div class="catalog-card__head">
-							<span class="catalog-card__icon" aria-hidden="true">
+							<div class="catalog-card__identity">
+								<h3 class="catalog-card__name" :title="name" data-ui-selection="text">{{ name }}</h3>
+								<span class="catalog-card__package" :title="plugin.id" data-ui-selection="text">
+									{{ plugin.id }}
+								</span>
+							</div>
+							<span class="catalog-card__art" aria-hidden="true">
 								<component
 									:is="icon ?? (group.kind === 'application' ? AppWindow : Puzzle)"
-									:size="25"
-									:stroke-width="1.6"
+									:stroke-width="1.35"
 								/>
 							</span>
-							<h3 class="catalog-card__name" data-ui-selection="text">{{ name }}</h3>
 						</div>
 						<p
-							v-if="marketplaceDescription(pack, locale)"
+							v-if="description"
 							class="catalog-card__description"
+							:title="description"
 							data-ui-selection="text"
 						>
-							{{ marketplaceDescription(pack, locale) }}
+							{{ description }}
 						</p>
-						<span
-							v-if="group.kind === 'extension'"
-							class="catalog-card__package"
-							data-ui-selection="text"
-							:title="plugin.id"
-						>
-							{{ plugin.id }}
-						</span>
 					</button>
 				</div>
 				<UiEmptyState
@@ -165,7 +169,6 @@
 		letter-spacing: -0.8px;
 		margin: 0;
 	}
-
 	.market-hero__art {
 		display: flex;
 		align-items: center;
@@ -217,7 +220,7 @@
 	.catalog-card {
 		display: grid;
 		grid-template-rows: auto 1fr;
-		min-width: 0;
+		min-inline-size: 0;
 		text-align: start;
 		padding: 0;
 		font: inherit;
@@ -237,12 +240,14 @@
 	}
 	.catalog-card__head {
 		--catalog-accent: var(--ui-primary);
-
+		container-type: inline-size;
+		position: relative;
+		isolation: isolate;
 		display: flex;
 		align-items: center;
-		gap: 14px;
-		padding: 18px 20px;
-		min-height: 100px;
+		min-block-size: 100px;
+		padding: 18px clamp(12px, 6%, 20px);
+		overflow: hidden;
 		border-bottom: 1px solid color-mix(in srgb, var(--ui-border) 65%, transparent);
 		background: linear-gradient(
 			130deg,
@@ -256,76 +261,64 @@
 	.catalog-card:nth-child(3n) .catalog-card__head {
 		--catalog-accent: var(--ui-warning);
 	}
-	.catalog-card__icon {
-		display: grid;
-		flex: none;
-		place-items: center;
-		width: 42px;
-		height: 42px;
-		border-radius: 10px;
-		color: var(--ui-primary);
-		background: color-mix(in srgb, var(--ui-primary) 13%, var(--ui-surface));
-	}
-	[data-kind='application'] .catalog-card__icon {
-		width: 52px;
-		height: 52px;
-		border-radius: 12px;
+	.catalog-card__art {
+		position: absolute;
+		inset-block-start: 50%;
+		inset-inline-end: clamp(6px, 3.5cqi, 14px);
+		z-index: -1;
+		inline-size: clamp(48px, 29cqi, 72px);
+		aspect-ratio: 1;
 		color: var(--catalog-accent);
-		background: color-mix(in srgb, var(--catalog-accent) 13%, var(--ui-surface));
+		mask-image: linear-gradient(to right, transparent, #000 38%);
+		opacity: 0.3;
+		pointer-events: none;
+		transform: translateY(-50%) rotate(-9deg);
 	}
-	.catalog-card__name {
-		min-width: 0;
-		margin: 0;
-		font-size: 18px;
-		font-weight: 650;
-		line-height: 1.25;
-		overflow-wrap: anywhere;
+	.catalog-card__art :deep(svg) {
+		display: block;
+		inline-size: 100%;
+		block-size: 100%;
 	}
+	.catalog-card__identity {
+		display: grid;
+		gap: 4px;
+		min-inline-size: 0;
+		inline-size: 100%;
+		padding-inline-end: clamp(28px, 17cqi, 48px);
+	}
+	.catalog-card__name,
 	.catalog-card__description {
 		display: -webkit-box;
-		align-self: start;
-		margin: 14px 20px 16px;
-		overflow: hidden;
-		-webkit-box-orient: vertical;
-		-webkit-line-clamp: 3;
-		overflow-wrap: anywhere;
-		color: var(--ui-muted);
-		font-size: 13px;
-		line-height: 1.55;
-	}
-	[data-kind='extension'] .catalog-grid {
-		grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
-	}
-	[data-kind='extension'] .catalog-card {
-		grid-template-columns: auto minmax(0, 1fr);
-		grid-template-rows: auto 1fr auto;
-		gap: 4px 13px;
-		padding: 14px;
-	}
-	[data-kind='extension'] .catalog-card__head {
-		display: contents;
-	}
-	[data-kind='extension'] .catalog-card__icon {
-		grid-area: 1 / 1 / span 3;
-		align-self: center;
-	}
-	[data-kind='extension'] .catalog-card__name {
-		grid-area: 1 / 2;
-		font-size: 16px;
-	}
-	[data-kind='extension'] .catalog-card__description {
-		grid-area: 2 / 2;
 		margin: 0;
+		overflow: hidden;
+		overflow-wrap: anywhere;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+	}
+	.catalog-card__name {
+		min-inline-size: 0;
+		font-size: clamp(16px, 7.5cqi, 18px);
+		font-weight: 650;
+		line-height: 1.25;
 	}
 	.catalog-card__package {
-		grid-area: 3 / 2;
-		min-width: 0;
-		margin-top: 5px;
+		min-inline-size: 0;
+		overflow: hidden;
 		color: var(--ui-muted);
 		font-size: 11px;
-		overflow: hidden;
+		font-weight: 430;
+		line-height: 1.35;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.catalog-card__description {
+		align-self: start;
+		margin: 14px 20px 16px;
+		color: color-mix(in srgb, var(--ui-text) 20%, var(--ui-muted));
+		font-size: 14px;
+		font-weight: 430;
+		line-height: 1.55;
+		-webkit-line-clamp: 3;
 	}
 	@container (max-width: 699px) {
 		.market-hero {
@@ -337,14 +330,13 @@
 	}
 	@container (max-width: 520px) {
 		.catalog-card__head {
-			min-height: 82px;
+			min-block-size: 82px;
 			padding: 12px 16px;
 		}
-		[data-kind='application'] .catalog-card__description {
+		.catalog-card__description {
 			margin-inline: 16px;
 		}
-		.catalog-grid,
-		[data-kind='extension'] .catalog-grid {
+		.catalog-grid {
 			grid-template-columns: 1fr;
 		}
 	}

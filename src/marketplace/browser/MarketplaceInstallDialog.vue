@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { AppWindow, Check, Package, Puzzle, X } from '@lucide/vue';
+	import { AppWindow, ArrowRight, Check, Package, Puzzle, X } from '@lucide/vue';
 	import { useTimeoutFn } from '@vueuse/core';
 	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
@@ -35,7 +35,7 @@
 		previewVersion?: string;
 	}>();
 	const open = defineModel<boolean>('open', { required: true });
-	const emit = defineEmits<{ retry: []; configure: [key: string]; finish: [] }>();
+	const emit = defineEmits<{ confirmUpgrade: []; retry: []; configure: [key: string]; finish: [] }>();
 	const { t, locale } = useI18n({ useScope: 'global' });
 	const plan = computed(() => installation?.plan);
 	const planning = computed(() => !!installation?.planning);
@@ -92,6 +92,13 @@
 		if (succeeded.value) return holdingProgress.value ? 'install' : 'configure';
 		return failed.value || progressVisible.value ? 'install' : 'resolve';
 	});
+	const upgradePreview = computed(
+		() => installation?.requireConfirmation && stage.value === 'resolve' && !installing.value,
+	);
+	const dialogTitle = computed(() => {
+		if (upgradePreview.value) return t('marketplace.installFlow.upgradePreview');
+		return t(stage.value === 'details' ? 'marketplace.pluginDetails' : 'marketplace.installFlow.title');
+	});
 	const pendingResolution = computed(() => stage.value === 'resolve' && (planning.value || installing.value));
 	const showResolution = useMarketplaceLoading(pendingResolution);
 	const keepDetails = ref(false);
@@ -103,7 +110,9 @@
 		if (reviewingPlan.value && stage.value === 'configure') return 'resolve';
 		if (!pendingResolution.value) return stage.value;
 		const matchesDetails = previewPackage?.name === targetId.value && previewVersion === targetVersion.value;
-		return keepDetails.value && matchesDetails && !showResolution.value ? 'details' : 'loading';
+		return !upgradePreview.value && keepDetails.value && matchesDetails && !showResolution.value
+			? 'details'
+			: 'loading';
 	});
 	const stageScroll = ref<HTMLElement>();
 	const secondaryAction = ref<InstanceType<typeof UiButton>>();
@@ -118,6 +127,7 @@
 	);
 	watch(bodyStage, () => stageScroll.value?.scrollTo({ top: 0 }), { flush: 'post' });
 	const hasInstallablePlan = computed(() => !!plan.value?.steps.length && !plan.value.blockers.length);
+	const canConfirmUpgrade = computed(() => upgradePreview.value && !planning.value && hasInstallablePlan.value);
 	const canRetry = computed(
 		() => failed.value || (stage.value === 'resolve' && !planning.value && !hasInstallablePlan.value),
 	);
@@ -125,9 +135,16 @@
 	const changes = computed(() => plan.value?.steps.filter(({ action }) => action !== 'reuse') ?? []);
 	const hasUpdates = computed(() => changes.value.some(({ action }) => action === 'update'));
 	const groupedUpdate = computed(() => hasUpdates.value && changes.value.length > 1);
+	const compareVersions = computed(() => !!installation?.requireConfirmation);
 	const resolutionRows = computed(() => {
 		const steps = plan.value?.steps ?? [];
-		return groupedUpdate.value ? [...changes.value, ...steps.filter(({ action }) => action === 'reuse')] : steps;
+		const rows =
+			groupedUpdate.value || compareVersions.value
+				? [...changes.value, ...steps.filter(({ action }) => action === 'reuse')]
+				: steps;
+		if (!compareVersions.value) return rows;
+		const target = rows.find(({ package: item }) => item.name === targetId.value);
+		return target ? [target, ...rows.filter((step) => step !== target)] : rows;
 	});
 	const checking = computed(() => !installation?.installed || installation.loadingInstalled);
 
@@ -212,6 +229,7 @@
 
 	function primary() {
 		if (canRetry.value && !installation?.busy) emit('retry');
+		else if (canConfirmUpgrade.value && !installation?.busy) emit('confirmUpgrade');
 		else if (stage.value === 'configure') emit('finish');
 	}
 </script>
@@ -223,7 +241,7 @@
 		draggable
 		transition-preset="fade"
 		persistence-key="marketplace.install"
-		:title="t(stage === 'details' ? 'marketplace.pluginDetails' : 'marketplace.installFlow.title')"
+		:title="dialogTitle"
 		:close-label="t('closeApplication')"
 	>
 		<template #body>
@@ -296,7 +314,15 @@
 										:error="t('notices.MARKETPLACE_INSTALL_PLAN_FAILED')"
 									/>
 									<template v-else>
-										<h3>{{ t('marketplace.installFlow.resolve') }}</h3>
+										<h3>
+											{{
+												t(
+													compareVersions && resolutionRows.length
+														? 'marketplace.installFlow.versionChange'
+														: 'marketplace.installFlow.resolve',
+												)
+											}}
+										</h3>
 										<UiSection v-if="plan.blockers.length" :title="t('marketplace.blockers')">
 											<UiList>
 												<UiListItem
@@ -337,7 +363,72 @@
 										<p v-if="groupedUpdate && hasInstallablePlan">
 											{{ t('marketplace.installFlow.groupedUpdate') }}
 										</p>
-										<UiList v-if="plan.steps.length" class="install-plan">
+										<div
+											v-if="compareVersions && resolutionRows.length"
+											class="install-upgrade-comparison"
+											data-ui-selection="text"
+										>
+											<table :aria-label="t('marketplace.installFlow.versionChange')">
+												<colgroup>
+													<col class="install-upgrade-plugin-column" />
+													<col />
+													<col class="install-upgrade-arrow-column" />
+													<col />
+												</colgroup>
+												<thead>
+													<tr>
+														<th scope="col">
+															{{ t('marketplace.installFlow.pluginColumn') }}
+														</th>
+														<th scope="col">
+															{{ t('marketplace.installFlow.currentVersion') }}
+														</th>
+														<th scope="col" aria-hidden="true"></th>
+														<th scope="col">
+															{{ t('marketplace.installFlow.targetVersion') }}
+														</th>
+													</tr>
+												</thead>
+												<tbody>
+													<tr
+														v-for="step in resolutionRows"
+														:key="step.package.name"
+														:data-target="step.package.name === targetId || undefined"
+													>
+														<th scope="row" :title="step.package.name">
+															{{ marketplacePackageName(step.package, locale) }}
+														</th>
+														<td
+															v-if="step.action === 'reuse'"
+															class="install-upgrade-reuse"
+															colspan="3"
+														>
+															{{
+																t('marketplace.installFlow.unchangedVersion', {
+																	version: step.package.version,
+																})
+															}}
+														</td>
+														<template v-else>
+															<td class="install-upgrade-version">
+																{{
+																	step.previous
+																		? `v${step.previous.version}`
+																		: t('marketplace.installFlow.notInstalled')
+																}}
+															</td>
+															<td class="install-upgrade-arrow" aria-hidden="true">
+																<ArrowRight :size="14" />
+															</td>
+															<td class="install-upgrade-version install-upgrade-target">
+																v{{ step.package.version }}
+															</td>
+														</template>
+													</tr>
+												</tbody>
+											</table>
+										</div>
+										<UiList v-else-if="resolutionRows.length" class="install-plan">
 											<li
 												v-for="step in resolutionRows"
 												:key="step.package.name"
@@ -439,8 +530,13 @@
 					:class="{ 'install-retry': canRetry }"
 					:tone="stage !== 'configure' || configured ? 'primary' : 'neutral'"
 					:appearance="stage !== 'configure' || configured ? 'solid' : 'soft'"
-					:pending="stage !== 'configure' && !canRetry"
-					:disabled="canRetry && installation?.busy"
+					:pending="stage !== 'configure' && !canRetry && !canConfirmUpgrade"
+					:disabled="(canRetry || canConfirmUpgrade) && installation?.busy"
+					:aria-label="
+						canConfirmUpgrade && targetVersion
+							? t('marketplace.updateVersion', { version: targetVersion })
+							: undefined
+					"
 					@click="primary"
 				>
 					{{ primaryLabel }}
@@ -686,6 +782,78 @@
 		min-block-size: 52px;
 	}
 
+	.install-upgrade-comparison {
+		--_plan-edge: color-mix(in srgb, var(--ui-primary) 14%, var(--ui-border));
+		overflow: hidden;
+		border: 1px solid var(--_plan-edge);
+		border-radius: 12px;
+		background: var(--ui-surface);
+	}
+
+	.install-upgrade-comparison table {
+		inline-size: 100%;
+		border-collapse: collapse;
+		table-layout: fixed;
+	}
+
+	.install-upgrade-plugin-column {
+		width: 42%;
+	}
+
+	.install-upgrade-arrow-column {
+		width: 24px;
+	}
+
+	.install-upgrade-comparison :is(th, td) {
+		padding: 9px clamp(6px, 2cqi, 14px);
+		text-align: start;
+		overflow-wrap: anywhere;
+	}
+
+	.install-upgrade-comparison thead {
+		background: color-mix(in srgb, var(--ui-text) 4%, transparent);
+		color: var(--ui-muted);
+		font-size: 11px;
+	}
+
+	.install-upgrade-comparison tbody tr {
+		border-block-start: 1px solid var(--_plan-edge);
+	}
+
+	.install-upgrade-comparison tbody tr[data-target] {
+		background: color-mix(in srgb, var(--ui-primary) 6%, transparent);
+	}
+
+	.install-upgrade-comparison tbody th,
+	.install-upgrade-version {
+		font-size: 13px;
+		font-weight: 620;
+	}
+
+	.install-upgrade-version,
+	.install-upgrade-reuse {
+		font-variant-numeric: tabular-nums;
+	}
+
+	.install-upgrade-comparison .install-upgrade-arrow {
+		padding-inline: 0;
+		color: var(--ui-muted);
+		text-align: center;
+	}
+
+	.install-upgrade-arrow svg {
+		vertical-align: middle;
+	}
+
+	.install-upgrade-target {
+		color: var(--ui-primary);
+	}
+
+	.install-upgrade-reuse {
+		color: var(--ui-muted);
+		font-size: 12px;
+	}
+
 	.install-plan-row {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) 58px;
@@ -763,6 +931,14 @@
 	}
 
 	@container (max-width: 400px) {
+		.install-upgrade-arrow-column {
+			width: 20px;
+		}
+
+		.install-upgrade-comparison :is(th, td) {
+			padding-inline: 5px;
+		}
+
 		.install-plan-row {
 			grid-template-columns: minmax(0, 1fr) auto;
 		}

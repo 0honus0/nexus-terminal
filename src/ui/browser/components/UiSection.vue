@@ -3,11 +3,11 @@
 	import { useId } from 'vue';
 	import { CollapsibleRoot, CollapsibleTrigger, CollapsibleContent } from 'reka-ui';
 	import { ChevronDown } from '@lucide/vue';
-	import UiButton from './UiButton.vue';
 	withDefaults(defineProps<UiSectionProps>(), { appearance: 'plain', collapsible: false });
 	const open = defineModel<boolean>('open', { default: true });
 	// 标题先于正文渲染，预先分配 ID，保证首次展开时按钮已关联到正文。
 	const contentId = useId();
+	const badgeId = useId();
 </script>
 
 <template>
@@ -19,24 +19,33 @@
 		:open="!collapsible || open"
 		@update:open="open = $event"
 	>
-		<header v-if="title || description || $slots.actions || collapsible" class="ui-section__header">
-			<div class="ui-section__heading">
-				<h2 v-if="title"><component :is="icon" v-if="icon" :size="18" aria-hidden="true" />{{ title }}</h2>
-				<p v-if="description">{{ description }}</p>
-			</div>
-			<div v-if="$slots.actions || collapsible" class="ui-section__actions">
-				<slot name="actions" />
-				<CollapsibleTrigger v-if="collapsible" as-child>
-					<UiButton
-						appearance="ghost"
-						density="compact"
-						icon-only
-						:aria-label="title"
-						:aria-controls="contentId"
-					>
-						<ChevronDown class="ui-section__chevron" :size="16" aria-hidden="true" />
-					</UiButton>
+		<header v-if="title || description || $slots.badge || $slots.actions || collapsible" class="ui-section__header">
+			<component v-if="collapsible" :is="title ? 'h2' : 'div'" class="ui-section__disclosure">
+				<CollapsibleTrigger
+					class="ui-section__trigger"
+					:aria-label="title"
+					:aria-controls="contentId"
+					:aria-describedby="$slots.badge ? badgeId : undefined"
+				>
+					<span class="ui-section__heading">
+						<span v-if="title" class="ui-section__title">
+							<component :is="icon" v-if="icon" :size="18" aria-hidden="true" />{{ title }}
+						</span>
+						<span v-if="description" class="ui-section__description">{{ description }}</span>
+					</span>
+					<span v-if="$slots.badge" :id="badgeId" class="ui-section__badge"><slot name="badge" /></span>
+					<ChevronDown class="ui-section__chevron" :size="16" aria-hidden="true" />
 				</CollapsibleTrigger>
+			</component>
+			<div v-else class="ui-section__heading">
+				<h2 v-if="title" class="ui-section__title">
+					<component :is="icon" v-if="icon" :size="18" aria-hidden="true" />{{ title }}
+				</h2>
+				<p v-if="description" class="ui-section__description">{{ description }}</p>
+			</div>
+			<div v-if="$slots.actions || (!collapsible && $slots.badge)" class="ui-section__actions">
+				<slot v-if="!collapsible" name="badge" />
+				<slot name="actions" />
 			</div>
 		</header>
 		<!-- 保持表单与列表挂载；折叠仅隐藏内容，不重置输入或业务状态。 -->
@@ -72,7 +81,35 @@
 	.ui-section__heading {
 		min-width: 0;
 	}
-	h2 {
+	.ui-section__disclosure {
+		flex: 1;
+		min-width: 0;
+		margin: 0;
+	}
+	.ui-section__trigger {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		inline-size: 100%;
+		min-block-size: 28px;
+		padding: 0;
+		border: 0;
+		border-radius: var(--ui-control-radius, 9px);
+		background: transparent;
+		text-align: start;
+		cursor: pointer;
+	}
+	.ui-section__trigger:hover {
+		background: color-mix(in srgb, var(--ui-text) 5%, transparent);
+	}
+	.ui-section__trigger:focus-visible {
+		outline: 2px solid var(--ui-primary);
+		outline-offset: -2px;
+	}
+	.ui-section__trigger .ui-section__heading {
+		flex: 1;
+	}
+	.ui-section__title {
 		display: flex;
 		align-items: center;
 		gap: 10px;
@@ -82,11 +119,12 @@
 		color: var(--ui-text);
 		overflow-wrap: anywhere;
 	}
-	h2 > svg {
+	.ui-section__title > svg {
 		flex: none;
 		color: var(--ui-section-icon-color, currentColor);
 	}
-	p {
+	.ui-section__description {
+		display: block;
 		margin: 8px 0 0;
 		font-size: 12px;
 		line-height: 1.7;
@@ -99,6 +137,10 @@
 		gap: 8px;
 		flex: none;
 	}
+	.ui-section__badge {
+		display: flex;
+		flex: none;
+	}
 	.ui-section__content {
 		display: flex;
 		flex-direction: column;
@@ -106,10 +148,12 @@
 		min-width: 0;
 	}
 	.ui-section__chevron {
+		margin-inline: 6px;
+		flex: none;
 		color: var(--ui-muted);
 		transition: transform var(--ui-motion-duration, 140ms);
 	}
-	.ui-section [aria-expanded='true'] .ui-section__chevron {
+	.ui-section__trigger[aria-expanded='true'] .ui-section__chevron {
 		transform: rotate(180deg);
 	}
 	@media (prefers-reduced-motion: reduce) {

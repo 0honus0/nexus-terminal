@@ -15,7 +15,6 @@
 		UiList,
 		UiListItem,
 		UiSection,
-		UiToolbar,
 	} from '../../ui/browser/ui-components-api.js';
 	import type { MarketplaceDesktopApi } from './marketplace-desktop-api.js';
 
@@ -119,22 +118,30 @@
 		:icon="Globe"
 	>
 		<form class="repository-add" @submit.prevent="add">
-			<UiToolbar>
-				<UiInput
-					v-model="url"
-					type="url"
-					required
-					:aria-label="t('marketplace.repositoryURL')"
-					:placeholder="t('marketplace.repositoryURL')"
-					:disabled="!!pending"
-				/>
-				<template #actions>
-					<UiButton type="submit" tone="primary" :disabled="!!pending" :loading="pending === 'add'">
-						<template #leading><Plus :size="16" /></template>
-						{{ t('marketplace.addRepository') }}
+			<UiInput
+				v-model="url"
+				type="url"
+				required
+				:aria-label="t('marketplace.repositoryURL')"
+				:placeholder="t('marketplace.repositoryURL')"
+				:disabled="!!pending"
+			>
+				<template #trailing>
+					<UiButton
+						class="repository-add__submit"
+						type="submit"
+						appearance="ghost"
+						icon-only
+						:aria-label="t('marketplace.addRepository')"
+						:title="t('marketplace.addRepository')"
+						:disabled="!!pending"
+						:loading="pending === 'add'"
+						loading-animation="spinner"
+					>
+						<Plus :size="17" aria-hidden="true" />
 					</UiButton>
 				</template>
-			</UiToolbar>
+			</UiInput>
 		</form>
 		<UiList v-if="repositories.length">
 			<UiListItem
@@ -220,28 +227,47 @@
 		margin-top: 28px;
 	}
 	.repository-add {
+		--ui-control-height: 38px;
 		margin-block: 15px;
+	}
+	.repository-add :deep(.ui-input) {
+		padding-inline-end: 3px;
+	}
+	.repository-add__submit {
+		--ui-button-height: calc(var(--ui-control-height) - 8px);
+		--ui-button-radius: 6px;
+		--ui-button-text: var(--ui-primary);
 	}
 	.repository-edit {
 		display: grid;
 		gap: 16px;
 	}
-	@container (max-width: 460px) {
-		.repository-add [data-ui='toolbar'] {
-			--ui-toolbar-content-basis: 0px;
-			flex-wrap: nowrap;
-			gap: 8px;
+	.marketplace-repositories :deep(.ui-list-item__actions > .ui-button) {
+		--ui-button-border: color-mix(in srgb, var(--ui-muted) 26%, var(--ui-border));
+		--ui-button-hover-border: color-mix(in srgb, var(--ui-muted) 52%, var(--ui-border));
+		--ui-button-radius: 8px;
+	}
+	@container (max-width: 560px) {
+		.repository-add {
+			--ui-control-height: 44px;
 		}
 	}
-	@container (max-width: 360px) {
+	@container (max-width: 460px) {
 		.marketplace-repositories :deep([data-ui='list-item']) {
 			display: grid;
 			grid-template-columns: auto minmax(0, 1fr);
-			row-gap: 4px;
+			row-gap: 8px;
 		}
 		.marketplace-repositories :deep(.ui-list-item__actions) {
-			grid-column: 2;
+			display: grid;
+			grid-column: 1 / -1;
+			grid-template-columns: repeat(3, minmax(0, 1fr));
 			max-width: none;
+			gap: 6px;
+		}
+		.marketplace-repositories :deep(.ui-list-item__actions > .ui-button) {
+			inline-size: 100%;
+			min-inline-size: 0;
 		}
 	}
 	p {

@@ -280,7 +280,7 @@
 						<UiButton
 							ref="previewButton"
 							class="backup-action"
-							:loading="loading === 'inspect'"
+							:loading="loading === 'inspect' || loading === 'restore' || job?.state === 'restoring'"
 							:disabled="busy || !file || !restorePassword"
 							@click="inspect"
 							><template #leading><ShieldCheck :size="17" /></template
@@ -290,7 +290,6 @@
 				</UiField>
 			</UiSection>
 		</div>
-		<p v-if="job?.state === 'restoring'" role="status">{{ t('backup.status.restoring') }}</p>
 		<UiDialog
 			v-model:open="dialog"
 			class="backup-dialog"

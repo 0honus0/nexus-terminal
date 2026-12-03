@@ -8,6 +8,7 @@ export interface MarketplaceInstallDialogState {
 	targetPackage?: PluginManifest;
 	plan?: MarketplaceInstallPlan;
 	planning: boolean;
+	requireConfirmation: boolean;
 	operation?: MarketplaceOperation;
 	submissionFailed: boolean;
 	submitting: boolean;

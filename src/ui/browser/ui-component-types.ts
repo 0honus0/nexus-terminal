@@ -237,7 +237,7 @@ export interface UiSectionProps {
 	description?: string;
 	icon?: Component;
 	appearance?: 'plain' | 'panel';
-	/** 提供带展开状态的标题栏按钮；内容保持挂载，默认展开，可通过 v-model:open 控制。 */
+	/** 点击标题栏可折叠，支持 v-model:open。badge 插槽用于标题栏内的徽标，actions 插槽用于独立操作。内容保持挂载，默认展开。 */
 	collapsible?: boolean;
 }
 

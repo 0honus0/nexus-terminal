@@ -1,8 +1,8 @@
 <script setup lang="ts">
-	import { AppWindow, Package, Puzzle } from '@lucide/vue';
+	import { AppWindow, CircleArrowUp, Package, Puzzle } from '@lucide/vue';
 	import { computed, type Component } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { UiBadge, UiButton, UiCard } from '../../ui/browser/ui-components-api.js';
+	import { UiButton } from '../../ui/browser/ui-components-api.js';
 	import type { MarketplacePlugin } from '../marketplace-types.js';
 	import MarketplaceStatusBadge from './MarketplaceStatusBadge.vue';
 	import { marketplaceStatusTones, type MarketplaceInstalledStatus } from './marketplace-presentation.js';
@@ -27,63 +27,73 @@
 
 <template>
 	<li class="installed-card-item">
-		<UiCard
+		<article
 			class="installed-card"
-			:title="name"
-			:description="description"
-			:action-label="t('marketplace.manageBuiltin', { name })"
+			:data-tone="status === 'available' ? 'primary' : marketplaceStatusTones[status]"
 			:data-status="status"
-			:data-rail-tone="status === 'available' ? undefined : marketplaceStatusTones[status]"
-			@select="$emit('manage')"
 		>
-			<template #icon>
-				<component :is="icon" :size="20" aria-hidden="true" />
-				<MarketplaceStatusBadge v-if="status !== 'available'" :status="status" plain />
-			</template>
-			<template #title-end>
-				<UiBadge class="installed-card__version" :title="version">v{{ version }}</UiBadge>
-			</template>
-			<template #footer>
-				<div class="installed-card__actions">
+			<div class="installed-card__art" aria-hidden="true">
+				<component :is="icon" :stroke-width="1.35" />
+			</div>
+			<header class="installed-card__header" data-ui-selection="text">
+				<h3 class="installed-card__name" :title="name">{{ name }}</h3>
+				<div class="installed-card__release">
+					<span class="installed-card__version" :title="version">v{{ version }}</span>
 					<UiButton
 						v-if="updateVersion"
+						class="installed-card__update"
 						appearance="ghost"
+						tone="primary"
 						density="compact"
+						icon-only
 						:disabled="updateDisabled"
 						:aria-label="t('marketplace.updateNamed', { name, version: updateVersion })"
 						:title="t('marketplace.updateVersion', { version: updateVersion })"
 						@click="$emit('update')"
 					>
-						{{ t('marketplace.confirmUpdate') }}
-					</UiButton>
-					<UiButton
-						v-if="openable"
-						appearance="soft"
-						density="compact"
-						:aria-label="
-							t(
-								status === 'configuration'
-									? 'marketplace.configureNamedApplication'
-									: 'marketplace.openNamedApplication',
-								{ name },
-							)
-						"
-						@click="$emit('open')"
-					>
-						{{ t(status === 'configuration' ? 'marketplace.configureApplication' : 'marketplace.open') }}
-					</UiButton>
-					<UiButton
-						v-else
-						appearance="soft"
-						density="compact"
-						:aria-description="name"
-						@click="$emit('manage')"
-					>
-						{{ t('marketplace.manage') }}
+						<CircleArrowUp :size="15" aria-hidden="true" />
 					</UiButton>
 				</div>
-			</template>
-		</UiCard>
+			</header>
+			<div class="installed-card__body" data-ui-selection="text">
+				<p v-if="description" class="installed-card__description" :title="description">{{ description }}</p>
+				<MarketplaceStatusBadge
+					v-if="status !== 'available' && status !== 'configuration'"
+					class="installed-card__status"
+					:status="status"
+					plain
+				/>
+			</div>
+			<footer class="installed-card__actions">
+				<UiButton
+					class="installed-card__action installed-card__manage"
+					appearance="soft"
+					density="compact"
+					:aria-label="t('marketplace.manageBuiltin', { name })"
+					@click="$emit('manage')"
+				>
+					{{ t('marketplace.manage') }}
+				</UiButton>
+				<UiButton
+					v-if="openable"
+					class="installed-card__action"
+					appearance="soft"
+					tone="primary"
+					density="compact"
+					:aria-label="
+						t(
+							status === 'configuration'
+								? 'marketplace.configureNamedApplication'
+								: 'marketplace.openNamedApplication',
+							{ name },
+						)
+					"
+					@click="$emit('open')"
+				>
+					{{ t(status === 'configuration' ? 'marketplace.configureApplication' : 'marketplace.open') }}
+				</UiButton>
+			</footer>
+		</article>
 	</li>
 </template>
 
@@ -91,139 +101,168 @@
 	.installed-card-item {
 		display: grid;
 		min-width: 0;
+		container-type: inline-size;
 	}
 	.installed-card {
-		--_icon-width: 50px;
-		--_rail-color: var(--_card-accent);
-		--_action-width: 66px;
-		--_action-height: 28px;
-		--_action-padding: 4px;
-		--_inset: 10px;
-		--_column-gap: 8px;
-		--_content-start: calc(var(--_icon-width) + var(--_column-gap));
-		--_inner-radius: calc(var(--marketplace-card-radius) - 1px);
-		--ui-card-radius: var(--marketplace-card-radius);
-		--ui-card-padding: 10px var(--_inset) 8px var(--_content-start);
-		--ui-card-footer-padding: 0 var(--_inset) 8px 0;
-		grid-template-rows: 1fr;
-		min-block-size: 82px;
+		--_action-height: 32px;
+		--_card-accent: var(--ui-primary);
+		--_card-tint: 16%;
+		--_art-opacity: 0.16;
+		position: relative;
+		isolation: isolate;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: auto minmax(54px, 1fr) var(--_action-height);
+		min-inline-size: 0;
+		min-block-size: calc(124px + var(--_action-height));
+		row-gap: 6px;
+		padding: 8px 11px;
+		border: 1px solid var(--ui-border);
+		border-radius: var(--marketplace-card-radius);
+		background: linear-gradient(
+			105deg,
+			color-mix(in srgb, var(--_card-accent) 5%, var(--ui-surface)),
+			color-mix(in srgb, var(--_card-accent) var(--_card-tint), var(--ui-surface))
+		);
+		color: var(--ui-text);
+		overflow: clip;
 	}
-	.installed-card[data-rail-tone='warning'] {
-		--_rail-color: var(--ui-warning);
+	.installed-card[data-tone='warning'] {
+		--_card-accent: var(--ui-warning);
 	}
-	.installed-card[data-rail-tone='neutral'] {
-		--_rail-color: var(--ui-muted);
+	.installed-card[data-tone='neutral'] {
+		--_card-accent: var(--ui-muted);
 	}
-	.installed-card[data-rail-tone='danger'] {
-		--_rail-color: var(--ui-danger);
+	.installed-card[data-tone='danger'] {
+		--_card-accent: var(--ui-danger);
 	}
-	.installed-card:has(.installed-card__actions > :nth-child(2)) {
-		--_action-width: 60px;
-		--_action-padding: 1px;
-		--ui-card-padding: 10px var(--_inset) 0 var(--_content-start);
-		--ui-card-footer-padding: 5px var(--_inset) 8px 0;
-		grid-template-rows: 1fr auto;
+	.installed-card:is([data-tone='warning'], [data-tone='neutral']) {
+		--_card-tint: 27%;
+		--_art-opacity: 0.23;
 	}
-	.installed-card:has(.installed-card__actions > :nth-child(2)) :deep(.ui-card__body) {
-		grid-template-rows: 20px 1fr;
-	}
-	.installed-card:has(.installed-card__actions > :nth-child(2)) :deep(.ui-card__description) {
-		grid-column: 1 / -1;
-		align-self: start;
-	}
-	.installed-card:has(.installed-card__actions > :nth-child(2)) :deep(.ui-card__footer) {
-		grid-row: 2;
-	}
-	.installed-card :deep(.ui-card__main) {
-		grid-row: 1;
-		align-items: stretch;
-	}
-	.installed-card :deep(.ui-card__icon) {
+	.installed-card__art {
 		position: absolute;
-		inset-block: 0;
-		inset-inline-start: 0;
+		inset: 0;
+		z-index: -1;
+		display: flex;
+		align-items: center;
+		justify-content: end;
+		color: var(--_card-accent);
+		mask-image: linear-gradient(to left, #000 22%, transparent 78%);
+		opacity: var(--_art-opacity);
+		pointer-events: none;
+	}
+	.installed-card__art > :deep(svg) {
+		inline-size: clamp(124px, 52cqi, 168px);
+		block-size: auto;
+		filter: blur(1px);
+		transform: translate(12%, -6%) rotate(-10deg);
+	}
+	.installed-card__header {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) fit-content(clamp(80px, 28cqi, 100px));
+		align-items: start;
+		column-gap: 6px;
+	}
+	.installed-card__body {
 		display: flex;
 		flex-direction: column;
-		align-self: stretch;
-		align-items: center;
-		justify-content: center;
-		gap: 6px;
-		width: var(--_icon-width);
-		height: auto;
-		padding: 4px 2px;
-		border-radius: 0;
-		border-start-start-radius: var(--_inner-radius);
-		border-end-start-radius: var(--_inner-radius);
-		background: color-mix(in srgb, var(--_rail-color) 10%, transparent);
-		color: var(--_rail-color);
-	}
-	.installed-card :deep(.ui-card__icon > svg) {
-		flex: none;
-	}
-	.installed-card :deep(.ui-card__body) {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) var(--_action-width);
-		grid-template-rows: 20px minmax(var(--_action-height), 1fr);
-		gap: 5px var(--_column-gap);
-		width: 100%;
-	}
-	.installed-card :deep(.ui-card__title-line) {
-		grid-column: 1 / -1;
-		gap: var(--_column-gap);
-	}
-	.installed-card :deep(.ui-card__title-line strong) {
-		flex: 1;
-		font-size: 13px;
-		font-weight: 650;
-	}
-	.installed-card :deep(.ui-card__title-end) {
-		inline-size: var(--_action-width);
-		min-width: 0;
-	}
-	.installed-card :deep(.ui-card__description) {
-		display: -webkit-box;
-		grid-column: 1;
 		align-self: center;
-		line-height: 1.4;
-		overflow-wrap: anywhere;
-		text-wrap: balance;
-		white-space: normal;
-		-webkit-box-orient: vertical;
-		-webkit-line-clamp: 3;
+		min-inline-size: 0;
+		gap: 3px;
 	}
-	.installed-card :deep(.ui-card__footer) {
-		grid-row: 1;
-		align-self: end;
+	.installed-card__name,
+	.installed-card__description {
+		display: -webkit-box;
+		margin: 0;
+		overflow: hidden;
+		overflow-wrap: anywhere;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+	}
+	.installed-card__name {
+		font-size: clamp(15px, 7cqi, 16px);
+		font-weight: 670;
+		line-height: 20px;
+	}
+	.installed-card__description {
+		color: color-mix(in srgb, var(--ui-text) 22%, var(--ui-muted));
+		font-size: 13px;
+		font-weight: 430;
+		line-height: 17px;
+	}
+	.installed-card .installed-card__status {
+		color: var(--_card-accent);
+		white-space: nowrap;
+	}
+	.installed-card__release {
 		justify-self: end;
+		display: flex;
+		align-items: center;
+		gap: 2px;
+		min-inline-size: 0;
+		max-inline-size: 100%;
+		block-size: 20px;
+		padding-inline: 8px;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--ui-text) 7%, transparent);
+	}
+	.installed-card__release:has(.installed-card__update) {
+		padding-inline: 6px 0;
 	}
 	.installed-card__version {
-		display: block;
-		inline-size: 100%;
-		min-width: 0;
+		min-inline-size: 0;
 		overflow: hidden;
-		padding-block: 0;
+		color: var(--ui-text);
+		font-size: 11px;
+		font-weight: 670;
 		font-variant-numeric: tabular-nums;
-		line-height: 20px;
-		text-align: center;
+		line-height: 16px;
+		white-space: nowrap;
 		text-overflow: ellipsis;
+	}
+	.installed-card__update {
+		--ui-button-height: 24px;
+		--ui-button-radius: 999px;
+		--ui-button-text: var(--ui-primary);
+		--ui-button-shadow: none;
+		--ui-button-disabled-background: transparent;
+		--ui-button-disabled-border: transparent;
+		--ui-button-disabled-backdrop-filter: none;
+		flex: none;
 	}
 	.installed-card__actions {
 		display: grid;
 		grid-auto-flow: column;
-		grid-auto-columns: var(--_action-width);
-		align-items: center;
-		gap: 4px;
+		grid-auto-columns: minmax(0, 1fr);
+		gap: 8px;
 	}
-	.installed-card__actions :deep(.ui-button) {
-		--ui-button-radius: 5px;
-		--ui-button-padding-inline: var(--_action-padding);
+	.installed-card__action {
+		--_action-color: var(--ui-primary);
 		--ui-button-height: var(--_action-height);
-		--ui-button-font-size: 11px;
+		--ui-button-radius: 10px;
+		--ui-button-padding-inline: 8px;
+		--ui-button-font-size: 12px;
+		--ui-button-font-weight: 650;
+		--ui-button-text: var(--_action-color);
+		--ui-button-border: color-mix(in srgb, var(--_action-color) 30%, var(--ui-border));
+		--ui-button-hover-border: color-mix(in srgb, var(--_action-color) 52%, var(--ui-border));
+		--ui-button-background: color-mix(in srgb, var(--_action-color) 9%, var(--ui-surface));
+		--ui-button-hover-background: color-mix(in srgb, var(--_action-color) 17%, var(--ui-surface));
+		--ui-button-active-background: color-mix(in srgb, var(--_action-color) 24%, var(--ui-surface));
+		--ui-button-background-image: none;
+		--ui-button-shadow: none;
+		--ui-button-backdrop-filter: none;
 	}
-	@container (max-width: 560px) {
+	.installed-card__manage {
+		--_action-color: var(--ui-muted);
+	}
+	@media (any-pointer: coarse) {
 		.installed-card {
-			--_action-height: 36px;
-			min-block-size: 90px;
+			--_action-height: 44px;
+		}
+		.installed-card__update {
+			--ui-button-height: 28px;
 		}
 	}
 </style>

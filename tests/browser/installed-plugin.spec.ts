@@ -1090,9 +1090,7 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 	await pluginDetails.getByRole('button', { name: 'Install', exact: true }).click();
 	const plan = page.getByRole('dialog', { name: 'Plugin installation' });
 	await plan.getByRole('button', { name: 'Done', exact: true }).click({ timeout: 15000 });
-	const card = market
-		.getByRole('article')
-		.filter({ has: page.getByRole('button', { name: 'Manage Lifecycle Fixture', exact: true }) });
+	const card = page.locator(`[data-marketplace-plugin="${id}"] > article`);
 	await expect(card).toContainText('1.0.0');
 	await expect(card).toHaveAttribute('data-status', 'available');
 	await expect(card.getByRole('status')).toHaveCount(0);
@@ -1131,7 +1129,9 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 	const updatePath = '/' + encodeURIComponent(id) + '-2.0.0.tgz';
 	rejectedPath = updatePath;
 	await update.click();
-	await pluginDetails.getByRole('button', { name: 'Update to 2.0.0', exact: true }).click();
+	const upgrade = page.getByRole('dialog', { name: 'Upgrade preview', exact: true });
+	const confirmUpgrade = upgrade.getByRole('button', { name: 'Update to 2.0.0', exact: true });
+	await confirmUpgrade.click();
 	await expect(
 		page.locator('[data-ui="toast"]').getByText('The plugin package could not be downloaded.', { exact: true }),
 	).toBeVisible();
@@ -1158,9 +1158,11 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 	const secondPlan = secondTab.getByRole('dialog', { name: 'Plugin installation' });
 	const retry = plan.getByRole('button', { name: 'Retry installation', exact: true });
 	const secondConfirm = secondTab
-		.getByRole('dialog', { name: 'Plugin details', exact: true })
+		.getByRole('dialog', { name: 'Upgrade preview', exact: true })
 		.getByRole('button', { name: 'Update to 2.0.0', exact: true });
-	await expect(retry).toBeEnabled();
+	await page.bringToFront();
+	await retry.click();
+	await expect(confirmUpgrade).toBeEnabled();
 	await expect(secondConfirm).toBeEnabled();
 	// Both tabs resolve their plans before either installation POST reaches the host.
 	const gate = Promise.withResolvers<void>();
@@ -1175,7 +1177,7 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 	}
 	try {
 		await page.bringToFront();
-		await retry.click();
+		await confirmUpgrade.click();
 		await secondTab.bringToFront();
 		await secondConfirm.click();
 		await expect.poll(() => submitted).toBe(2);
@@ -1243,10 +1245,10 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 	await enable.click();
 	await disable.getByRole('button', { name: 'Confirm', exact: true }).click();
 	await expect(enable).not.toBeChecked();
-	await expect(detail.getByText('Disabled', { exact: true })).toBeVisible();
+	await expect(card).toHaveAttribute('data-status', 'disabled');
 	await enable.click();
 	await expect(enable).toBeChecked();
-	await expect(detail.getByText('Available', { exact: true })).toBeVisible();
+	await expect(card).toHaveAttribute('data-status', 'available');
 	await detail.getByRole('button', { name: 'Reload', exact: true }).click();
 	const reload = page.getByRole('dialog', { name: 'Reload plugin?', exact: true });
 	await expect(reload).toBeVisible();
@@ -1266,7 +1268,7 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 				).state,
 		)
 		.toBe('succeeded');
-	await expect(detail.getByText('Available', { exact: true })).toBeVisible();
+	await expect(card).toHaveAttribute('data-status', 'available');
 	expect((await records()).rows).toHaveLength(2);
 	await detail.getByRole('button', { name: 'Uninstall', exact: true }).click();
 	const uninstall = page.getByRole('dialog', { name: 'Uninstall', exact: true });

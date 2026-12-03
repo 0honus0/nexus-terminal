@@ -95,6 +95,11 @@ export const appMessages = {
 			catalogUnavailable: 'The catalog could not be loaded. Refresh to try again.',
 			installFlow: {
 				title: 'Plugin installation',
+				upgradePreview: 'Upgrade preview',
+				versionChange: 'Version change',
+				pluginColumn: 'Plugin',
+				notInstalled: 'Not installed',
+				unchangedVersion: 'Keep v{version}',
 				details: 'Plugin details',
 				resolve: 'Resolve dependencies',
 				resolving: 'Checking required packages…',
@@ -163,7 +168,6 @@ export const appMessages = {
 			closeRestore: 'Close restore',
 			restoreWarning: 'Confirming replaces the listed data. The affected plugins pause during restore.',
 			rows: '{pluginId} · {count} row | {pluginId} · {count} rows',
-			status: { restoring: 'Restoring…' },
 			tile: {
 				title: 'Backup and Restore',
 				save: 'Backup',
@@ -407,6 +411,11 @@ export const appMessages = {
 			catalogUnavailable: '无法加载插件目录，请刷新重试。',
 			installFlow: {
 				title: '插件安装',
+				upgradePreview: '升级预览',
+				versionChange: '版本变更',
+				pluginColumn: '插件',
+				notInstalled: '未安装',
+				unchangedVersion: '保留 v{version}',
 				details: '插件详情',
 				resolve: '解析依赖',
 				resolving: '正在检查所需的插件包…',
@@ -473,7 +482,6 @@ export const appMessages = {
 			closeRestore: '关闭恢复',
 			restoreWarning: '确认后将替换所列数据，恢复期间暂停涉及的插件。',
 			rows: '{pluginId} · {count} 行',
-			status: { restoring: '正在恢复…' },
 			tile: {
 				title: '备份与恢复',
 				save: '备份',

@@ -2,6 +2,7 @@ export const logViewerMessages = {
 	zh: {
 		title: '日志',
 		description: '查看本次会话的前端运行记录',
+		tile: { total: '总数', warn: '警告' },
 		session: '当前浏览器会话',
 		retention: '仅在内存保留最近 {limit} 条，刷新后清空',
 		search: '搜索内容、来源或事件标识',
@@ -34,6 +35,7 @@ export const logViewerMessages = {
 	en: {
 		title: 'Logs',
 		description: 'Frontend activity in this browser session',
+		tile: { total: 'Total', warn: 'Warn' },
 		session: 'Current browser session',
 		retention: 'The latest {limit} entries stay in memory until reload',
 		search: 'Search messages, sources or event codes',

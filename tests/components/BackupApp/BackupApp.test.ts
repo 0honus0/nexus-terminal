@@ -45,19 +45,19 @@ afterEach(() => {
 	document.body.innerHTML = '';
 });
 
-it.each(['succeeded', 'failed'] as const)('shows only active restore status and reports %s once', async (result) => {
+it.each(['succeeded', 'failed'] as const)('shows restore progress and reports %s once', async (result) => {
 	const { wrapper, update, report } = render();
 	try {
 		await flushPromises();
 		update(job);
 		await flushPromises();
-		expect(wrapper.get('[role="status"]').text()).toBe('Restoring…');
+		expect(wrapper.get('.backup-action[aria-busy="true"]').text()).toBe('Restore');
 		const finished = { ...job, state: result };
 		update(finished);
 		update(finished);
 		update(job);
 		await flushPromises();
-		expect(wrapper.find('[role="status"]').exists()).toBe(false);
+		expect(wrapper.find('.backup-action[aria-busy="true"]').exists()).toBe(false);
 		expect(report).toHaveBeenCalledExactlyOnceWith(
 			expect.objectContaining({
 				code: result === 'succeeded' ? 'BACKUP_RESTORED' : 'BACKUP_RESTORE_FAILED',
@@ -73,7 +73,7 @@ it('does not replay a historical restore notification on reopening the page', as
 	const { wrapper, report } = render({ ...job, state: 'succeeded' });
 	try {
 		await flushPromises();
-		expect(wrapper.find('[role="status"]').exists()).toBe(false);
+		expect(wrapper.find('.backup-action[aria-busy="true"]').exists()).toBe(false);
 		expect(report).not.toHaveBeenCalled();
 	} finally {
 		wrapper.unmount();

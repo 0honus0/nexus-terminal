@@ -1,13 +1,13 @@
 <script setup lang="ts">
 	import { version as hostVersion } from '../../../package.json';
 	import type { WindowLauncher } from '../../window/browser/window-plugin-api.js';
-	import { Archive, ScrollText, Settings, Store } from '@lucide/vue';
+	import { Archive, Logs, Settings, Store } from '@lucide/vue';
 	import { computed, onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import type { StateClient } from '../../state/browser/state-api.js';
 	import { BackupApi, BackupApp, BackupTile } from '../../backup/browser/backup-api.js';
 	import { DesktopApi, DesktopShell, type DesktopApplication } from '../../desktop/browser/desktop-api.js';
-	import { LogApp } from '../../log/browser/log-history-api.js';
+	import { LogApp, LogTile } from '../../log/browser/log-history-api.js';
 	import type { LogApi } from '../../log/browser/log-api.js';
 	import {
 		MarketplaceApp,
@@ -76,8 +76,8 @@
 
 			description: () => t('logViewer.description'),
 
-			icon: ScrollText,
-			color: 'var(--ui-app-amber)',
+			icon: Logs,
+			color: 'var(--ui-app-rose)',
 			tileSize: { w: 1, h: 1 },
 		},
 		{
@@ -236,6 +236,7 @@
 				:open="open"
 				:theme="settings.theme"
 			/>
+			<LogTile v-else-if="application.key === 'builtin:log'" :size="size" :open="open" :history="log.history" />
 			<BackupTile v-else-if="application.key === 'builtin:backup'" :size="size" :open="open" />
 		</template>
 

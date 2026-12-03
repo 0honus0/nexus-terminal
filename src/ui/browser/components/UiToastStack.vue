@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { computed, nextTick, ref, shallowRef, watch } from 'vue';
+	import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue';
 	import { useEventListener, useMediaQuery, usePointerSwipe, useResizeObserver } from '@vueuse/core';
 	import { CircleCheck, CircleAlert, Info, X, ChevronUp, ChevronDown } from '@lucide/vue';
 	import { ToastProvider, ToastRoot, ToastDescription, ToastClose, ToastViewport, VisuallyHidden } from 'reka-ui';
@@ -15,6 +15,7 @@
 	const expanded = ref(false);
 	const card = ref<HTMLElement>();
 	const message = ref<HTMLElement>();
+	const fullscreenTarget = shallowRef<HTMLElement>();
 	const truncated = ref(false);
 	const icons = { info: Info, success: CircleCheck, warning: CircleAlert, error: CircleAlert };
 	const activeIndex = computed(() => props.items.findIndex((item) => item.id === activeId.value));
@@ -37,6 +38,14 @@
 	let wheelAmount = 0;
 	let wheelTime = 0;
 	let wheelLockedUntil = 0;
+
+	function updateFullscreenTarget() {
+		const element = document.fullscreenElement;
+		fullscreenTarget.value = element instanceof HTMLElement ? element : undefined;
+	}
+
+	onMounted(updateFullscreenTarget);
+	useEventListener(document, 'fullscreenchange', updateFullscreenTarget);
 
 	function measureText() {
 		if (!expanded.value && message.value)
@@ -280,72 +289,73 @@
 </script>
 
 <template>
-	<ToastProvider :duration="expanded ? Infinity : duration" :label="label" disable-swipe>
-		<ToastRoot
-			v-if="shown"
-			:key="shown.item.id"
-			as-child
-			:open="true"
-			@update:open="
-				(open) => {
-					if (!open && !leaving) dismiss();
-				}
-			"
-		>
-			<li
-				ref="card"
-				class="ui-toast"
-				data-ui="toast"
-				:data-tone="shown.item.tone"
-				:data-expanded="expanded || undefined"
-				@keydown="keyboard"
+	<Teleport :to="fullscreenTarget ?? 'body'" :disabled="!fullscreenTarget">
+		<ToastProvider :duration="expanded ? Infinity : duration" :label="label" disable-swipe>
+			<ToastRoot
+				v-if="shown"
+				:key="shown.item.id"
+				as-child
+				:open="true"
+				@update:open="
+					(open) => {
+						if (!open && !leaving) dismiss();
+					}
+				"
 			>
-				<div class="ui-toast__icon">
-					<component :is="icons[shown.item.tone]" :size="17" aria-hidden="true" />
-				</div>
-				<div class="ui-toast__content">
-					<ToastDescription as-child
-						><p ref="message" class="ui-toast__message" :class="{ 'is-expanded': expanded }">
-							{{ shown.item.message }}
-						</p></ToastDescription
-					>
-					<div v-if="truncated || expanded" class="ui-toast__footer">
-						<button
-							class="ui-toast__expand"
-							type="button"
-							:aria-expanded="expanded"
-							@click="toggleExpanded"
-						>
-							{{ expanded ? collapseLabel : expandLabel }}
-							<ChevronUp v-if="expanded" :size="12" aria-hidden="true" />
-							<ChevronDown v-else :size="12" aria-hidden="true" />
-						</button>
+				<li
+					ref="card"
+					class="ui-toast"
+					data-ui="toast"
+					:data-tone="shown.item.tone"
+					:data-expanded="expanded || undefined"
+					@keydown="keyboard"
+				>
+					<div class="ui-toast__icon">
+						<component :is="icons[shown.item.tone]" :size="17" aria-hidden="true" />
 					</div>
-				</div>
-				<div class="ui-toast__controls">
-					<ToastClose class="ui-toast__close" :aria-label="closeLabel"
-						><X :size="14" aria-hidden="true"
-					/></ToastClose>
-					<span v-if="shown.total > 1" class="ui-toast__page">
-						<VisuallyHidden>{{ positionLabel(shown.position, shown.total) }}</VisuallyHidden>
-						<span aria-hidden="true">{{ shown.position }}/{{ shown.total }}</span>
-					</span>
-				</div>
-			</li>
-		</ToastRoot>
-		<ToastViewport
-			v-bind="$attrs"
-			class="ui-toast-stack"
-			data-ui="toast-stack"
-			:data-compact="compact || undefined"
-			:data-count="Math.min(items.length, 3)"
-			:label="label"
-			@wheel="wheel"
-			@touchmove.stop
-			@pointerdown.stop
-			@pointerup.stop
-		/>
-	</ToastProvider>
+					<div class="ui-toast__content">
+						<ToastDescription as-child
+							><p ref="message" class="ui-toast__message" :class="{ 'is-expanded': expanded }">
+								{{ shown.item.message }}
+							</p></ToastDescription
+						>
+						<div v-if="truncated || expanded" class="ui-toast__footer">
+							<button
+								class="ui-toast__expand"
+								type="button"
+								:aria-expanded="expanded"
+								@click="toggleExpanded"
+							>
+								{{ expanded ? collapseLabel : expandLabel }}
+								<ChevronUp v-if="expanded" :size="12" aria-hidden="true" />
+								<ChevronDown v-else :size="12" aria-hidden="true" />
+							</button>
+						</div>
+					</div>
+					<div class="ui-toast__controls">
+						<ToastClose class="ui-toast__close" :aria-label="closeLabel"
+							><X :size="14" aria-hidden="true"
+						/></ToastClose>
+						<VisuallyHidden v-if="shown.total > 1">
+							{{ positionLabel(shown.position, shown.total) }}
+						</VisuallyHidden>
+					</div>
+				</li>
+			</ToastRoot>
+			<ToastViewport
+				v-bind="$attrs"
+				class="ui-toast-stack"
+				data-ui="toast-stack"
+				:data-compact="compact || undefined"
+				:data-count="Math.min(items.length, 3)"
+				:label="label"
+				@wheel="wheel"
+				@touchmove.stop
+				@pointerdown.stop
+				@pointerup.stop
+			/>
+		</ToastProvider>
+	</Teleport>
 </template>
 
 <style>
@@ -536,21 +546,9 @@
 		outline-offset: 2px;
 	}
 	.ui-toast__controls {
-		display: flex;
-		flex-direction: column;
-		align-self: stretch;
-		align-items: center;
-		justify-content: center;
-		gap: 4px;
+		display: grid;
+		place-items: center;
 		min-width: 26px;
-	}
-	.ui-toast__page {
-		color: var(--ui-muted);
-		font-size: 10px;
-		font-variant-numeric: lining-nums tabular-nums;
-		line-height: 1;
-		white-space: nowrap;
-		pointer-events: none;
 	}
 	.ui-toast-stack[data-compact] {
 		--toast-enter-y: 24px;
@@ -579,8 +577,5 @@
 	}
 	.ui-toast-stack[data-compact] .ui-toast__message {
 		font-size: 12.5px;
-	}
-	.ui-toast-stack[data-compact] .ui-toast__page {
-		font-size: 9.5px;
 	}
 </style>

@@ -10,12 +10,13 @@
 <template>
 	<DesktopTileCover
 		class="backup-tile"
+		:data-portrait="size.rows > size.columns || undefined"
 		:size="size"
 		:label="t('backup.title')"
 		:short-label="t('backup.tile.save')"
 		:icon="Archive"
 		:art="Archive"
-		color="var(--ui-app-steel)"
+		color="var(--_backup-tile-accent)"
 		@open="open"
 	>
 		<template #summary>
@@ -29,24 +30,60 @@
 
 <style scoped>
 	.backup-tile {
-		--desktop-cover-text: var(--ui-backup-tile-text, light-dark(#354f76, #e1eafa));
-		--desktop-cover-muted: var(--ui-backup-tile-text, light-dark(#48607f, #b8cbe3));
-		--desktop-cover-art: var(--ui-backup-tile-art, light-dark(#6487b3, #88a6ce));
-		--desktop-cover-background: var(--ui-backup-tile-background, light-dark(#e2ebf8, #253449));
+		--_backup-tile-accent: light-dark(#a16c5d, #ae7b6c);
+		--desktop-cover-text: var(--ui-backup-tile-text, light-dark(#603f39, #f3e0d9));
+		--desktop-cover-muted: var(--ui-backup-tile-text, light-dark(#76594e, #cbb0a5));
+		--desktop-cover-art: var(--ui-backup-tile-art, light-dark(#ab7d6e, #c58f7f));
+		--desktop-cover-background: var(--ui-backup-tile-background, light-dark(#f1e1db, #402f2d));
+	}
+	.backup-tile :deep(.desktop-cover__summary) {
+		padding: 0;
+		border: 0;
+		background: transparent;
+	}
+	.backup-tile :deep(.desktop-cover__summary > :nth-child(2)) {
+		padding-inline-start: 0;
+		border-inline-start: 0;
+	}
+	.backup-tile[data-portrait] :deep(.desktop-cover__art) {
+		inset-block-start: 53%;
+		inset-inline: auto max(3px, 5cqi);
+		inline-size: min(56cqi, 31cqb, 126px);
+		margin-inline: 0;
+		border: 0;
+		background: transparent;
+		opacity: 0.3;
 	}
 	.backup-tile__action {
 		display: inline-flex;
 		align-items: center;
 		gap: 5px;
+		min-inline-size: 0;
+		max-inline-size: 100%;
 		color: var(--desktop-cover-muted);
 		font-size: clamp(10px, 6cqi, 14px);
 		font-weight: 590;
 		line-height: 1.2;
+		overflow-wrap: anywhere;
 	}
 	.backup-tile__action > svg {
 		flex: none;
 		width: 1em;
 		height: 1em;
+	}
+	@container (width <= 109px) and (height >= 65px) {
+		.backup-tile[data-summary] :deep(.desktop-cover__identity),
+		.backup-tile[data-summary] :deep(.desktop-cover__summary) {
+			align-items: start;
+			justify-content: start;
+			text-align: start;
+		}
+	}
+	@container (71px <= width <= 109px) and (height >= 65px) {
+		.backup-tile[data-summary] :deep(.desktop-cover__identity) {
+			flex-direction: row;
+			align-items: center;
+		}
 	}
 	@container (max-width: 109px) or ((max-width: 219px) and (min-height: 156px)) {
 		.backup-tile__action > svg {
