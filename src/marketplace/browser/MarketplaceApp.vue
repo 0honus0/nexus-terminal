@@ -321,6 +321,7 @@
 							update: updates.value.get(item.pluginId),
 							recovery: block && {
 								kind: blocks.length > 1 ? ('multiple' as const) : block.reason,
+								block: blocks.length === 1 ? block : undefined,
 								pending:
 									blocks.length === 1 &&
 									block.reason === 'disabled' &&
@@ -481,11 +482,16 @@
 		if (catalogById.value.has(pluginId)) inspect(pluginId);
 	}
 
-	function recoverInstalled(pluginId: string): void {
+	function recoverInstalled(pluginId: string, selected: MarketplaceDependencyBlock | undefined): void {
 		const blocks = dependencyBlocks.get(pluginId) ?? [];
 		const block = blocks[0];
 		if (!block) return;
-		if (blocks.length > 1) {
+		if (
+			!selected ||
+			blocks.length !== 1 ||
+			block.pluginId !== selected.pluginId ||
+			block.reason !== selected.reason
+		) {
 			inspectInstalled(pluginId);
 			void nextTick(() => {
 				if (managedOpen.value && managedId.value === pluginId) managedDependencyTable.value?.$el.focus();
@@ -930,7 +936,7 @@
 									"
 									@manage="inspectInstalled(item.pluginId)"
 									@open="entries[0] && emit('openApplication', entries[0].key)"
-									@recover="recoverInstalled(item.pluginId)"
+									@recover="recoverInstalled(item.pluginId, recovery?.block)"
 									@update="update && startInstallation(update, { requireConfirmation: true })"
 								/>
 							</ul>
