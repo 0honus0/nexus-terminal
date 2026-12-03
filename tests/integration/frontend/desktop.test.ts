@@ -1,6 +1,10 @@
 import { effectScope, nextTick, type EffectScope } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
-import { DesktopApi } from '../../../src/desktop/browser/desktop-api.js';
+import {
+	computeDesktopGridMetrics,
+	DesktopApi,
+	paginateDesktopPages,
+} from '../../../src/desktop/browser/desktop-api.js';
 
 const layoutKey = 'nexus.desktop.pages';
 const scopes: EffectScope[] = [];
@@ -21,7 +25,7 @@ const emptyProfile = { pages: [{ id: 'home', tiles: [] }], hidden: [], current: 
 
 it.each([
 	['损坏', '{"compact":{}}'],
-	['旧分档', JSON.stringify({ compact: emptyProfile, medium: emptyProfile, wide: emptyProfile })],
+	['旧分档', JSON.stringify({ compact: emptyProfile, wide: emptyProfile })],
 ])('%s布局回退到默认桌面，用户编辑后才替换原记录', async (_, invalid) => {
 	localStorage.setItem(layoutKey, invalid);
 	const { desktop, log } = openDesktop();
@@ -65,4 +69,58 @@ it('目标页满时保留全部格位，隐藏卡片和视口分档各自持久�
 	reloaded.ensure('compact', [settings]);
 	expect(reloaded.page('compact').tiles).toEqual([]);
 	expect(reloaded.page('wide').tiles[0]?.key).toBe(settings.key);
+});
+
+it('三档网格行高与列宽联动，短视口做无损溢出分页且保留原始布局', () => {
+	const compact = computeDesktopGridMetrics('compact', 350, 760);
+	const medium = computeDesktopGridMetrics('medium', 672, 760);
+	const wide = computeDesktopGridMetrics('wide', 1336, 760);
+	expect(compact).toEqual({ cellHeight: 97, margin: 7, visibleRows: 5 });
+	expect(medium).toEqual({ cellHeight: 110, margin: 8, visibleRows: 5 });
+	expect(wide).toEqual({ cellHeight: 110, margin: 8, visibleRows: 5 });
+
+	const short = computeDesktopGridMetrics('compact', 350, 220);
+	expect(short).toEqual({ cellHeight: 97, margin: 7, visibleRows: 2 });
+
+	const tiles = [
+		{ key: 'a', label: 'A', x: 0, y: 0, w: 1, h: 1 },
+		{ key: 'tall', label: 'Tall', x: 1, y: 0, w: 1, h: 4 },
+		{ key: 'b', label: 'B', x: 0, y: 2, w: 2, h: 1 },
+		{ key: 'c', label: 'C', x: 0, y: 4, w: 1, h: 1 },
+	];
+	const pages = [{ id: 'home', tiles }];
+	const sliced = paginateDesktopPages(pages, 4, short.visibleRows);
+	expect(sliced).toHaveLength(2);
+	expect(sliced[0]!.page.tiles).toEqual([
+		{ key: 'a', label: 'A', x: 0, y: 0, w: 1, h: 1 },
+		{ key: 'tall', label: 'Tall', x: 1, y: 0, w: 1, h: 2 },
+	]);
+	expect(sliced[1]!.page.tiles).toEqual([
+		{ key: 'b', label: 'B', x: 0, y: 0, w: 2, h: 1 },
+		{ key: 'c', label: 'C', x: 2, y: 0, w: 1, h: 1 },
+	]);
+	expect(tiles[1]!.h).toBe(4);
+	expect(tiles[3]!.y).toBe(4);
+
+	const restored = paginateDesktopPages(pages, 4, 5);
+	expect(restored).toHaveLength(1);
+	expect(restored[0]!.page.tiles).toBe(tiles);
+});
+
+it('setTileVisible 未声明尺寸时默认 1×1，声明尺寸时按声明写入并受列数约束', () => {
+	const { desktop } = openDesktop();
+	desktop.setTileVisible('plugin:a', 'A', true);
+	desktop.setTileVisible('plugin:b', 'B', true, { w: 6, h: 2 });
+	expect(desktop.page('compact').tiles).toEqual([
+		{ key: 'plugin:a', label: 'A', x: 0, y: 0, w: 1, h: 1 },
+		{ key: 'plugin:b', label: 'B', x: 0, y: 1, w: 4, h: 2 },
+	]);
+	expect(desktop.page('medium').tiles).toEqual([
+		{ key: 'plugin:a', label: 'A', x: 0, y: 0, w: 1, h: 1 },
+		{ key: 'plugin:b', label: 'B', x: 0, y: 1, w: 6, h: 2 },
+	]);
+	expect(desktop.page('wide').tiles).toEqual([
+		{ key: 'plugin:a', label: 'A', x: 0, y: 0, w: 1, h: 1 },
+		{ key: 'plugin:b', label: 'B', x: 1, y: 0, w: 6, h: 2 },
+	]);
 });

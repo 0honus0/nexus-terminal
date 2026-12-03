@@ -10,7 +10,7 @@
 	defineOptions({ inheritAttrs: false });
 	const props = withDefaults(defineProps<UiToastStackProps>(), { duration: 5000 });
 	const emit = defineEmits<{ dismiss: [id: string | number] }>();
-	const compact = useMediaQuery(`(width < ${LayoutProfiles.wide.minWidth}px)`);
+	const compact = useMediaQuery(`(width < ${LayoutProfiles.medium.minWidth}px)`);
 	const activeId = ref<string | number>();
 	const expanded = ref(false);
 	const card = ref<HTMLElement>();
@@ -556,9 +556,13 @@
 		--toast-leave-y: 16px;
 		top: auto;
 		bottom: calc(72px + env(safe-area-inset-bottom));
-		width: fit-content;
-		min-width: min(220px, calc(100vw - 24px));
-		max-width: min(360px, calc(100vw - 24px));
+		left: max(8px, env(safe-area-inset-left));
+		right: max(8px, env(safe-area-inset-right));
+		width: auto;
+		min-width: 0;
+		max-width: 440px;
+		margin-inline: auto;
+		transform: none;
 	}
 	body:has([data-ui='dialog-overlay']) .ui-toast-stack[data-compact] {
 		bottom: max(8px, env(safe-area-inset-bottom));
@@ -566,14 +570,24 @@
 	.ui-toast-stack[data-compact] .ui-toast {
 		grid-template-columns: 26px minmax(0, 1fr) auto;
 		min-height: 54px;
-		column-gap: 9px;
-		padding: 7px 11px 7px 8px;
+		column-gap: 6px;
+		padding: 7px 6px 7px 9px;
 		border-radius: 22px;
 	}
 	.ui-toast-stack[data-compact] .ui-toast__icon {
+		align-self: start;
 		width: 26px;
 		height: 26px;
-		border-radius: 50%;
+		margin-block-start: 5px;
+	}
+	.ui-toast-stack[data-compact] .ui-toast__controls {
+		align-self: start;
+	}
+	.ui-toast-stack[data-compact] .ui-toast__close {
+		width: 36px;
+		height: 36px;
+		padding: 6px;
+		background-clip: content-box;
 	}
 	.ui-toast-stack[data-compact] .ui-toast__message {
 		font-size: 12.5px;

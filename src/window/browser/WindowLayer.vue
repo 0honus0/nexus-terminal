@@ -52,7 +52,15 @@
 		class="window-layer"
 		:style="{ '--visible-viewport-top': viewportTop + 'px', '--visible-viewport-bottom': viewportBottom + 'px' }"
 	>
-		<WindowFrame v-for="item in windows.items.value" :key="item.id" :item="item" :windows="windows" :log="log">
+		<WindowFrame
+			v-for="item in windows.items.value"
+			:key="item.id"
+			:item="item"
+			:windows="windows"
+			:log="log"
+			:blocked="windows.isBlocked(item.application)"
+		>
+			<template #blocked><slot name="blocked" :application="item.application" /></template>
 			<slot :application="item.application" :minimized="item.minimized" />
 		</WindowFrame>
 	</div>

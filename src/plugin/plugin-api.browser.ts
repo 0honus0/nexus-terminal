@@ -11,11 +11,15 @@ import type { PluginReadiness, PluginReadinessUpdate, PluginRuntimeInfo } from '
 
 export { PluginScope } from './plugin-api.js';
 
+export { buildPluginDependencyGraph } from './plugin-dependencies.js';
+
 export { resolveApplicationLabel } from './browser/plugin-contribution-api.js';
 
 export { resolvePluginIcon } from './browser/plugin-icons.js';
 
 export { PluginRuntime, type BrowserPluginTarget } from './browser/plugin-runtime-api.js';
+
+export { contributionPluginId } from './browser/plugin-contributions.js';
 
 export type {
 	PluginComponentEntry,

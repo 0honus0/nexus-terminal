@@ -6,13 +6,9 @@
 	import { marketplaceStatusTones, type MarketplaceInstalledStatus } from './marketplace-presentation.js';
 
 	const props = defineProps<{ status: MarketplaceInstalledStatus; plain?: boolean }>();
-	const { locale, t, te } = useI18n({ useScope: 'global' });
+	const { t } = useI18n({ useScope: 'global' });
 	const busy = computed(() => props.status === 'starting' || props.status === 'stopping');
 	const label = computed(() => t('marketplace.status.' + props.status));
-	const text = computed(() => {
-		const key = 'marketplace.statusCompact.' + props.status;
-		return props.plain && te(key, locale.value) ? t(key) : label.value;
-	});
 </script>
 
 <template>
@@ -25,7 +21,7 @@
 		:aria-label="busy || plain ? label : undefined"
 	>
 		<LoaderCircle v-if="busy" class="marketplace-status-spinner" aria-hidden="true" />
-		<span v-else class="marketplace-status-label">{{ text }}</span>
+		<span v-else class="marketplace-status-label">{{ label }}</span>
 	</UiBadge>
 </template>
 

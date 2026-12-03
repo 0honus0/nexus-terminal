@@ -281,7 +281,7 @@
 	}
 	.catalog-card__identity {
 		display: grid;
-		gap: 4px;
+		gap: 6px;
 		min-inline-size: 0;
 		inline-size: 100%;
 		padding-inline-end: clamp(28px, 17cqi, 48px);
@@ -297,7 +297,7 @@
 	}
 	.catalog-card__name {
 		min-inline-size: 0;
-		font-size: clamp(16px, 7.5cqi, 18px);
+		font-size: clamp(22px, 10cqi, 24px);
 		font-weight: 650;
 		line-height: 1.25;
 	}

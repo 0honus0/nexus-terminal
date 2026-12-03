@@ -1,4 +1,3 @@
-import { GridStackEngine, type GridStackNode } from 'gridstack';
 import { useStorage } from '@vueuse/core';
 import { shallowRef } from 'vue';
 import { v4 as uuid } from 'uuid';
@@ -7,6 +6,14 @@ import { LayoutProfiles, LayoutProfileSchema, type LayoutProfile } from '../../l
 import type { LogApi } from '../../log/browser/log-api.js';
 
 import type { WindowApplication } from '../../window/browser/window-api.js';
+import { desktopRows, findDesktopPosition } from './desktop-grid-layout.js';
+
+export {
+	computeDesktopGridMetrics,
+	paginateDesktopPages,
+	type DesktopDisplayPage,
+	type DesktopGridMetrics,
+} from './desktop-grid-layout.js';
 
 export { default as DesktopShell } from './DesktopShell.vue';
 
@@ -46,25 +53,10 @@ export interface DesktopApplication extends WindowApplication {
 	readonly tileSize?: { readonly w: number; readonly h: number };
 }
 
-const desktopRows = 5;
-
 function emptyLayout(): DesktopLayout {
 	const empty = () => ({ pages: [{ id: 'home', tiles: [] }], hidden: [], current: 'home' });
 
-	return { compact: empty(), wide: empty() };
-}
-
-function findPosition(tiles: readonly DesktopTile[], size: Pick<DesktopTile, 'w' | 'h'>, columns: number) {
-	const engine = new GridStackEngine({ column: columns, nodes: tiles.map((tile) => ({ ...tile })) });
-	const candidate: GridStackNode = { ...size };
-	if (
-		size.w > columns ||
-		!engine.findEmptyPosition(candidate) ||
-		candidate.x === undefined ||
-		candidate.y === undefined
-	)
-		return;
-	if (candidate.y + size.h <= desktopRows) return { x: candidate.x, y: candidate.y };
+	return { compact: empty(), medium: empty(), wide: empty() };
 }
 
 function validatePages(pages: readonly DesktopPage[], columns: number): boolean {
@@ -159,10 +151,10 @@ export class DesktopApi {
 		)
 			return;
 		const columns = LayoutProfiles[profile].columns;
-		const size = { ...tile, w: Math.min(tile.w, columns) };
+		const size = { ...tile, w: Math.min(tile.w, columns), h: Math.min(tile.h, desktopRows) };
 		const preferred = this.page(profile);
 		for (const page of [preferred, ...layout.pages.filter((item) => item !== preferred)]) {
-			const position = findPosition(page.tiles, size, columns);
+			const position = findDesktopPosition(page.tiles, size, columns);
 			if (!position) continue;
 			this.#set(
 				profile,
@@ -201,7 +193,7 @@ export class DesktopApi {
 		for (const profile of LayoutProfileSchema.options) {
 			if (visible) {
 				const current = this.page(profile).id;
-				this.add(profile, { key, label, w: profile === 'compact' ? 1 : (size?.w ?? 2), h: size?.h ?? 1 });
+				this.add(profile, { key, label, w: size?.w ?? 1, h: size?.h ?? 1 });
 				this.selectPage(profile, current);
 			} else this.remove(profile, key);
 		}
@@ -222,6 +214,24 @@ export class DesktopApi {
 		});
 	}
 
+	pruneTiles(exclusion: (key: string) => 'disabled' | 'uninstalled' | undefined): void {
+		const keepPreference = (key: string) => exclusion(key) !== 'uninstalled';
+
+		for (const profile of LayoutProfileSchema.options) {
+			const layout = this.get(profile);
+			const hidden = layout.hidden.filter(keepPreference);
+			const pages = layout.pages.map((page) => {
+				const tiles = page.tiles.filter(({ key }) => exclusion(key) === undefined);
+				return tiles.length === page.tiles.length ? page : { ...page, tiles };
+			});
+			if (hidden.length !== layout.hidden.length || pages.some((page, index) => page !== layout.pages[index]))
+				this.#set(profile, { ...layout, pages, hidden }, false);
+		}
+
+		const pins = this.pins.value.filter(keepPreference);
+		if (pins.length !== this.pins.value.length) this.pins.value = pins;
+	}
+
 	selectPage(profile: LayoutProfile, id: string): void {
 		const layout = this.get(profile);
 		if (layout.current !== id && layout.pages.some((page) => page.id === id))
@@ -240,7 +250,7 @@ export class DesktopApi {
 		const target = layout.pages.find((page) => page.id === destination);
 		const tile = source?.tiles.find((item) => item.key === key);
 		if (!tile || !target || source === target) return false;
-		const position = findPosition(target.tiles, tile, LayoutProfiles[profile].columns);
+		const position = findDesktopPosition(target.tiles, tile, LayoutProfiles[profile].columns);
 		if (!position) {
 			this.#report('DESKTOP_PAGE_FULL', true);
 			return false;
@@ -266,7 +276,7 @@ export class DesktopApi {
 		for (const tile of [...removed.tiles].sort((a, b) => b.w * b.h - a.w * a.h)) {
 			let placed = false;
 			for (const page of remaining) {
-				const position = findPosition(page.tiles, tile, columns);
+				const position = findDesktopPosition(page.tiles, tile, columns);
 				if (!position) continue;
 				page.tiles.push({ ...tile, ...position });
 				placed = true;

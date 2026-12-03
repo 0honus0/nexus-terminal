@@ -167,7 +167,7 @@ it('resizes by keyboard, restores local geometry after remount and isolates layo
 
 it.each([
 	'{invalid',
-	JSON.stringify({ medium: { x: 30, y: 60, width: 500, height: 400 } }),
+	JSON.stringify({ tablet: { x: 30, y: 60, width: 500, height: 400 } }),
 	JSON.stringify({ wide: { x: 30, y: 60, width: 500, height: 400, extra: true } }),
 ])('reports invalid storage and still opens and resizes with default geometry (%s)', async (stored) => {
 	localStorage.setItem('nexus.ui.dialog.invalid-test', stored);

@@ -861,6 +861,7 @@ export class MarketplaceApi {
 			displayName: manifest?.displayName,
 			...(localizedNames.length && { localizedNames: Object.fromEntries(localizedNames) }),
 			hasBackend: manifest ? manifest.nexus.entry.backend !== undefined : null,
+			dependsOn: manifest?.nexus.dependsOn ?? {},
 			source: installedSource(record),
 			enabled,
 			runtime,

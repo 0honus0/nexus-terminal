@@ -6,21 +6,24 @@
 	import type { LogApi } from '../../log/browser/log-api.js';
 	import { PluginView } from '../../plugin/browser/plugin-view-api.js';
 	import { UiButton } from '../../ui/browser/ui-base-api.js';
-	import { UiResizeHandle, UiScrollArea, uiResizeEdges } from '../../ui/browser/ui-components-api.js';
+	import { UiLoadingTiles, UiResizeHandle, UiScrollArea, uiResizeEdges } from '../../ui/browser/ui-components-api.js';
 	import { useUiMotion } from '../../ui/browser/ui-motion-api.js';
 	import WindowTitleControls from './WindowTitleControls.vue';
 	import type { DesktopWindow, WindowApi } from './window-api.js';
 
-	const { item, windows, log } = defineProps<{
+	const { item, windows, log, blocked } = defineProps<{
 		item: DesktopWindow;
 		windows: WindowApi;
 		log: Pick<LogApi, 'report'>;
+		blocked: boolean;
 	}>();
 	const { t } = useI18n({ useScope: 'global' });
 	const { play } = useUiMotion();
 	const element = ref<HTMLElement>();
 	const title = computed(item.application.label);
-	const scrollMode = computed(() => item.application.scrollMode ?? (item.application.plugin ? 'content' : 'window'));
+	const scrollMode = computed(() =>
+		blocked ? 'window' : (item.application.scrollMode ?? (item.application.plugin ? 'content' : 'window')),
+	);
 	const compact = computed(() => windows.profile.value === 'compact');
 	const resizable = computed(() => !compact.value && !item.maximized && !item.closing);
 	const focused = computed(() => windows.active.value === item);
@@ -67,8 +70,8 @@
 	);
 
 	watch(
-		focused,
-		async (active) => {
+		[focused, () => blocked],
+		async ([active]) => {
 			if (!active) return;
 			await nextTick();
 			const root = element.value;
@@ -180,7 +183,7 @@
 							(item.maximized = !item.maximized)
 					"
 				>
-					<WindowTitleControls v-if="item.chrome" :chrome="item.chrome" :title="title">
+					<WindowTitleControls v-if="item.pluginView" :chrome="item.pluginView.chrome" :title="title">
 						<div class="application-window__identity">
 							<component
 								:is="item.application.icon"
@@ -222,7 +225,7 @@
 							appearance="ghost"
 							tone="danger"
 							icon-only
-							:loading="item.view?.closePending.value"
+							:loading="item.pluginView?.scope.closePending.value"
 							loading-animation="spinner"
 							:title="t('closeApplication')"
 							:aria-label="t('closeApplication')"
@@ -237,12 +240,19 @@
 					:overflow="scrollMode === 'window' ? 'auto' : 'hidden'"
 					:gutter="scrollMode === 'window' ? item.application.scrollbarGutter : undefined"
 				>
+					<slot v-if="blocked" name="blocked" />
 					<PluginView
-						v-if="item.application.plugin"
+						v-else-if="item.application.plugin && item.pluginView"
+						:key="item.pluginView.key"
 						:entry="item.application.plugin"
-						:scope="item.view"
-						:api="item.pluginApi"
+						:scope="item.pluginView.scope"
+						:api="item.pluginView.api"
 						:log="log"
+					/>
+					<UiLoadingTiles
+						v-else-if="item.application.plugin"
+						class="application-window__resume"
+						:label="t('desktop.reopening', { title })"
 					/>
 					<slot v-else />
 				</UiScrollArea>
@@ -352,6 +362,10 @@
 	}
 	.application-window__body {
 		flex: 1;
+	}
+	.application-window__resume {
+		min-block-size: 100%;
+		align-content: center;
 	}
 
 	.application-window.is-compact,

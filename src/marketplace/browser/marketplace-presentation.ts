@@ -123,8 +123,8 @@ export function marketplaceInstalledStatus({
 	runtime,
 }: MarketplacePlugin): MarketplaceInstalledStatus {
 	if (runtime?.runtime === 'stopping') return 'stopping';
-	if (issue || runtime?.runtime === 'failed') return 'failed';
 	if (!enabled) return 'disabled';
+	if (issue || runtime?.runtime === 'failed') return 'failed';
 	if (runtime?.issues.some(({ code }) => code.startsWith('PLUGIN_DEPENDENCY_'))) return 'blocked';
 	if (runtime?.runtime === 'running') {
 		if (runtime.readiness.state === 'ready') return 'available';

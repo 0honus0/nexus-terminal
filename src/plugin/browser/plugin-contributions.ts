@@ -37,11 +37,17 @@ const labelFields = {
 	),
 };
 
+const TileSizeSchema = z.strictObject({
+	columns: z.int().min(1).max(12),
+	rows: z.int().min(1).max(5),
+});
+
 const ComponentSchema = z.strictObject({
 	...labelFields,
 	component: z.custom<PluginComponentContribution['component']>(
 		(value) => typeof value === 'function' || (value !== null && typeof value === 'object'),
 	),
+	defaultTileSize: TileSizeSchema.optional(),
 });
 
 const ApplicationSchema = ComponentSchema.extend({
@@ -98,6 +104,12 @@ export type PluginThemeEntry = ContributionOwner & ThemeContribution;
 export type PluginContributionEntry = PluginComponentEntry | PluginLoginEntry | PluginThemeEntry;
 
 export type PluginContributionList = Readonly<ShallowRef<readonly PluginContributionEntry[]>>;
+
+export function contributionPluginId(key: string): string | undefined {
+	const [pluginId, kind, id, extra] = key.split(':');
+	if (pluginId && kind && id && extra === undefined && Object.hasOwn(ContributionsSchema.shape, kind))
+		return pluginId;
+}
 
 /** 激活期间收集声明，校验整批后再写入，失败时可直接丢弃本次声明。 */
 export class PluginContributionBatch {

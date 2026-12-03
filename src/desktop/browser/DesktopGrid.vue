@@ -2,39 +2,37 @@
 	import { GridStack, type GridItemHTMLElement } from 'gridstack';
 	import 'gridstack/dist/gridstack.min.css';
 	import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-	import { useRafFn, useResizeObserver } from '@vueuse/core';
 	import type { DesktopPage, DesktopTile } from './desktop-api.js';
 
-	const { page, columns, rows, editing } = defineProps<{
+	const { page, columns, rows, cellHeight, margin, editing } = defineProps<{
 		page: DesktopPage;
 		columns: number;
 		rows: number;
+		cellHeight: number;
+		margin: number;
 		editing: boolean;
 	}>();
 	const emit = defineEmits<{ layout: [tiles: DesktopTile[]] }>();
-	const canvas = ref<HTMLElement>();
 	const root = ref<HTMLElement>();
 	const pageRows = computed(() => (editing ? rows : Math.max(1, ...page.tiles.map((tile) => tile.y + tile.h))));
 	let grid: GridStack | undefined;
-	let availableHeight = 0;
 
-	const cellHeight = (available: number) => Math.max(1, Math.min(132, Math.floor(available / pageRows.value)));
-
-	const cellMargin = (height: number) => `${Math.min(9, Math.floor(height / 12))}px 9px`;
-
-	const { resume: resizeGrid } = useRafFn(
-		() => {
-			if (!grid) return;
-			const height = cellHeight(availableHeight);
-			const minRow = pageRows.value;
-			if (grid.opts.cellHeight === height && grid.opts.minRow === minRow) return;
-			grid.updateOptions({ cellHeight: height, margin: cellMargin(height), minRow });
-		},
-		{ immediate: false, once: true },
-	);
+	function applyOptions(): void {
+		if (!grid) return;
+		const minRow = pageRows.value;
+		if (
+			grid.opts.cellHeight === cellHeight &&
+			grid.opts.margin === margin &&
+			grid.opts.minRow === minRow &&
+			grid.opts.maxRow === rows
+		)
+			return;
+		grid.updateOptions({ cellHeight, margin, minRow, maxRow: rows });
+	}
 
 	function sync(): void {
 		if (!grid || !root.value) return;
+		applyOptions();
 		const tiles = new Map(page.tiles.map((tile) => [tile.key, tile]));
 		grid.batchUpdate();
 		try {
@@ -103,9 +101,7 @@
 	defineExpose({ resize });
 
 	onMounted(() => {
-		if (!root.value || !canvas.value) return;
-		availableHeight = canvas.value.clientHeight;
-		const height = cellHeight(availableHeight);
+		if (!root.value) return;
 		grid =
 			GridStack.init(
 				{
@@ -114,8 +110,8 @@
 					mode: 'float',
 					animate: false,
 					staticGrid: !editing,
-					cellHeight: height,
-					margin: cellMargin(height),
+					cellHeight,
+					margin,
 					minRow: pageRows.value,
 					maxRow: rows,
 					draggable: { handle: '.desktop-tile__move' },
@@ -128,17 +124,12 @@
 	});
 
 	watch(() => page.tiles, sync, { flush: 'post' });
-	watch(pageRows, resizeGrid, { flush: 'post' });
+	watch([pageRows, () => cellHeight, () => margin, () => rows], applyOptions, { flush: 'post' });
 	watch(
 		() => editing,
 		(value) => grid?.setStatic(!value),
 		{ flush: 'post' },
 	);
-	useResizeObserver(canvas, ([entry]) => {
-		if (availableHeight === entry.contentRect.height) return;
-		availableHeight = entry.contentRect.height;
-		resizeGrid();
-	});
 	onBeforeUnmount(() => {
 		grid?.destroy(false);
 		grid = undefined;
@@ -146,8 +137,8 @@
 </script>
 
 <template>
-	<div ref="canvas" class="desktop-canvas">
-		<div ref="root" class="grid-stack desktop-grid">
+	<div class="desktop-canvas">
+		<div ref="root" class="grid-stack desktop-grid" :style="{ marginInline: `-${margin}px` }">
 			<div v-for="tile in page.tiles" :key="tile.key" class="grid-stack-item" :data-tile="tile.key">
 				<div class="grid-stack-item-content" @keydown.self="nudge($event, tile)">
 					<slot :tile="tile" :nudge="(event: KeyboardEvent) => nudge(event, tile)" />
@@ -167,7 +158,6 @@
 	}
 	.desktop-grid {
 		isolation: isolate;
-		margin: 0 -9px;
 		min-height: 0;
 	}
 	.grid-stack-item-content {

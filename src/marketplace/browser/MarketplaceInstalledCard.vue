@@ -3,7 +3,7 @@
 	import { computed, type Component } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { UiButton } from '../../ui/browser/ui-components-api.js';
-	import type { MarketplacePlugin } from '../marketplace-types.js';
+	import type { MarketplaceDependencyBlock, MarketplacePlugin } from '../marketplace-types.js';
 	import MarketplaceStatusBadge from './MarketplaceStatusBadge.vue';
 	import { marketplaceStatusTones, type MarketplaceInstalledStatus } from './marketplace-presentation.js';
 
@@ -15,10 +15,11 @@
 		icon?: Component;
 		version: string;
 		openable?: boolean;
+		recovery?: { kind: MarketplaceDependencyBlock['reason'] | 'multiple'; pending: boolean };
 		updateVersion?: string;
 		updateDisabled?: boolean;
 	}>();
-	defineEmits<{ manage: []; open: []; update: [] }>();
+	defineEmits<{ manage: []; open: []; recover: []; update: [] }>();
 	const { t } = useI18n({ useScope: 'global' });
 	const icon = computed(
 		() => props.icon ?? (props.kind === 'application' ? AppWindow : props.kind === 'extension' ? Puzzle : Package),
@@ -56,9 +57,13 @@
 				</div>
 			</header>
 			<div class="installed-card__body" data-ui-selection="text">
-				<p v-if="description" class="installed-card__description" :title="description">{{ description }}</p>
+				<p v-if="description" class="installed-card__description" :title="description">
+					{{ description }}
+				</p>
 				<MarketplaceStatusBadge
-					v-if="status !== 'available' && status !== 'configuration'"
+					v-if="
+						status !== 'available' && status !== 'disabled' && marketplaceStatusTones[status] !== 'warning'
+					"
 					class="installed-card__status"
 					:status="status"
 					plain
@@ -68,6 +73,7 @@
 				<UiButton
 					class="installed-card__action installed-card__manage"
 					appearance="soft"
+					tone="primary"
 					density="compact"
 					:aria-label="t('marketplace.manageBuiltin', { name })"
 					@click="$emit('manage')"
@@ -75,22 +81,24 @@
 					{{ t('marketplace.manage') }}
 				</UiButton>
 				<UiButton
-					v-if="openable"
+					v-if="openable || recovery"
 					class="installed-card__action"
 					appearance="soft"
 					tone="primary"
 					density="compact"
+					:loading="recovery?.pending"
+					loading-focusable
 					:aria-label="
 						t(
-							status === 'configuration'
-								? 'marketplace.configureNamedApplication'
+							recovery
+								? 'marketplace.dependency.cardNamed.' + recovery.kind
 								: 'marketplace.openNamedApplication',
 							{ name },
 						)
 					"
-					@click="$emit('open')"
+					@click="recovery ? $emit('recover') : $emit('open')"
 				>
-					{{ t(status === 'configuration' ? 'marketplace.configureApplication' : 'marketplace.open') }}
+					{{ t(recovery ? 'marketplace.dependency.card.' + recovery.kind : 'marketplace.open') }}
 				</UiButton>
 			</footer>
 		</article>
@@ -107,7 +115,11 @@
 		--_action-height: 32px;
 		--_card-accent: var(--ui-primary);
 		--_card-tint: 16%;
-		--_art-opacity: 0.16;
+		--_card-start: color-mix(in srgb, var(--_card-accent) 5%, var(--ui-surface));
+		--_card-end: color-mix(in srgb, var(--_card-accent) var(--_card-tint), var(--ui-surface));
+		--_card-border: var(--ui-border);
+		--_card-title: var(--ui-text);
+		--_card-summary: color-mix(in srgb, var(--ui-text) 22%, var(--ui-muted));
 		position: relative;
 		isolation: isolate;
 		display: grid;
@@ -117,13 +129,9 @@
 		min-block-size: calc(124px + var(--_action-height));
 		row-gap: 6px;
 		padding: 8px 11px;
-		border: 1px solid var(--ui-border);
+		border: 1px solid var(--_card-border);
 		border-radius: var(--marketplace-card-radius);
-		background: linear-gradient(
-			105deg,
-			color-mix(in srgb, var(--_card-accent) 5%, var(--ui-surface)),
-			color-mix(in srgb, var(--_card-accent) var(--_card-tint), var(--ui-surface))
-		);
+		background: linear-gradient(105deg, var(--_card-start), var(--_card-end));
 		color: var(--ui-text);
 		overflow: clip;
 	}
@@ -138,7 +146,25 @@
 	}
 	.installed-card:is([data-tone='warning'], [data-tone='neutral']) {
 		--_card-tint: 27%;
-		--_art-opacity: 0.23;
+	}
+	.installed-card[data-status='available'] {
+		--_card-start: light-dark(#f8f4ff, #2b233d);
+		--_card-end: light-dark(#e9dcfb, #403059);
+		--_card-border: light-dark(#cbb6e5, #645082);
+	}
+	.installed-card[data-status='blocked'] {
+		--_card-accent: light-dark(#824913, #efbf89);
+		--_card-start: light-dark(#fff8ed, #352619);
+		--_card-end: light-dark(#f9e7cb, #483320);
+		--_card-border: light-dark(#dbb689, #775737);
+	}
+	.installed-card[data-status='disabled'] {
+		--_card-accent: light-dark(#556575, #a2afc1);
+		--_card-start: light-dark(#e9edf1, #2a2f38);
+		--_card-end: var(--_card-start);
+		--_card-border: light-dark(#b8c3ce, #546171);
+		--_card-title: light-dark(#394653, #d3dbe7);
+		--_card-summary: light-dark(#4f5d6a, #b4c0ce);
 	}
 	.installed-card__art {
 		position: absolute;
@@ -148,15 +174,14 @@
 		align-items: center;
 		justify-content: end;
 		color: var(--_card-accent);
-		mask-image: linear-gradient(to left, #000 22%, transparent 78%);
-		opacity: var(--_art-opacity);
+		mask-image: linear-gradient(to left, #000, transparent min(108px, 46%));
+		opacity: 0.12;
 		pointer-events: none;
 	}
 	.installed-card__art > :deep(svg) {
-		inline-size: clamp(124px, 52cqi, 168px);
+		inline-size: clamp(76px, 35cqi, 106px);
 		block-size: auto;
-		filter: blur(1px);
-		transform: translate(12%, -6%) rotate(-10deg);
+		transform: translate(8%, -6%) rotate(-10deg);
 	}
 	.installed-card__header {
 		display: grid;
@@ -181,12 +206,13 @@
 		-webkit-line-clamp: 2;
 	}
 	.installed-card__name {
+		color: var(--_card-title);
 		font-size: clamp(15px, 7cqi, 16px);
 		font-weight: 670;
 		line-height: 20px;
 	}
 	.installed-card__description {
-		color: color-mix(in srgb, var(--ui-text) 22%, var(--ui-muted));
+		color: var(--_card-summary);
 		font-size: 13px;
 		font-weight: 430;
 		line-height: 17px;
@@ -245,17 +271,14 @@
 		--ui-button-font-size: 12px;
 		--ui-button-font-weight: 650;
 		--ui-button-text: var(--_action-color);
-		--ui-button-border: color-mix(in srgb, var(--_action-color) 30%, var(--ui-border));
-		--ui-button-hover-border: color-mix(in srgb, var(--_action-color) 52%, var(--ui-border));
-		--ui-button-background: color-mix(in srgb, var(--_action-color) 9%, var(--ui-surface));
-		--ui-button-hover-background: color-mix(in srgb, var(--_action-color) 17%, var(--ui-surface));
-		--ui-button-active-background: color-mix(in srgb, var(--_action-color) 24%, var(--ui-surface));
+		--ui-button-border: color-mix(in srgb, var(--_action-color) 44%, var(--ui-border));
+		--ui-button-hover-border: color-mix(in srgb, var(--_action-color) 64%, var(--ui-border));
+		--ui-button-background: color-mix(in srgb, var(--_action-color) 14%, var(--ui-surface));
+		--ui-button-hover-background: color-mix(in srgb, var(--_action-color) 20%, var(--ui-surface));
+		--ui-button-active-background: color-mix(in srgb, var(--_action-color) 26%, var(--ui-surface));
 		--ui-button-background-image: none;
 		--ui-button-shadow: none;
 		--ui-button-backdrop-filter: none;
-	}
-	.installed-card__manage {
-		--_action-color: var(--ui-muted);
 	}
 	@media (any-pointer: coarse) {
 		.installed-card {

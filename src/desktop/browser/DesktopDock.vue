@@ -17,7 +17,8 @@
 	const { t } = useI18n({ useScope: 'global' });
 	const root = ref<HTMLElement>();
 	const reveal = ref<InstanceType<typeof UiButton>>();
-	const expanded = ref(false);
+	const openMode = ref<'automatic' | 'press'>();
+	const expanded = computed(() => openMode.value !== undefined);
 	const active = computed(() => windows.active.value);
 	const running = computed(() => windows.items.value.filter((item) => !item.closing));
 	const keys = computed(() =>
@@ -29,25 +30,32 @@
 	useEventListener(
 		'pointerdown',
 		(event) => {
-			if (expanded.value && event.target instanceof Node && !root.value?.contains(event.target))
-				expanded.value = false;
+			if (!expanded.value || !(event.target instanceof Node)) return;
+			if (!root.value?.contains(event.target)) openMode.value = undefined;
+			else if (event.pointerType === 'touch') openMode.value = 'press';
 		},
 		{ capture: true },
 	);
 
-	function close(): void {
-		expanded.value = false;
-		reveal.value?.$el.focus({ preventScroll: true });
+	function openAutomatically(): void {
+		openMode.value ??= 'automatic';
 	}
 
-	function leave(): void {
-		if (!root.value?.contains(document.activeElement)) expanded.value = false;
+	function close(): void {
+		reveal.value?.$el.focus({ preventScroll: true });
+		openMode.value = undefined;
+	}
+
+	function leave(event: PointerEvent): void {
+		if (openMode.value !== 'automatic' || event.pointerType === 'touch') return;
+		if (!root.value?.contains(document.activeElement)) openMode.value = undefined;
 	}
 
 	function blur(event: FocusEvent): void {
+		if (openMode.value !== 'automatic') return;
 		if (event.relatedTarget instanceof Node && root.value?.contains(event.relatedTarget)) return;
 		if (root.value?.matches(':hover')) return;
-		expanded.value = false;
+		openMode.value = undefined;
 	}
 
 	function performAction(): void {
@@ -62,9 +70,9 @@
 		ref="root"
 		class="dock-region"
 		:class="{ 'is-expanded': expanded }"
-		@pointerenter="(event) => event.pointerType !== 'touch' && event.buttons === 0 && (expanded = true)"
+		@pointerenter="(event) => event.pointerType !== 'touch' && event.buttons === 0 && openAutomatically()"
 		@pointerleave="leave"
-		@focusin="(event) => (event.target as HTMLElement).matches(':focus-visible') && (expanded = true)"
+		@focusin="(event) => (event.target as HTMLElement).matches(':focus-visible') && openAutomatically()"
 		@focusout="blur"
 		@keydown.esc.stop="close"
 	>
@@ -78,7 +86,7 @@
 			:aria-hidden="expanded || undefined"
 			:tabindex="expanded ? -1 : 0"
 			aria-controls="desktop-dock"
-			@click="expanded = true"
+			@click="openMode = $event.detail ? 'press' : 'automatic'"
 		>
 			<ChevronRight :size="12" />
 		</UiButton>

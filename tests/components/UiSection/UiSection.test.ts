@@ -10,6 +10,8 @@ it('preserves form state while collapsing content and keeps heading actions inde
 		slots: {
 			default: () => h('input', { 'aria-label': 'Repository URL' }),
 
+			badge: '<span>3</span>',
+
 			actions: () => h('button', { onClick: manage }, 'Manage'),
 		},
 		attachTo: document.body,
@@ -20,8 +22,10 @@ it('preserves form state while collapsing content and keeps heading actions inde
 		await flushPromises();
 		expect(trigger.attributes('aria-expanded')).toBe('true');
 		expect(trigger.attributes('aria-controls')).toBe(wrapper.get('.ui-section__content').attributes('id'));
+		const badge = trigger.get('.ui-section__badge');
+		expect(trigger.attributes('aria-describedby')).toBe(badge.attributes('id'));
 		await input.setValue('https://example.test/catalog.json');
-		await trigger.trigger('click');
+		await trigger.get('.ui-section__title').trigger('click');
 		await flushPromises();
 		expect(trigger.attributes('aria-expanded')).toBe('false');
 		expect(input.isVisible()).toBe(false);
@@ -29,7 +33,7 @@ it('preserves form state while collapsing content and keeps heading actions inde
 		await wrapper.get('button:not([aria-expanded])').trigger('click');
 		expect(manage).toHaveBeenCalledOnce();
 		expect(trigger.attributes('aria-expanded')).toBe('false');
-		await trigger.trigger('click');
+		await badge.trigger('click');
 		await flushPromises();
 		expect(input.isVisible()).toBe(true);
 		expect(input.element.value).toBe('https://example.test/catalog.json');

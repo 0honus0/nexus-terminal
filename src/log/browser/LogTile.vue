@@ -29,7 +29,7 @@
 		:label="t('logViewer.title')"
 		:icon="Logs"
 		:art="Logs"
-		color="var(--ui-app-rose)"
+		color="var(--_log-tile-accent)"
 		@open="open"
 	>
 		<template #summary>
@@ -55,10 +55,11 @@
 
 <style scoped>
 	.log-tile {
-		--desktop-cover-text: var(--ui-log-tile-text, light-dark(#634658, #e6dcee));
-		--desktop-cover-muted: var(--ui-log-tile-muted, light-dark(#77566a, #b8a9c3));
-		--desktop-cover-art: var(--ui-log-tile-art, light-dark(#a97a94, #b291c8));
-		--desktop-cover-background: var(--ui-log-tile-background, light-dark(#f0dfe6, #352b3e));
+		--_log-tile-accent: light-dark(#387586, #5c96a8);
+		--desktop-cover-text: var(--ui-log-tile-text, light-dark(#27414a, #dcecf1));
+		--desktop-cover-muted: var(--ui-log-tile-muted, light-dark(#486670, #a2bac2));
+		--desktop-cover-art: var(--ui-log-tile-art, light-dark(#7298a4, #7ea4b1));
+		--desktop-cover-background: var(--ui-log-tile-background, light-dark(#dfecf0, #233036));
 	}
 	.log-tile :deep(.desktop-cover__art) {
 		inset-block-start: 36%;

@@ -34,13 +34,18 @@ export interface WindowApplication {
 	readonly scrollbarGutter?: 'auto' | 'stable';
 }
 
+interface WindowPluginView {
+	readonly key: symbol;
+	readonly scope: PluginViewScope;
+	readonly chrome: WindowChrome;
+	readonly api: PluginWindowApi;
+}
+
 export interface DesktopWindow {
 	readonly id: number;
 	readonly application: WindowApplication;
-	readonly view?: PluginViewScope;
-	readonly chrome?: WindowChrome;
-	readonly pluginApi?: PluginWindowApi;
 	readonly launcher?: HTMLElement;
+	pluginView?: WindowPluginView;
 	bounds: WindowBounds;
 	minimized: boolean;
 	maximized: boolean;
@@ -51,6 +56,8 @@ export interface DesktopWindow {
 /** 位置和尺寸属于应用及布局分档，焦点和窗口实例只属于当前会话。 */
 export class WindowApi {
 	readonly #log: Pick<LogApi, 'report'>;
+	readonly #isPluginBlocked: (pluginId: string) => boolean;
+	readonly #closingViews = new WeakMap<DesktopWindow, Promise<void>>();
 	readonly #items = shallowRef<readonly DesktopWindow[]>([]);
 	readonly items = computed(() => this.#items.value);
 	readonly #viewport = shallowRef({ width: 0, height: 0 });
@@ -66,8 +73,9 @@ export class WindowApi {
 		),
 	);
 
-	constructor(log: Pick<LogApi, 'report'>) {
+	constructor(log: Pick<LogApi, 'report'>, isPluginBlocked: (pluginId: string) => boolean) {
 		this.#log = log;
+		this.#isPluginBlocked = isPluginBlocked;
 		this.#positions = useStorage<z.infer<typeof PlacementsSchema>>('nexus.windows.bounds', {}, undefined, {
 			writeDefaults: false,
 			listenToStorageChanges: false,
@@ -90,7 +98,16 @@ export class WindowApi {
 		}
 	}
 
+	isBlocked(application: WindowApplication): boolean {
+		return !!application.plugin && this.#isPluginBlocked(application.plugin.context.self.id);
+	}
+
+	syncPluginViews(): void {
+		for (const item of this.#items.value) this.#syncPluginView(item);
+	}
+
 	toggle(application: WindowApplication, launcher?: HTMLElement): void {
+		if (this.isBlocked(application)) return;
 		const existing = this.#items.value.findLast(
 			(item) => item.application.key === application.key && !item.closing,
 		);
@@ -100,7 +117,7 @@ export class WindowApi {
 	}
 
 	open(application: WindowApplication, launcher?: HTMLElement): DesktopWindow | undefined {
-		if (this.#closed || application.plugin?.lifetime.signal.aborted) return;
+		if (this.#closed || this.isBlocked(application) || application.plugin?.lifetime.signal.aborted) return;
 		if (!application.multipleWindows) {
 			const existing = this.#items.value.find(
 				(item) => item.application.key === application.key && !item.closing,
@@ -112,20 +129,9 @@ export class WindowApi {
 			// 快速重开时先移除已退出输入的旧窗口，避免同一个应用出现两套可见内容。
 			this.#items.value = this.#items.value.filter((item) => item.application.key !== application.key);
 		}
-		const view =
-			application.plugin &&
-			new PluginViewScope(application.plugin, this.#log, (forced) => {
-				this.#dismiss(item, forced);
-			});
-		const chrome = view && new WindowChrome(view.api, this.#log);
-		const pluginApi: PluginWindowApi | undefined =
-			view && chrome && new PluginWindowHandle(view.api, chrome, () => item, this);
 		const item = shallowReactive<DesktopWindow>({
 			id: ++this.#nextId,
 			application,
-			view,
-			chrome,
-			pluginApi,
 			launcher,
 			bounds: this.#initialBounds(application),
 			minimized: false,
@@ -133,6 +139,7 @@ export class WindowApi {
 			closing: false,
 			stack: ++this.#nextStack,
 		});
+		this.#syncPluginView(item);
 		this.#items.value = [...this.#items.value, item];
 		return item;
 	}
@@ -145,7 +152,8 @@ export class WindowApi {
 
 	requestClose(item: DesktopWindow): void {
 		if (item.closing) return;
-		if (item.view) void item.view.requestClose().catch(() => this.#report('WINDOW_CLOSE_FAILED', 'error'));
+		if (item.pluginView)
+			void item.pluginView.scope.requestClose().catch(() => this.#report('WINDOW_CLOSE_FAILED', 'error'));
 		else this.#dismiss(item, false);
 	}
 
@@ -176,9 +184,42 @@ export class WindowApi {
 	close(): void {
 		this.#closed = true;
 		for (const item of this.#items.value) {
-			if (item.view) void item.view.close().catch(() => this.#report('WINDOW_CLOSE_FAILED', 'error'));
+			if (item.pluginView)
+				void item.pluginView.scope.close().catch(() => this.#report('WINDOW_CLOSE_FAILED', 'error'));
 		}
 		this.#items.value = [];
+	}
+
+	#syncPluginView(item: DesktopWindow): void {
+		const { application, pluginView } = item;
+		const plugin = application.plugin;
+		if (!plugin || item.closing) return;
+		if (plugin.lifetime.signal.aborted) {
+			if (!pluginView) this.#dismiss(item, true);
+			return;
+		}
+		if (this.isBlocked(application)) {
+			if (!pluginView) return;
+			item.pluginView = undefined;
+			const closing = pluginView.scope.close().catch(() => this.#report('WINDOW_CLOSE_FAILED', 'error'));
+			this.#closingViews.set(item, closing);
+			void closing.then(() => {
+				this.#closingViews.delete(item);
+				if (this.#items.value.includes(item)) this.#syncPluginView(item);
+			});
+			return;
+		}
+		if (pluginView || this.#closingViews.has(item)) return;
+		const scope = new PluginViewScope(plugin, this.#log, (forced) => {
+			if (item.pluginView?.scope === scope) this.#dismiss(item, forced);
+		});
+		const chrome = new WindowChrome(scope.api, this.#log);
+		item.pluginView = {
+			key: Symbol(),
+			scope,
+			chrome,
+			api: new PluginWindowHandle(scope.api, chrome, () => item, this),
+		};
 	}
 
 	#dismiss(item: DesktopWindow, forced: boolean): void {

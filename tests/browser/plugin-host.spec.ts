@@ -4,7 +4,11 @@ import { version as hostVersion } from '../../package.json' with { type: 'json' 
 import { LayoutProfileSchema } from '../../src/layout/layout-api.js';
 import { marketplaceFrontendBase } from '../../src/marketplace/marketplace-http-types.js';
 import type { MarketplaceInstallPlan } from '../../src/marketplace/marketplace-install-types.js';
-import { MarketplacePluginId, type MarketplaceOperation } from '../../src/marketplace/marketplace-types.js';
+import {
+	MarketplacePluginId,
+	type MarketplaceOperation,
+	type MarketplacePlugin,
+} from '../../src/marketplace/marketplace-types.js';
 import type { PluginRuntimeInfo } from '../../src/plugin/plugin-state-types.js';
 import { expect, test } from './plugin-host-fixture.js';
 
@@ -161,6 +165,7 @@ test('联动更新先预览版本变更，确认后提交整个计划，遇到�
 					displayName: manifest.displayName,
 					kind: 'application',
 					hasBackend: false,
+					dependsOn: {},
 					source: previous.source,
 					enabled: true,
 					runtime: null,
@@ -257,6 +262,17 @@ test('桌面首次渲染时市场卡片已有安装数量和正确尺寸', async
 		await route.fallback();
 	});
 	await page.addInitScript(() => {
+		const layout = {
+			pages: [
+				{
+					id: 'home',
+					tiles: [{ key: 'builtin:marketplace', label: 'Plugin Marketplace', x: 0, y: 0, w: 2, h: 1 }],
+				},
+			],
+			hidden: ['builtin:settings', 'builtin:log', 'builtin:backup'],
+			current: 'home',
+		};
+		localStorage.setItem('nexus.desktop.pages', JSON.stringify({ compact: layout, medium: layout, wide: layout }));
 		const observer = new MutationObserver(() => {
 			const tile = document.querySelector('[data-tile="builtin:marketplace"] .marketplace-tile');
 			if (!tile) return;
@@ -294,6 +310,19 @@ test('插件数量读取超时后仍显示桌面', async ({ page, host: _host })
 		await release.promise;
 		await route.fallback();
 	});
+	await page.addInitScript(() => {
+		const layout = {
+			pages: [
+				{
+					id: 'home',
+					tiles: [{ key: 'builtin:marketplace', label: 'Plugin Marketplace', x: 0, y: 0, w: 2, h: 1 }],
+				},
+			],
+			hidden: ['builtin:settings', 'builtin:log', 'builtin:backup'],
+			current: 'home',
+		};
+		localStorage.setItem('nexus.desktop.pages', JSON.stringify({ compact: layout, medium: layout, wide: layout }));
+	});
 	try {
 		await page.goto('/');
 		const loading = page.getByRole('status', { name: 'Preparing your workspace' });
@@ -316,7 +345,7 @@ test('市场封面的安装统计在方形、竖向和横向格位都不显示�
 			hidden: ['builtin:settings', 'builtin:log', 'builtin:backup'],
 			current: 'home',
 		};
-		localStorage.setItem('nexus.desktop.pages', JSON.stringify({ wide: layout, compact: layout }));
+		localStorage.setItem('nexus.desktop.pages', JSON.stringify({ compact: layout, medium: layout, wide: layout }));
 	});
 
 	for (const size of ['2x2', '3x3', '1x4', '2x3', '3x2']) {
@@ -341,7 +370,7 @@ test('设置封面在桌面和手机的竖向格位左对齐，摘要保持平�
 			hidden: ['builtin:marketplace', 'builtin:log', 'builtin:backup'],
 			current: 'home',
 		};
-		localStorage.setItem('nexus.desktop.pages', JSON.stringify({ wide: layout, compact: layout }));
+		localStorage.setItem('nexus.desktop.pages', JSON.stringify({ compact: layout, medium: layout, wide: layout }));
 	});
 
 	const tile = page.locator('[data-tile="builtin:settings"]');
@@ -381,6 +410,114 @@ test('设置封面在桌面和手机的竖向格位左对齐，摘要保持平�
 				}
 			}
 		}
+	}
+});
+
+test('日志磁贴在 2×1、2×2、3×1 和 1×2 对齐统计，零值按日志等级着色', async ({ page, host: _host }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+	await page.addInitScript(() => {
+		const [w, h] = new URLSearchParams(location.search).get('size')!.split('x').map(Number);
+
+		const layout = {
+			pages: [
+				{
+					id: 'home',
+					tiles: [
+						{ key: 'builtin:log', label: 'Logs', x: 0, y: 0, w, h },
+						{ key: 'builtin:marketplace', label: 'Plugin Marketplace', x: 0, y: h, w, h },
+						{ key: 'builtin:backup', label: 'Backup and Restore', x: 0, y: 4, w: 1, h: 1 },
+					],
+				},
+			],
+			hidden: ['builtin:settings'],
+			current: 'home',
+		};
+		localStorage.setItem('nexus.desktop.pages', JSON.stringify({ compact: layout, medium: layout, wide: layout }));
+	});
+	await page.route('**' + marketplaceFrontendBase + '/*/*/index.js', (route) =>
+		route.fulfill({
+			contentType: 'application/javascript',
+			body: `
+				export function activate(context) {
+					const report = ({ detail }) => {
+						for (let index = 0; index < detail; index++)
+							context.app.log.report({ level: 'info', code: 'TEST_LOG_TILE_COUNT' });
+						for (const level of ['info', 'warn', 'error', 'fatal'])
+							context.app.log.report({ level, code: 'TEST_LOG_TILE_COUNT' });
+					};
+					window.addEventListener('nexus:test:log-sample', report);
+					context.onDispose(() => window.removeEventListener('nexus:test:log-sample', report));
+					context.self.readiness.set({ state: 'ready' });
+				}
+			`,
+		}),
+	);
+	const tile = page.locator('[data-tile="builtin:log"]');
+	const button = tile.getByRole('button', { name: 'Logs', exact: true });
+	const summary = tile.locator('.desktop-cover__summary');
+	const values = summary.locator('strong');
+
+	const readoutLayout = () =>
+		summary.evaluate((element) => {
+			const cover = element.closest('.log-tile')!;
+			const coverBounds = cover.getBoundingClientRect();
+			const total = element.querySelector('.log-tile__total')!.getBoundingClientRect();
+			const levels = [...element.querySelectorAll('.log-tile__metric')].map((row) => row.getBoundingClientRect());
+			const horizontally =
+				getComputedStyle(element.querySelector('.log-tile__summary')!).gridTemplateColumns.split(' ').length >
+				1;
+			const contained = [...element.querySelectorAll('.log-tile__label, strong')].every((box) => {
+				const bounds = box.getBoundingClientRect();
+				return (
+					bounds.left >= coverBounds.left - 0.5 &&
+					bounds.right <= coverBounds.right + 0.5 &&
+					bounds.top >= coverBounds.top - 0.5 &&
+					bounds.bottom <= coverBounds.bottom + 0.5
+				);
+			});
+			return (
+				contained &&
+				levels[0]!.bottom <= levels[1]!.top + 0.5 &&
+				(horizontally ? total.right <= levels[0]!.left + 0.5 : total.bottom <= levels[0]!.top + 0.5)
+			);
+		});
+
+	for (const size of ['2x1', '2x2', '3x1', '1x2']) {
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.goto('/?size=' + size);
+		await expect(button).toBeVisible();
+		await expect(values).toHaveText(['0', '0', '0']);
+		await expect(values.nth(1)).toHaveCSS('color', 'rgb(135, 91, 33)');
+		await expect(values.nth(2)).toHaveCSS('color', 'rgb(176, 62, 84)');
+		for (const label of await summary.locator('.log-tile__metric .log-tile__label').all())
+			await expect(label).toHaveCSS('color', 'rgb(17, 17, 17)');
+		await page.evaluate(() => document.fonts.ready);
+
+		for (const [width, height] of [
+			[1440, 900],
+			[390, 844],
+			[720, 450],
+			[320, 450],
+			[320, 568],
+		] as const) {
+			await page.setViewportSize({ width, height });
+			await expect(button).toHaveAttribute('data-size', size);
+			await expect(summary).toBeVisible();
+			await expect(values).toHaveText(['0', '0', '0']);
+			await expect(summary).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+			await expect.poll(readoutLayout).toBe(true);
+		}
+		await page.evaluate(() => window.dispatchEvent(new CustomEvent('nexus:test:log-sample', { detail: 496 })));
+		await expect(values).toHaveText(['500', '1', '2']);
+		for (const width of [320, 720]) {
+			await page.setViewportSize({ width, height: 568 });
+			await expect.poll(readoutLayout).toBe(true);
+		}
+		await button.click();
+		const clear = page.getByRole('button', { name: 'Clear logs', exact: true });
+		await expect(clear).toBeEnabled();
+		await clear.click();
+		await expect(values).toHaveText(['0', '0', '0']);
 	}
 });
 
@@ -535,6 +672,392 @@ test('Vue 贡献随插件启停，关闭应用只清理当前视图', async ({ p
 	expect(errors).toEqual([]);
 });
 
+for (const { disabling, inventoryFirst } of [
+	{ disabling: false, inventoryFirst: false },
+	{ disabling: false, inventoryFirst: true },
+	{ disabling: true, inventoryFirst: false },
+	{ disabling: true, inventoryFirst: true },
+]) {
+	test(`${disabling ? '停用' : '卸载'}应用释放宽窄桌面格位（清单先到：${inventoryFirst}）`, async ({
+		page,
+		host,
+	}) => {
+		await page.setViewportSize({ width: 1280, height: 800 });
+		const pluginId = '@nexus-terminal/test';
+		const app = { key: `${pluginId}:applications:counter`, label: 'Counter', x: 2, y: 0, w: 2, h: 1 };
+		const widget = { key: `${pluginId}:widgets:counter`, label: 'Counter Widget', x: 2, y: 0, w: 2, h: 1 };
+		const marketTile = { key: 'builtin:marketplace', label: 'Plugin Marketplace', x: 0, y: 0, w: 2, h: 1 };
+		const layout = {
+			wide: {
+				current: 'home',
+				hidden: [],
+				pages: [
+					{ id: 'home', tiles: [marketTile, app] },
+					{ id: 'second', tiles: [widget] },
+				],
+			},
+			medium: {
+				current: 'home',
+				hidden: [],
+				pages: [
+					{ id: 'home', tiles: [marketTile, app] },
+					{ id: 'second', tiles: [widget] },
+				],
+			},
+			compact: { current: 'home', hidden: [app.key], pages: [{ id: 'home', tiles: [marketTile, widget] }] },
+		};
+		const plugin = {
+			pluginId,
+			displayName: 'Counter',
+			version: '1.0.0',
+			kind: 'application',
+			hasBackend: false,
+			dependsOn: {},
+			source: { kind: 'local' },
+			enabled: true,
+			runtime: null,
+			issue: null,
+		};
+		const pins = [app.key, 'builtin:settings'];
+		let items = [plugin];
+		await page.route(installedPluginsPath, (route) => route.fulfill({ json: { items } }));
+		await page.addInitScript(
+			({ layout, pins }) => {
+				if (localStorage.getItem('nexus.desktop.pages')) return;
+				localStorage.setItem('nexus.desktop.pages', JSON.stringify(layout));
+				localStorage.setItem('nexus.desktop.pins', JSON.stringify(pins));
+			},
+			{ layout, pins },
+		);
+		await page.goto('/');
+		const launcher = page.getByRole('button', { name: 'Counter', exact: true });
+		const pluginTiles = page.locator(`[data-tile^="${pluginId}:"]`);
+		await expect(launcher).toBeVisible();
+		await page.getByRole('button', { name: 'Plugin Marketplace', exact: true }).click();
+		const market = page.getByRole('region', { name: 'Plugin Marketplace', exact: true });
+		await market.getByRole('button', { name: 'Manage installed plugins', exact: true }).click();
+		const managed = market.getByRole('button', { name: 'Manage Counter', exact: true });
+		await expect(managed).toBeVisible();
+
+		const savedLayout = () =>
+			page.evaluate(() => JSON.parse(localStorage.getItem('nexus.desktop.pages')!) as typeof layout);
+
+		const savedPins = () =>
+			page.evaluate(() => JSON.parse(localStorage.getItem('nexus.desktop.pins')!) as string[]);
+
+		const before = await savedLayout();
+
+		if (!inventoryFirst) {
+			host.setPluginVersion(null);
+			await expect(pluginTiles.locator('.desktop-tile__placeholder')).toHaveCount(1);
+			expect(await savedLayout()).toEqual(before);
+		}
+		items = disabling ? [{ ...plugin, enabled: false }] : [];
+		host.setOperations([
+			{
+				id: randomUUID(),
+				change: disabling
+					? { action: 'set-enabled', pluginId, enabled: false, impactRevision: 'a'.repeat(64) }
+					: { action: 'uninstall', pluginId, data: 'keep', revision: 'a'.repeat(64) },
+				createdAt: new Date().toISOString(),
+				committed: true,
+				state: 'succeeded',
+			},
+		]);
+		if (disabling)
+			await expect(market.locator(`[data-marketplace-plugin="${pluginId}"] > article`)).toHaveAttribute(
+				'data-status',
+				'disabled',
+			);
+		else await expect(managed).toHaveCount(0);
+		if (inventoryFirst) {
+			await expect(
+				pluginTiles.getByRole('button', { name: 'Counter', exact: true, includeHidden: true }),
+			).toHaveCount(1);
+			expect(await savedLayout()).toEqual(before);
+			host.setPluginVersion(null);
+		}
+		await expect(pluginTiles).toHaveCount(0);
+		for (const profile of LayoutProfileSchema.options) {
+			const { current, hidden, pages } = before[profile];
+			expect((await savedLayout())[profile]).toEqual({
+				current,
+				hidden: disabling ? hidden : hidden.filter((key) => key !== app.key),
+				pages: pages.map((page) => ({
+					...page,
+					tiles: page.tiles.filter(({ key }) => key !== app.key && key !== widget.key),
+				})),
+			});
+		}
+		expect(await savedPins()).toEqual(disabling ? pins : ['builtin:settings']);
+		await page.setViewportSize({ width: 390, height: 780 });
+		if (disabling)
+			await page.evaluate(
+				(layout) => localStorage.setItem('nexus.desktop.pages', JSON.stringify(layout)),
+				before,
+			);
+		await page.reload();
+		await expect(page.locator('.desktop-shell')).toHaveAttribute('data-profile', 'compact');
+		await expect(pluginTiles).toHaveCount(0);
+		if (disabling) {
+			items = [plugin];
+			host.setPluginVersion(plugin.version);
+			host.setOperations([
+				{
+					id: randomUUID(),
+					change: { action: 'set-enabled', pluginId, enabled: true },
+					createdAt: new Date().toISOString(),
+					committed: true,
+					state: 'succeeded',
+				},
+			]);
+			await expect(page.getByRole('region', { name: 'Counter Widget' })).toBeVisible();
+			await expect(launcher).toHaveCount(0);
+			await page.setViewportSize({ width: 1280, height: 800 });
+			await expect(launcher).toBeVisible();
+			expect(await savedPins()).toEqual(pins);
+		}
+	});
+}
+
+test('必需依赖停用后统一暂停打开入口，原窗口可定位依赖并恢复', async ({ page, host }) => {
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	const appId = '@nexus-terminal/test';
+	const serviceId = '@example/service';
+	const providerId = '@example/foundation';
+	const otherProviders = [
+		['@example/transport-provider', 'Long-distance desktop connection transport provider'],
+		['@example/credentials', 'Credentials'],
+		['@example/session', 'Session'],
+		['@example/tunnel', 'Tunnel'],
+	] as const;
+	const version = '1.0.0';
+	const installed: readonly MarketplacePlugin[] = (
+		[
+			{
+				pluginId: appId,
+				displayName: 'Counter',
+				kind: 'application',
+				dependsOn: { [serviceId]: '^1.0.0', [providerId]: '^1.0.0' },
+			},
+			{
+				pluginId: serviceId,
+				displayName: 'Service',
+				kind: 'extension',
+				dependsOn: {
+					[providerId]: '^1.0.0',
+					...Object.fromEntries(otherProviders.map(([id]) => [id, '^1.0.0'])),
+				},
+			},
+			{ pluginId: providerId, displayName: 'Foundation', kind: 'extension', dependsOn: {} },
+			...otherProviders.map(([pluginId, displayName]) => ({
+				pluginId,
+				displayName,
+				kind: 'extension' as const,
+				dependsOn: {},
+			})),
+		] as const
+	).map((item) => ({
+		...item,
+		version,
+		hasBackend: false,
+		source: { kind: 'local' },
+		enabled: true,
+		runtime: null,
+		issue: null,
+	}));
+	let items = installed;
+	await page.route(installedPluginsPath, (route) => route.fulfill({ json: { items } }));
+	const description = 'An example application';
+	await page.route('**/api/plugins/*/plugins', (route) =>
+		route.fulfill({
+			json: {
+				items: [
+					{
+						id: appId,
+						versions: [
+							{
+								repositoryId: randomUUID(),
+								package: {
+									name: appId,
+									description,
+									version,
+									type: 'module',
+									peerDependencies: { 'nexus-terminal': '^' + hostVersion },
+									nexus: { kind: 'application', entry: { frontend: 'index.js' } },
+								},
+								distributions: [],
+							},
+						],
+					},
+				],
+			},
+		}),
+	);
+	const entry = '/@fs' + new URL('../fixtures/plugins/test/src/browser/index.ts', import.meta.url).pathname;
+	await page.route('**' + marketplaceFrontendBase + '/' + encodeURIComponent(appId) + '/*/index.js', (route) =>
+		route.fulfill({
+			contentType: 'text/javascript',
+			body: `
+				import { activate as start } from ${JSON.stringify(entry)};
+				export { deactivate } from ${JSON.stringify(entry)};
+				export function activate(context) {
+					function open() {
+						try { context.app.windows.open('counter'); }
+						catch (error) { document.documentElement.dataset.openError = error.code; }
+					}
+					window.addEventListener('nexus:test:open', open, { signal: context.signal });
+					start(context);
+				}
+			`,
+		}),
+	);
+	const disable: MarketplaceOperation = {
+		id: randomUUID(),
+		createdAt: new Date().toISOString(),
+		change: { action: 'set-enabled', pluginId: providerId, enabled: false, impactRevision: 'a'.repeat(64) },
+		state: 'running',
+		committed: true,
+	};
+	await page.route(`${installedPluginsPath}/${encodeURIComponent(providerId)}`, async (route) => {
+		const { enabled, observationId } = route.request().postDataJSON();
+		expect(enabled).toBe(true);
+		items = installed;
+		const operation: MarketplaceOperation = {
+			id: randomUUID(),
+			createdAt: new Date().toISOString(),
+			observationId,
+			change: { action: 'set-enabled', pluginId: providerId, enabled: true },
+			state: 'succeeded',
+			committed: true,
+		};
+		host.setOperations([operation]);
+		await route.fulfill({ status: 202, json: operation });
+	});
+	await page.goto('/');
+	const launcher = page.getByRole('button', { name: 'Counter', exact: true });
+	await launcher.click({ button: 'right' });
+	await page.getByRole('menuitem', { name: 'Pin to dock', exact: true }).click();
+	await launcher.click();
+	const counter = page.getByRole('region', { name: 'Counter', exact: true });
+	const windowId = (await counter.getAttribute('data-window-id'))!;
+	await counter.getByRole('button', { name: 'Increment', exact: true }).click();
+	await expect(counter.getByText('Count: 1')).toBeVisible();
+
+	items = installed.map((item) => (item.pluginId === providerId ? { ...item, enabled: false } : item));
+	host.setOperations([disable]);
+	await expect(counter.getByText('Foundation is disabled')).toBeVisible();
+	await expect(counter).toHaveAttribute('data-window-id', windowId);
+	await expect(counter.getByRole('button', { name: 'Increment', exact: true })).toHaveCount(0);
+	await expect(page.locator(`[data-tile^="${appId}:"]`)).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Switch to Counter', includeHidden: true })).toHaveCount(0);
+	host.setOperations([{ ...disable, state: 'succeeded' }]);
+
+	await page.evaluate(() => window.dispatchEvent(new Event('nexus:test:open')));
+	await expect(page.locator('html')).toHaveAttribute('data-open-error', 'PLUGIN_APPLICATION_UNAVAILABLE');
+	const management = page.getByRole('dialog', { name: 'Manage installed plugin', exact: true });
+	await expect(management.getByRole('heading', { name: 'Foundation', exact: true })).toBeVisible();
+	await management.getByRole('button', { name: 'Close application', exact: true }).press('Enter');
+	const market = page.getByRole('region', { name: 'Plugin Marketplace', exact: true });
+	await market.getByRole('searchbox').fill('');
+	const card = market.locator(`[data-marketplace-plugin="${appId}"] > article`);
+	await expect(card).toHaveAttribute('data-status', 'blocked');
+	await expect(card.getByText(description, { exact: true })).toBeVisible();
+	await expect(card.getByRole('status')).toHaveCount(0);
+	const recoverCard = card.getByRole('button', { name: 'Enable dependency for Counter', exact: true });
+	await expect(recoverCard).toBeVisible();
+	await card.getByRole('button', { name: 'Manage Counter', exact: true }).click();
+	const dependencies = management.getByRole('table', { name: 'Blocked dependencies', exact: true });
+	await expect(dependencies.getByRole('rowheader')).toHaveText(['Foundation']);
+	await expect(management.getByRole('switch', { name: 'Show on desktop', exact: true })).toBeDisabled();
+	await dependencies.getByRole('button', { name: 'Enable', exact: true }).click();
+	await expect(management.getByRole('heading', { name: 'Foundation', exact: true })).toBeVisible();
+	await expect(management.getByRole('switch', { name: 'Enable plugin', exact: true })).not.toBeChecked();
+	await management.getByRole('button', { name: 'Close application', exact: true }).press('Enter');
+	await expect(market.getByRole('searchbox')).toHaveValue('');
+	await expect(card.getByRole('button', { name: 'Manage Counter', exact: true })).toBeFocused();
+	await market.getByRole('button', { name: 'Close application', exact: true }).press('Enter');
+
+	await page.setViewportSize({ width: 390, height: 780 });
+	await expect(page.locator('.desktop-shell')).toHaveAttribute('data-profile', 'compact');
+	await expect(page.locator(`[data-tile^="${appId}:"]`)).toHaveCount(0);
+	await counter.getByRole('button', { name: 'Enable', exact: true }).click();
+	await expect(management.getByRole('heading', { name: 'Foundation', exact: true })).toBeVisible();
+	const enable = management.getByRole('switch', { name: 'Enable plugin', exact: true });
+	await expect(enable).not.toBeChecked();
+	await management.getByRole('button', { name: 'Close application', exact: true }).press('Enter');
+	await market.getByRole('searchbox').fill('Counter');
+	const enableRequest = page.waitForRequest(
+		(request) => request.method() === 'PATCH' && request.url().endsWith(encodeURIComponent(providerId)),
+	);
+	await recoverCard.click();
+	expect((await enableRequest).postDataJSON()).toMatchObject({ enabled: true });
+	await expect(management).toBeHidden();
+	await expect(card.getByRole('button', { name: 'Launch Counter', exact: true })).toBeVisible();
+	await market.getByRole('button', { name: 'Close application', exact: true }).press('Enter');
+	await expect(counter).toHaveAttribute('data-window-id', windowId);
+	await expect(counter.getByText('Count: 0')).toBeVisible();
+	await expect(page.locator(`[data-tile^="${appId}:"]`)).toHaveCount(2);
+	await page.locator('.dock-reveal').evaluate((button: HTMLElement) => button.click());
+	await expect(page.getByRole('button', { name: 'Switch to Counter', exact: true })).toBeVisible();
+
+	items = installed.filter((item) => item.pluginId !== providerId);
+	host.setOperations([
+		{
+			id: randomUUID(),
+			createdAt: new Date().toISOString(),
+			change: { action: 'uninstall', pluginId: providerId, data: 'keep', revision: 'a'.repeat(64) },
+			state: 'succeeded',
+			committed: true,
+		},
+	]);
+	await expect(counter.getByText('@example/foundation is missing')).toBeVisible();
+	await counter.getByRole('button', { name: 'Find plugin', exact: true }).click();
+	await expect(market.getByRole('button', { name: 'Discover', exact: true })).toHaveAttribute('aria-pressed', 'true');
+	await expect(market.getByRole('searchbox')).toHaveValue(providerId);
+	await market.getByRole('button', { name: 'Manage installed plugins', exact: true }).click();
+	await card.getByRole('button', { name: 'Find dependency for Counter', exact: true }).click();
+	await expect(market.getByRole('button', { name: 'Discover', exact: true })).toHaveAttribute('aria-pressed', 'true');
+	await expect(market.getByRole('searchbox')).toHaveValue(providerId);
+
+	items = items.map((item) =>
+		otherProviders.some(([id]) => id === item.pluginId) ? { ...item, enabled: false } : item,
+	);
+	host.setOperations(
+		otherProviders.map(([pluginId]) => ({
+			...disable,
+			id: randomUUID(),
+			change: { action: 'set-enabled', pluginId, enabled: false, impactRevision: 'a'.repeat(64) },
+			state: 'succeeded',
+		})),
+	);
+	await market.getByRole('button', { name: 'Manage installed plugins', exact: true }).click();
+	await card.getByRole('button', { name: 'Resolve dependencies for Counter', exact: true }).click();
+	await expect(dependencies.getByRole('rowheader')).toHaveText([
+		providerId,
+		...otherProviders.map(([, name]) => name),
+	]);
+	const scrollArea = dependencies.locator('..');
+	await expect(scrollArea).toBeFocused();
+	for (const width of [390, 320]) {
+		await page.setViewportSize({ width, height: 780 });
+		await expect.poll(() => scrollArea.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+		await expect
+			.poll(() => scrollArea.evaluate((element) => element.scrollHeight > element.clientHeight))
+			.toBe(true);
+		await expect(dependencies.getByRole('columnheader', { name: 'Status' })).toHaveCSS('text-align', 'center');
+		await expect(dependencies.getByRole('columnheader', { name: 'Action' })).toHaveCSS('text-align', 'center');
+		await expectMarketplaceOperationLayout(management, 2);
+	}
+	const lastDependency = dependencies.getByRole('row').filter({ hasText: 'Tunnel' });
+	await lastDependency.getByRole('button', { name: 'Enable', exact: true }).focus();
+	await expect.poll(() => scrollArea.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+	await dependencies.getByRole('button', { name: 'Find plugin', exact: true }).click();
+	await expect(management).toBeHidden();
+	await expect(market.getByRole('searchbox')).toHaveValue(providerId);
+});
+
 test('插件 Toast 使用当前语言，停用后撤销该实例的提示', async ({ page, host }) => {
 	const transitionWarnings: string[] = [];
 	page.on('console', (message) => {
@@ -616,6 +1139,27 @@ test('插件 Toast 使用当前语言，停用后撤销该实例的提示', asyn
 	expect(transitionWarnings).toEqual([]);
 });
 
+test('插件 Toast 在全屏窗口内可见并可关闭', async ({ page, host: _host }) => {
+	await page.goto('/?plugin-notices');
+	await page.bringToFront();
+	const widget = page.getByRole('region', { name: 'Counter Widget' });
+	const increment = widget.getByRole('button', { name: 'Increment' });
+	await increment.evaluate((button) => {
+		const target = button.parentElement!;
+		button.addEventListener('click', () => void target.requestFullscreen(), { once: true });
+	});
+	await increment.click();
+	const toast = page.locator(':fullscreen [data-ui="toast"]');
+	await expect(toast.getByText('Saved 1 item(s).')).toBeVisible();
+	await toast.locator('.ui-toast__close').click();
+	await expect(toast).toHaveCount(0);
+	await increment.click();
+	await expect(toast.getByText('Saved 2 item(s).')).toBeVisible();
+	await page.evaluate(() => document.exitFullscreen());
+	await expect(toast).toHaveCount(0);
+	await expect(page.locator('[data-ui="toast"]').getByText('Saved 2 item(s).')).toBeVisible();
+});
+
 test('已安装管理弹窗在桌面和窄屏使用对应的默认宽度', async ({ page, host: _host }) => {
 	await page.route(installedPluginsPath, (route) =>
 		route.fulfill({
@@ -626,6 +1170,7 @@ test('已安装管理弹窗在桌面和窄屏使用对应的默认宽度', async
 						version: '1.0.0',
 						kind: 'application',
 						hasBackend: false,
+						dependsOn: {},
 						source: { kind: 'local' },
 						enabled: true,
 						runtime: null,
@@ -659,13 +1204,21 @@ test('已安装管理弹窗在桌面和窄屏使用对应的默认宽度', async
 	}
 });
 
-test('桌面随窗口高度缩放，第五行磁贴无需滚动即可访问', async ({ page, host: _host }) => {
+test('桌面随窗口高度无损溢出分页，第五行磁贴无需滚动即可访问', async ({ page, host: _host }) => {
 	const saved = Object.fromEntries(
 		LayoutProfileSchema.options.map((profile) => [
 			profile,
 			{
-				pages: [{ id: 'home', tiles: [{ key: 'builtin:log', label: 'Logs', x: 0, y: 4, w: 1, h: 1 }] }],
-				hidden: ['builtin:marketplace', 'builtin:settings', 'builtin:backup'],
+				pages: [
+					{
+						id: 'home',
+						tiles: [
+							{ key: 'builtin:settings', label: 'Settings', x: 0, y: 0, w: 1, h: 1 },
+							{ key: 'builtin:log', label: 'Logs', x: 0, y: 4, w: 1, h: 1 },
+						],
+					},
+				],
+				hidden: ['builtin:marketplace', 'builtin:backup'],
 				current: 'home',
 			},
 		]),
@@ -674,18 +1227,21 @@ test('桌面随窗口高度缩放，第五行磁贴无需滚动即可访问', as
 	await page.setViewportSize({ width: 390, height: 340 });
 	await page.goto('/');
 	const canvas = page.locator('.desktop-canvas');
-	const tile = canvas.locator('[data-tile="builtin:log"] .application-tile');
-	await expect(tile).toHaveCount(1);
+	const logTile = canvas.locator('[data-tile="builtin:log"] .log-tile');
+	await expect.poll(() => canvas.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+	await expect(page.getByRole('status', { name: 'Page 1 of 2' })).toBeAttached();
+	await page.getByRole('button', { name: 'Page 2' }).click();
+	await expect(logTile).toBeInViewport({ ratio: 1 });
+
 	for (const [width, height] of [
-		[390, 340],
-		[1440, 550],
-		[720, 900],
+		[1440, 720],
+		[720, 760],
 		[2560, 900],
 		[390, 900],
 	]) {
 		await page.setViewportSize({ width, height });
 		await expect.poll(() => canvas.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
-		await expect(tile).toBeInViewport({ ratio: 1 });
+		await expect(logTile).toBeInViewport({ ratio: 1 });
 		await expect(canvas.locator('[data-tile="builtin:log"]')).toHaveAttribute('gs-y', '4');
 	}
 });
@@ -1542,6 +2098,7 @@ test('发现仅显示未安装的应用和扩展', async ({ page, host: _host })
 					...item,
 					version: '1.0.0',
 					hasBackend: false,
+					dependsOn: {},
 					source: { kind: 'local' },
 					runtime: null,
 					issue: null,
@@ -1639,6 +2196,7 @@ test('刷新显示可更新版本，确认版本变更后开始更新', async ({
 						version: installed,
 						kind: 'application',
 						hasBackend: false,
+						dependsOn: {},
 						displayName: 'Counter',
 						source: { ...target, version: installed },
 						enabled: true,
@@ -1705,7 +2263,7 @@ test('刷新显示可更新版本，确认版本变更后开始更新', async ({
 		.getByRole('article')
 		.filter({ has: page.getByRole('button', { name: 'Manage Counter', exact: true }) });
 	const update = card.getByRole('button', { name: `Update Counter to ${newVersion}` });
-	const open = card.getByRole('button', { name: 'Open Counter', exact: true });
+	const open = card.getByRole('button', { name: 'Launch Counter', exact: true });
 	const status = card.getByRole('status');
 	const description = card.locator('.installed-card__description');
 	const viewport = page.viewportSize()!;
@@ -1871,6 +2429,7 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 								version: manifest.version,
 								kind: manifest.nexus.kind,
 								hasBackend: false,
+								dependsOn: {},
 								source: {
 									kind: 'repository',
 									repositoryId: alternateId,
@@ -1931,9 +2490,40 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 	await market.getByRole('button', { name: '管理已安装插件', exact: true }).click();
 
 	const repositoriesSection = market.getByRole('region', { name: '插件仓库' });
-	await repositoriesSection.getByRole('textbox', { name: '仓库目录地址' }).fill('https://three.example/catalog.json');
-	await repositoriesSection.getByRole('button', { name: '添加仓库' }).click();
-	await expect(repositoriesSection.getByText('Third source')).toBeVisible();
+	await page.setViewportSize({ width: 320, height: 740 });
+	const repositoryURL = repositoriesSection.getByRole('textbox', { name: '仓库目录地址' });
+	const addRepository = repositoryURL.locator('..').getByRole('button', { name: '添加仓库', exact: true });
+	await repositoryURL.fill('https://three.example/catalog.json');
+	await expect(addRepository).toHaveText('');
+	await addRepository.click();
+	const thirdRepository = repositoriesSection.getByRole('listitem').filter({ hasText: 'Third source' });
+	await expect(thirdRepository).toBeVisible();
+	await expect(repositoryURL).toHaveValue('');
+	const repositoryLayout = await thirdRepository.evaluate((row) => {
+		const icon = row.querySelector('.ui-list-item__icon')!.getBoundingClientRect();
+		const content = row.querySelector('.ui-list-item__body')!.getBoundingClientRect();
+		const actions = row.querySelector('.ui-list-item__actions')!.getBoundingClientRect();
+		const buttons = [...row.querySelectorAll('button')].map((button) => {
+			const { top, width } = button.getBoundingClientRect();
+			return { top, width };
+		});
+		return {
+			startOffset: actions.left - icon.left,
+			endOffset: actions.right - content.right,
+			gap: actions.top - content.bottom,
+			buttons,
+		};
+	});
+	expect(repositoryLayout.startOffset).toBeCloseTo(0, 1);
+	expect(repositoryLayout.endOffset).toBeCloseTo(0, 1);
+	expect(repositoryLayout.gap).toBeGreaterThan(0);
+	expect(repositoryLayout.buttons).toHaveLength(3);
+	const [refresh, edit, remove] = repositoryLayout.buttons;
+	expect(refresh!.width).toBeCloseTo(edit!.width, 1);
+	expect(refresh!.width).toBeCloseTo(remove!.width, 1);
+	expect(refresh!.top).toBeCloseTo(remove!.top, 1);
+	await thirdRepository.getByRole('button', { name: '编辑 Third source' }).click();
+	await expect(page.getByRole('dialog', { name: '编辑仓库' })).toBeVisible();
 });
 
 test('插件详情转入已安装管理后，关闭对话框将焦点交给已安装卡片', async ({ page, host }) => {
@@ -1944,6 +2534,7 @@ test('插件详情转入已安装管理后，关闭对话框将焦点交给已�
 	const manifest = {
 		name: pluginId,
 		displayName: 'Remote Tools',
+		description: 'Manage remote files and processes.',
 		version,
 		type: 'module',
 		peerDependencies: { 'nexus-terminal': '^' + hostVersion },
@@ -1966,6 +2557,7 @@ test('插件详情转入已安装管理后，关闭对话框将焦点交给已�
 								displayName: manifest.displayName,
 								kind: 'application',
 								hasBackend: false,
+								dependsOn: {},
 								source: target,
 								enabled: true,
 								issue: null,
@@ -1981,6 +2573,7 @@ test('插件详情转入已安装管理后，关闭对话框将焦点交给已�
 	await page.getByRole('button', { name: 'View Remote Tools', exact: true }).press('Enter');
 	const details = page.getByRole('dialog', { name: 'Plugin details', exact: true });
 	await expect(details).toBeVisible();
+	await expect(details.getByText(manifest.description, { exact: true })).toBeVisible();
 	installed = true;
 	host.setOperations([
 		{
@@ -1995,6 +2588,7 @@ test('插件详情转入已安装管理后，关闭对话框将焦点交给已�
 	await details.getByRole('button', { name: 'Manage installed plugin', exact: true }).press('Enter');
 	const management = page.getByRole('dialog', { name: 'Manage installed plugin', exact: true });
 	await expect(management).toBeVisible();
+	await expect(management.getByText(manifest.description, { exact: true })).toHaveCount(0);
 	await management.getByRole('button', { name: 'Close application', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Manage Remote Tools', exact: true })).toBeFocused();
 });
@@ -2049,7 +2643,7 @@ test('日志在 1×1 和 3×3 格位均可从默认封面打开', async ({ page,
 			hidden: [],
 			current: 'home',
 		};
-		localStorage.setItem('nexus.desktop.pages', JSON.stringify({ compact: layout, wide: layout }));
+		localStorage.setItem('nexus.desktop.pages', JSON.stringify({ compact: layout, medium: layout, wide: layout }));
 	});
 
 	for (const size of [1, 3]) {
@@ -2089,7 +2683,7 @@ test('市场管理页展示内置应用，隐藏卡片后仍可打开和恢复�
 		await expect(card.getByText('v' + hostVersion, { exact: true })).toBeVisible();
 		await expect(card.getByText('App', { exact: true })).toHaveCount(0);
 		await expect(card.getByRole('switch')).toHaveCount(0);
-		const open = card.getByRole('button', { name: 'Open ' + name, exact: true });
+		const open = card.getByRole('button', { name: 'Launch ' + name, exact: true });
 		await expect(open).toBeVisible();
 	}
 
@@ -2104,7 +2698,7 @@ test('市场管理页展示内置应用，隐藏卡片后仍可打开和恢复�
 	await expect(tile).toHaveCount(0);
 	await details.getByRole('button', { name: 'Close application' }).click();
 	await expect(details).toHaveCount(0);
-	await market.getByRole('button', { name: 'Open Logs', exact: true }).click();
+	await market.getByRole('button', { name: 'Launch Logs', exact: true }).click();
 	const logs = page.getByRole('region', { name: 'Logs', exact: true });
 	await expect(logs).toBeVisible();
 	await logs.getByRole('button', { name: 'Close application' }).click();
@@ -2335,6 +2929,7 @@ test('已安装卡片按清单区分应用与扩展，启用意图独立于运�
 						kind: 'application',
 						icon: 'fingerprint',
 						hasBackend: false,
+						dependsOn: {},
 						source: { kind: 'local' },
 						enabled: appEnabled,
 						runtime: null,
@@ -2344,6 +2939,7 @@ test('已安装卡片按清单区分应用与扩展，启用意图独立于运�
 						...byId('@example/support'),
 						kind: 'extension',
 						hasBackend: true,
+						dependsOn: {},
 						source: { kind: 'local' },
 						enabled: true,
 						runtime: {
@@ -2379,16 +2975,15 @@ test('已安装卡片按清单区分应用与扩展，启用意图独立于运�
 	await expect(application.locator('[title="0.0.1-dev.1"]')).toHaveText('v0.0.1-dev.1');
 	await expect(application.getByRole('switch')).toHaveCount(0);
 	await expect(application.getByText('App', { exact: true })).toHaveCount(0);
-	await expect(application.getByRole('button', { name: 'Open Counter' })).toBeVisible();
+	await expect(application.getByRole('button', { name: 'Launch Counter' })).toBeVisible();
 	const extension = market.locator('article').filter({ has: page.getByRole('button', { name: 'Manage Support' }) });
-	const dependencyStatus = extension.getByRole('status');
-	await expect(dependencyStatus).toHaveText('Blocked');
-	await expect(dependencyStatus).toHaveAttribute('title', 'Dependency blocked');
+	await expect(extension).toHaveAttribute('data-status', 'blocked');
+	await expect(extension.getByRole('status')).toHaveCount(0);
 	const cardWidth = await application.evaluate((card: HTMLElement) => card.offsetWidth);
 	await expect.poll(() => extension.evaluate((card: HTMLElement) => card.offsetWidth)).toBe(cardWidth);
 	await expect(extension.getByRole('switch')).toHaveCount(0);
 	await expect(extension.getByText('Extension', { exact: true })).toHaveCount(0);
-	await expect(extension.getByRole('button', { name: 'Open Support' })).toHaveCount(0);
+	await expect(extension.getByRole('button', { name: 'Launch Support' })).toHaveCount(0);
 	await expect(extension.getByText('@example/support', { exact: true })).toHaveCount(0);
 	const manageSupport = extension.getByRole('button', { name: 'Manage Support', exact: true });
 	await expect(manageSupport).toBeVisible();
@@ -2423,8 +3018,8 @@ test('已安装卡片按清单区分应用与扩展，启用意图独立于运�
 		await expect(target.getByRole('heading', { name: 'Counter', exact: true })).toBeVisible();
 		await expect(target.locator('svg.lucide-fingerprint')).toBeVisible();
 		await expect(target.getByText('v0.0.1-dev.1', { exact: true })).toBeVisible();
-		await expect(details.locator('footer').getByRole('button')).toHaveText(['Reload', 'Uninstall']);
-		await expectMarketplaceOperationLayout(details, 2);
+		await expect(details.locator('footer').getByRole('button')).toHaveText(['Launch', 'Reload', 'Uninstall']);
+		await expectMarketplaceOperationLayout(details, 3);
 		await expect(enable).toBeChecked();
 		const reload = details.getByRole('button', { name: 'Reload', exact: true });
 		let submitted = false;
@@ -2514,8 +3109,9 @@ test('已安装卡片按清单区分应用与扩展，启用意图独立于运�
 		releaseImpact.resolve();
 	}
 
-	await expect(status).toHaveText('Not enabled');
-	await expect(application.getByRole('button', { name: 'Open Counter' })).toHaveCount(0);
+	await expect(application).toHaveAttribute('data-status', 'disabled');
+	await expect(status).toHaveCount(0);
+	await expect(application.getByRole('button', { name: 'Launch Counter' })).toHaveCount(0);
 	expect(await application.evaluate((card: HTMLElement) => card.offsetHeight)).toBe(initialCardHeight);
 
 	await expect(market.getByRole('heading', { name: 'Operations', exact: true })).toHaveCount(0);
@@ -2555,6 +3151,7 @@ test('卸载预览保持弹窗和页脚位置，取消后恢复键盘焦点', as
 						version,
 						kind: 'application',
 						hasBackend: false,
+						dependsOn: {},
 						source: { kind: 'local' },
 						enabled: true,
 						runtime: null,
@@ -2664,6 +3261,7 @@ test('市场按清单显示插件名称，停用及刷新后仍随语言变化',
 						version,
 						kind: 'application',
 						hasBackend: false,
+						dependsOn: {},
 						displayName: 'Package name',
 						localizedNames: { 'zh-CN': '清单名称' },
 						source: { kind: 'local' },
@@ -2708,7 +3306,7 @@ test('市场按清单显示插件名称，停用及刷新后仍随语言变化',
 
 	await page.getByRole('button', { name: '插件市场', exact: true }).click();
 	await market.getByRole('button', { name: '管理已安装插件', exact: true }).click();
-	await expect(card.getByRole('button', { name: '打开清单名称' })).toBeVisible();
+	await expect(card.getByRole('button', { name: '启动清单名称' })).toBeVisible();
 	await card.getByRole('button', { name: '管理清单名称', exact: true }).click();
 	const details = page.getByRole('dialog', { name: '管理已安装插件', exact: true });
 	const target = details.locator('.marketplace-operation-target');
@@ -2723,7 +3321,7 @@ test('市场按清单显示插件名称，停用及刷新后仍随语言变化',
 	await expect(packageName).toHaveCSS('white-space', 'nowrap');
 	await expect(packageName).toHaveCSS('text-overflow', 'ellipsis');
 	await expect(packageName).toHaveCSS('user-select', 'all');
-	await expectMarketplaceOperationLayout(details, 2);
+	await expectMarketplaceOperationLayout(details, 3);
 	await page.setViewportSize(viewport);
 	await details.getByRole('switch', { name: '启用插件', exact: true }).click();
 	await page
@@ -2734,13 +3332,15 @@ test('市场按清单显示插件名称，停用及刷新后仍随语言变化',
 	await expect(visibility).toBeDisabled();
 	await expect(visibility).not.toBeChecked();
 	await details.getByRole('button', { name: '关闭应用' }).press('Enter');
-	await expect(card.getByRole('status')).toHaveText('未启用');
-	await expect(card.getByRole('button', { name: '打开清单名称' })).toHaveCount(0);
+	await expect(card).toHaveAttribute('data-status', 'disabled');
+	await expect(card.getByRole('status')).toHaveCount(0);
+	await expect(card.getByRole('button', { name: '启动清单名称' })).toHaveCount(0);
 
 	await page.reload();
 	await page.getByRole('button', { name: '插件市场', exact: true }).click();
 	await market.getByRole('button', { name: '管理已安装插件', exact: true }).click();
-	await expect(card.getByRole('status')).toHaveText('未启用');
+	await expect(card).toHaveAttribute('data-status', 'disabled');
+	await expect(card.getByRole('status')).toHaveCount(0);
 	await card.getByRole('button', { name: '管理清单名称', exact: true }).click();
 	await expect(visibility).toBeDisabled();
 	await expect(visibility).not.toBeChecked();
@@ -2863,6 +3463,7 @@ for (const later of [false, true]) {
 									version,
 									kind: 'extension',
 									hasBackend: false,
+									dependsOn: {},
 									source: { kind: 'local' },
 									enabled: true,
 									runtime: null,
@@ -2873,6 +3474,7 @@ for (const later of [false, true]) {
 									version,
 									kind: 'application',
 									hasBackend: true,
+									dependsOn: { [dependency]: '^1.0.0' },
 									source: target,
 									enabled: true,
 									runtime,
@@ -3042,7 +3644,10 @@ for (const later of [false, true]) {
 				market.getByRole('region', { name: 'Repositories' }).getByText('Official', { exact: true }),
 			).toBeVisible();
 			await market.getByRole('searchbox').fill('');
-			await pendingCard.getByRole('button', { name: 'Configure Counter', exact: true }).click();
+			await expect(pendingCard.getByRole('button')).toHaveCount(1);
+			await pendingCard.getByRole('button', { name: 'Manage Counter', exact: true }).click();
+			const details = page.getByRole('dialog', { name: 'Manage installed plugin', exact: true });
+			await details.getByRole('button', { name: 'Configure', exact: true }).click();
 			await expect(configuration).toBeVisible();
 			return;
 		}
@@ -3067,6 +3672,8 @@ for (const later of [false, true]) {
 		host.setRuntime([runtime]);
 		await details.getByRole('button', { name: 'Close application' }).click();
 		await expect(card).toHaveAttribute('data-status', 'configuration');
-		await expect(card.getByRole('button', { name: 'Configure Counter', exact: true })).toBeVisible();
+		await expect(card.getByRole('button', { name: 'Launch Counter', exact: true })).toHaveCount(0);
+		await card.getByRole('button', { name: 'Manage Counter', exact: true }).click();
+		await expect(details.getByRole('button', { name: 'Configure', exact: true })).toBeVisible();
 	});
 }

@@ -4,7 +4,7 @@
 	import { useI18n } from 'vue-i18n';
 	import { DesktopTileCover, type DesktopTileProps } from '../../desktop/browser/desktop-api.js';
 
-	const { count } = defineProps<DesktopTileProps & { count?: number; loading: boolean }>();
+	const { size, count } = defineProps<DesktopTileProps & { count?: number; loading: boolean }>();
 	const { t, n } = useI18n({ useScope: 'global' });
 	const amount = computed(() => (count === undefined ? '—' : n(count)));
 </script>
@@ -19,7 +19,7 @@
 		:icon="Store"
 		:art="Store"
 		:aria-busy="loading"
-		color="var(--ui-app-rose)"
+		color="var(--_marketplace-tile-accent)"
 		@open="open"
 	>
 		<template #summary>
@@ -34,6 +34,7 @@
 
 <style scoped>
 	.marketplace-tile {
+		--_marketplace-tile-accent: light-dark(#a14e75, #b0678a);
 		--desktop-cover-text: var(--ui-marketplace-tile-text, light-dark(#634658, #e6dcee));
 		--desktop-cover-muted: var(--ui-marketplace-tile-muted, light-dark(#77566a, #b8a9c3));
 		--desktop-cover-art: var(--ui-marketplace-tile-art, light-dark(#a97a94, #b291c8));

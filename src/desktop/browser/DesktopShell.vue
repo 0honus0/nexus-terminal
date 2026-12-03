@@ -1,19 +1,15 @@
 <script setup lang="ts">
 	import type { WindowLauncher } from '../../window/browser/window-plugin-api.js';
 	import { ChevronLeft, ChevronRight, MoveDiagonal2, Package, Plus, X } from '@lucide/vue';
-	import { useWindowSize } from '@vueuse/core';
+	import { useResizeObserver, useWindowSize } from '@vueuse/core';
 	import { PaginationList, PaginationListItem, PaginationRoot } from 'reka-ui';
-	import { computed, onScopeDispose, ref, toValue, watch, type Component } from 'vue';
+	import { computed, onMounted, onScopeDispose, ref, toValue, watch, type Component } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import {
-		LayoutProfiles,
-		LayoutProfileSchema,
-		resolveLayoutProfile,
-		type LayoutProfile,
-	} from '../../layout/layout-api.js';
+	import { LayoutProfiles, LayoutProfileSchema, resolveLayoutProfile } from '../../layout/layout-api.js';
 	import type { LogApi } from '../../log/browser/log-api.js';
 	import { PluginView } from '../../plugin/browser/plugin-view-api.js';
 	import {
+		contributionPluginId,
 		resolveApplicationLabel,
 		type PluginComponentEntry,
 		type PluginContributionList,
@@ -28,8 +24,9 @@
 	} from '../../ui/browser/ui-components-api.js';
 	import { provideDismissLayers } from '../../ui/browser/ui-dismiss-layer-api.js';
 	import { useUiMotion } from '../../ui/browser/ui-motion-api.js';
-	import { WindowApi, WindowLayer } from '../../window/browser/window-api.js';
+	import { WindowApi, WindowLayer, type DesktopWindow } from '../../window/browser/window-api.js';
 	import type { DesktopApi, DesktopApplication, DesktopTile } from './desktop-api.js';
+	import { computeDesktopGridMetrics, paginateDesktopPages, type DesktopDisplayPage } from './desktop-grid-layout.js';
 	import DesktopGrid from './DesktopGrid.vue';
 	import DesktopTileCover from './DesktopTileCover.vue';
 	import DesktopDock from './DesktopDock.vue';
@@ -37,20 +34,26 @@
 	import { useDesktopNavigation } from './desktop-navigation.js';
 	import { useDesktopPreload } from './desktop-preload.js';
 
-	const { contributions, pluginIcons, log, builtins, desktop, escapeAction, windowLauncher } = defineProps<{
-		contributions: PluginContributionList;
-		pluginIcons: ReadonlyMap<string, Component>;
-		log: Pick<LogApi, 'report'>;
-		builtins: readonly DesktopApplication[];
-		desktop: DesktopApi;
-		escapeAction: 'minimize' | 'close';
-		windowLauncher: Pick<WindowLauncher, 'attach'>;
+	const { contributions, blockedPlugins, pluginIcons, log, builtins, desktop, escapeAction, windowLauncher } =
+		defineProps<{
+			contributions: PluginContributionList;
+			blockedPlugins: ReadonlySet<string>;
+			pluginIcons: ReadonlyMap<string, Component>;
+			log: Pick<LogApi, 'report'>;
+			builtins: readonly DesktopApplication[];
+			desktop: DesktopApi;
+			escapeAction: 'minimize' | 'close';
+			windowLauncher: Pick<WindowLauncher, 'attach'>;
+		}>();
+	const emit = defineEmits<{
+		blockedApplication: [pluginId: string, open: (key: string) => DesktopWindow | undefined];
 	}>();
 	const { t, n, locale } = useI18n({ useScope: 'global' });
-	const { width } = useWindowSize({ includeScrollbar: false });
+	const { width, height } = useWindowSize({ includeScrollbar: false });
 	const { play } = useUiMotion();
 	const profile = computed(() => resolveLayoutProfile(width.value));
-	const windows = new WindowApi(log);
+	const profileConfig = computed(() => LayoutProfiles[profile.value]);
+	const windows = new WindowApi(log, (pluginId) => blockedPlugins.has(pluginId));
 	const dismissLayers = provideDismissLayers();
 	useDesktopHistory(() => [
 		...windows.items.value
@@ -65,10 +68,25 @@
 	const editing = ref(false);
 	const adding = ref(false);
 	const gridFrame = ref<HTMLElement>();
+	const frameSize = ref({ width: 0, height: 0 });
+	const activeSlice = ref(0);
 	const grid = ref<InstanceType<typeof DesktopGrid>>();
 	const sizingKey = ref<string>();
+	onMounted(() => {
+		if (!gridFrame.value) return;
+		frameSize.value = { width: gridFrame.value.clientWidth, height: gridFrame.value.clientHeight };
+	});
+	useResizeObserver(gridFrame, ([entry]) => {
+		const nextWidth = Math.round(entry.contentRect.width);
+		const nextHeight = Math.round(entry.contentRect.height);
+		if (frameSize.value.width === nextWidth && frameSize.value.height === nextHeight) return;
+		frameSize.value = { width: nextWidth, height: nextHeight };
+	});
 	const plugins = computed(() =>
-		contributions.value.filter((entry): entry is PluginComponentEntry => 'component' in entry),
+		contributions.value.filter(
+			(entry): entry is PluginComponentEntry =>
+				'component' in entry && !blockedPlugins.has(entry.context.self.id),
+		),
 	);
 	const applications = computed(
 		() =>
@@ -88,6 +106,10 @@
 									icon: pluginIcons.get(plugin.context.self.id) ?? plugin.icon ?? Package,
 									multipleWindows: plugin.multipleWindows,
 									size: plugin.defaultWindowSize,
+									tileSize: plugin.defaultTileSize && {
+										w: plugin.defaultTileSize.columns,
+										h: plugin.defaultTileSize.rows,
+									},
 									scrollMode: plugin.scrollMode,
 									scrollbarGutter: plugin.scrollbarGutter,
 									plugin,
@@ -100,12 +122,39 @@
 		() => new Map(plugins.value.filter(({ kind }) => kind === 'widgets').map((entry) => [entry.key, entry])),
 	);
 	const page = computed(() => desktop.page(profile.value));
+	const pages = computed(() => desktop.get(profile.value).pages);
+	const availableWidth = computed(
+		() =>
+			frameSize.value.width ||
+			Math.max(0, Math.min(width.value, profileConfig.value.maxWidth) - profileConfig.value.paddingInline * 2),
+	);
+	const availableHeight = computed(() => frameSize.value.height || Math.max(0, height.value - 88));
+	const gridMetrics = computed(() =>
+		computeDesktopGridMetrics(profile.value, availableWidth.value, availableHeight.value, desktop.rows),
+	);
+	const gridCellHeight = computed(() => {
+		if (!editing.value || gridMetrics.value.visibleRows >= desktop.rows) return gridMetrics.value.cellHeight;
+		return Math.max(48, Math.min(gridMetrics.value.cellHeight, Math.floor(availableHeight.value / desktop.rows)));
+	});
+	const gridMargin = computed(() => {
+		if (!editing.value || gridMetrics.value.visibleRows >= desktop.rows) return gridMetrics.value.margin;
+		return Math.min(gridMetrics.value.margin, Math.max(2, Math.floor(gridCellHeight.value / 14)));
+	});
+	const displayPages = computed<readonly DesktopDisplayPage[]>(() =>
+		editing.value
+			? pages.value.map((item) => ({ key: item.id, pageId: item.id, sliceIndex: 0, page: item }))
+			: paginateDesktopPages(pages.value, profileConfig.value.columns, gridMetrics.value.visibleRows),
+	);
+	const currentDisplay = computed(() => {
+		const matches = displayPages.value.filter((item) => item.pageId === page.value.id);
+		return matches[Math.min(activeSlice.value, Math.max(0, matches.length - 1))] ?? displayPages.value[0]!;
+	});
+	const currentDisplayIndex = computed(() => Math.max(0, displayPages.value.indexOf(currentDisplay.value)));
 	const preloads = useDesktopPreload(
 		() => applications.value,
-		() => [...desktop.pins.value, ...page.value.tiles.map(({ key }) => key)],
+		() => [...desktop.pins.value, ...currentDisplay.value.page.tiles.map(({ key }) => key)],
 	);
-	const pages = computed(() => desktop.get(profile.value).pages);
-	const numberedPages = computed(() => profile.value === 'wide' || editing.value);
+	const numberedPages = computed(() => profile.value !== 'compact' || editing.value);
 	const sizingTile = computed(() => page.value.tiles.find((tile) => tile.key === sizingKey.value));
 	const sizeChoices = [
 		[1, 1],
@@ -118,30 +167,52 @@
 		[4, 2],
 		[4, 3],
 	] as const;
+	let turningPageId: string | undefined;
 	useDesktopNavigation(gridFrame, () => editing.value || !!windows.active.value, stepPage);
-	watch([profile, editing, () => page.value.id], () => (sizingKey.value = undefined));
+	watch([profile, editing], () => {
+		sizingKey.value = undefined;
+		activeSlice.value = 0;
+	});
+	watch(
+		() => page.value.id,
+		(id) => {
+			sizingKey.value = undefined;
+			if (turningPageId === id) {
+				turningPageId = undefined;
+				return;
+			}
+			activeSlice.value = 0;
+		},
+	);
 
-	const definitions = (target: LayoutProfile) => [
+	const definitions = () => [
 		...[...applications.value.values()].map((app) => ({
 			key: app.key,
 			label: app.label(),
-			w: target === 'compact' ? 1 : (app.tileSize?.w ?? 2),
+			w: app.tileSize?.w ?? 1,
 			h: app.tileSize?.h ?? 1,
 		})),
-		...[...widgets.value.values()].map((entry) => ({ key: entry.key, label: toValue(entry.label), w: 2, h: 1 })),
+		...[...widgets.value.values()].map((entry) => ({
+			key: entry.key,
+			label: toValue(entry.label),
+			w: entry.defaultTileSize?.columns ?? 1,
+			h: entry.defaultTileSize?.rows ?? 1,
+		})),
 	];
 
 	const addable = computed(() => {
 		const placed = new Set(pages.value.flatMap(({ tiles }) => tiles.map(({ key }) => key)));
-		return definitions(profile.value).filter(({ key }) => !placed.has(key));
+		return definitions().filter(({ key }) => !placed.has(key));
 	});
 	watch(
 		[applications, widgets],
 		() => {
-			for (const target of LayoutProfileSchema.options) desktop.ensure(target, definitions(target));
+			const tiles = definitions();
+			for (const target of LayoutProfileSchema.options) desktop.ensure(target, tiles);
 		},
 		{ immediate: true },
 	);
+	watch([() => blockedPlugins, contributions], () => windows.syncPluginViews());
 	const detachLauncher = windowLauncher.attach((key) => !!openApplication(key));
 	onScopeDispose(() => {
 		detachLauncher();
@@ -153,7 +224,7 @@
 	}
 
 	function toggleApplication(key: string, event?: MouseEvent): void {
-		const application = applications.value.get(key);
+		const application = applicationForLaunch(key);
 		if (!application) return;
 		preloads.opened(key);
 		const launcher = event?.currentTarget ?? document.activeElement;
@@ -161,10 +232,19 @@
 	}
 
 	function openApplication(key: string) {
-		const application = applications.value.get(key);
+		const application = applicationForLaunch(key);
 		if (!application || application.plugin?.lifetime.signal.aborted) return;
 		preloads.opened(key);
 		return windows.open(application);
+	}
+
+	function applicationForLaunch(key: string): DesktopApplication | undefined {
+		const pluginId = contributionPluginId(key);
+		if (pluginId && blockedPlugins.has(pluginId)) {
+			emit('blockedApplication', pluginId, openApplication);
+			return;
+		}
+		return applications.value.get(key);
 	}
 
 	function tileLabel(tile: DesktopTile): string {
@@ -195,10 +275,14 @@
 		}
 	}
 
-	function turn(id: string): void {
-		if (page.value.id === id) return;
-		const direction = pages.value.findIndex((item) => item.id === id) - pages.value.indexOf(page.value);
-		desktop.selectPage(profile.value, id);
+	function turnDisplay(target: DesktopDisplayPage): void {
+		if (currentDisplay.value.key === target.key) return;
+		const direction = displayPages.value.indexOf(target) - currentDisplayIndex.value;
+		if (page.value.id !== target.pageId) {
+			turningPageId = target.pageId;
+			desktop.selectPage(profile.value, target.pageId);
+		}
+		activeSlice.value = target.sliceIndex;
 		if (gridFrame.value)
 			play(
 				gridFrame.value,
@@ -211,22 +295,31 @@
 	}
 
 	function stepPage(offset: number): void {
-		const index = pages.value.indexOf(page.value);
-		const target = pages.value[(index + offset + pages.value.length) % pages.value.length];
-		if (target) turn(target.id);
+		const list = displayPages.value;
+		const target = list[(currentDisplayIndex.value + offset + list.length) % list.length];
+		if (target) turnDisplay(target);
 	}
 </script>
 
 <template>
-	<div class="desktop-shell" :data-profile="profile">
+	<div
+		class="desktop-shell"
+		:data-profile="profile"
+		:style="{
+			'--desktop-max-width': `${profileConfig.maxWidth}px`,
+			'--desktop-padding-inline': `${profileConfig.paddingInline}px`,
+		}"
+	>
 		<main class="desktop-main" :aria-label="t('desktop.title')">
 			<div ref="gridFrame" class="desktop-grid-frame">
 				<DesktopGrid
 					ref="grid"
-					:key="profile + ':' + page.id"
-					:page="page"
-					:columns="LayoutProfiles[profile].columns"
-					:rows="desktop.rows"
+					:key="profile + ':' + currentDisplay.key"
+					:page="currentDisplay.page"
+					:columns="profileConfig.columns"
+					:rows="editing ? desktop.rows : gridMetrics.visibleRows"
+					:cell-height="gridCellHeight"
+					:margin="gridMargin"
 					:editing="editing"
 					@layout="(tiles) => desktop.setTiles(profile, page.id, tiles)"
 				>
@@ -337,19 +430,19 @@
 				<PaginationRoot
 					class="desktop-pages"
 					:class="{ 'desktop-pages--dots': !numberedPages }"
-					:page="pages.indexOf(page) + 1"
-					:total="pages.length"
+					:page="currentDisplayIndex + 1"
+					:total="displayPages.length"
 					:items-per-page="1"
 					:sibling-count="numberedPages ? 1 : 2"
 					:show-edges="numberedPages"
 					:aria-label="t('desktop.pages')"
-					@update:page="(index) => turn(pages[index - 1]!.id)"
+					@update:page="(index) => turnDisplay(displayPages[index - 1]!)"
 				>
 					<button
-						v-if="profile === 'wide'"
+						v-if="profile !== 'compact'"
 						type="button"
 						:aria-label="t('desktop.previousPage')"
-						:disabled="pages.length === 1"
+						:disabled="displayPages.length === 1"
 						@click="stepPage(-1)"
 					>
 						<ChevronLeft :size="16" />
@@ -357,7 +450,7 @@
 					<PaginationList v-slot="{ items }" class="desktop-pages__list">
 						<template
 							v-for="(item, index) in items"
-							:key="item.type === 'page' ? pages[item.value - 1]!.id : 'ellipsis:' + index"
+							:key="item.type === 'page' ? displayPages[item.value - 1]!.key : 'ellipsis:' + index"
 						>
 							<div
 								v-if="item.type === 'page'"
@@ -373,7 +466,7 @@
 										'desktop-pages__dot--edge':
 											!numberedPages &&
 											((index === 0 && item.value > 1) ||
-												(index === items.length - 1 && item.value < pages.length)),
+												(index === items.length - 1 && item.value < displayPages.length)),
 									}"
 								>
 									<span>{{ numberedPages ? n(item.value) : '' }}</span>
@@ -384,7 +477,7 @@
 									type="button"
 									:aria-label="t('desktop.removePage', { page: item.value })"
 									:disabled="pages.length === 1"
-									@click="desktop.removePage(profile, pages[item.value - 1]!.id)"
+									@click="desktop.removePage(profile, displayPages[item.value - 1]!.pageId)"
 								>
 									<span><X :size="11" /></span>
 								</button>
@@ -393,10 +486,10 @@
 						</template>
 					</PaginationList>
 					<button
-						v-if="profile === 'wide'"
+						v-if="profile !== 'compact'"
 						type="button"
 						:aria-label="t('desktop.nextPage')"
-						:disabled="pages.length === 1"
+						:disabled="displayPages.length === 1"
 						@click="stepPage(1)"
 					>
 						<ChevronRight :size="16" />
@@ -412,14 +505,19 @@
 					<span
 						class="desktop-pages__summary"
 						role="status"
-						:aria-label="t('desktop.pageStatus', { page: pages.indexOf(page) + 1, total: pages.length })"
+						:aria-label="
+							t('desktop.pageStatus', { page: currentDisplayIndex + 1, total: displayPages.length })
+						"
 					>
-						{{ n(pages.indexOf(page) + 1) }} / {{ n(pages.length) }}
+						{{ n(currentDisplayIndex + 1) }} / {{ n(displayPages.length) }}
 					</span>
 				</PaginationRoot>
 			</footer>
 		</main>
 		<WindowLayer :windows="windows" :log="log" :escape-action="escapeAction">
+			<template #blocked="{ application }">
+				<slot name="blocked-window" :application="application" :open-application="openApplication" />
+			</template>
 			<template #default="{ application, minimized }"
 				><slot
 					name="window"
@@ -503,17 +601,20 @@
 	.desktop-main {
 		display: flex;
 		flex-direction: column;
-		max-width: 1440px;
+		max-width: var(--desktop-max-width, 1400px);
 		height: 100%;
 		min-height: 0;
 		margin: auto;
-		padding: max(32px, env(safe-area-inset-top)) max(32px, env(safe-area-inset-right)) env(safe-area-inset-bottom)
-			max(32px, env(safe-area-inset-left));
+		padding: max(28px, env(safe-area-inset-top))
+			max(var(--desktop-padding-inline, 32px), env(safe-area-inset-right)) env(safe-area-inset-bottom)
+			max(var(--desktop-padding-inline, 32px), env(safe-area-inset-left));
 	}
-	@media (max-width: 699px) {
-		.desktop-main {
-			padding: max(24px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
-				env(safe-area-inset-bottom) max(20px, env(safe-area-inset-left));
+	.desktop-shell[data-profile='compact'] .desktop-main {
+		padding-block-start: max(20px, env(safe-area-inset-top));
+	}
+	@media (max-width: 359px) {
+		.desktop-shell[data-profile='compact'] .desktop-main {
+			padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
 		}
 	}
 	.desktop-grid-frame {

@@ -39,6 +39,10 @@ export { default as MarketplaceApp } from './MarketplaceApp.vue';
 
 export { default as MarketplaceTile } from './MarketplaceTile.vue';
 
+export { marketplaceDependencyBlocks } from './marketplace-dependencies.js';
+
+export { marketplaceInstalledName } from './marketplace-presentation.js';
+
 const base = `/api/plugins/${encodeURIComponent(MarketplacePluginId)}`;
 
 type UninstallPlan = z.infer<typeof MarketplaceUninstallPlanSchema>;

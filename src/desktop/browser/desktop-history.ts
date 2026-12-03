@@ -5,7 +5,7 @@ import { LayoutProfiles } from '../../layout/layout-api.js';
 import type { DismissLayer } from '../../ui/browser/ui-dismiss-layer-api.js';
 
 export function useDesktopHistory(layers: () => readonly DismissLayer[]): void {
-	const compactTouch = useMediaQuery(`(width < ${LayoutProfiles.wide.minWidth}px) and (pointer: coarse)`);
+	const compactTouch = useMediaQuery(`(width < ${LayoutProfiles.medium.minWidth}px) and (pointer: coarse)`);
 	const session = uuid();
 	const initial = history.state;
 	// The previous desktop session may have left entries in place when the user reloaded.

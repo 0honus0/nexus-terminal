@@ -1,8 +1,8 @@
 <script setup lang="ts">
 	import { version as hostVersion } from '../../../package.json';
 	import type { WindowLauncher } from '../../window/browser/window-plugin-api.js';
-	import { Archive, Logs, Settings, Store } from '@lucide/vue';
-	import { computed, onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue';
+	import { Archive, Logs, Puzzle, Settings, Store } from '@lucide/vue';
+	import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import type { StateClient } from '../../state/browser/state-api.js';
 	import { BackupApi, BackupApp, BackupTile } from '../../backup/browser/backup-api.js';
@@ -13,9 +13,12 @@
 		MarketplaceApp,
 		MarketplaceDesktopApi,
 		MarketplaceTile,
+		marketplaceDependencyBlocks,
+		marketplaceInstalledName,
 	} from '../../marketplace/browser/marketplace-desktop-api.js';
 	import type { MarketplacePlugin } from '../../marketplace/marketplace-types.js';
 	import {
+		contributionPluginId,
 		resolveApplicationLabel,
 		resolvePluginIcon,
 		type PluginContributionList,
@@ -25,6 +28,7 @@
 	import type { SettingsPreferencesApi } from '../../settings/browser/settings-preferences-api.js';
 	import { WindowTitlebarHeights } from '../../settings/settings-types.js';
 	import type { AuthApi } from '../../auth/browser/auth-api.js';
+	import { UiButton, UiEmptyState } from '../../ui/browser/ui-components-api.js';
 
 	const { contributions, log, signingOut, state, pluginRuntime, pluginsReady, preferences, auth, windowLauncher } =
 		defineProps<{
@@ -56,7 +60,6 @@
 			scrollMode: 'window',
 			scrollbarGutter: 'stable',
 			color: 'var(--ui-app-rose)',
-			tileSize: { w: 2, h: 1 },
 		},
 		{
 			key: 'builtin:settings',
@@ -66,8 +69,7 @@
 			description: () => t('settingsDescription'),
 
 			icon: Settings,
-			color: 'var(--ui-app-blue)',
-			tileSize: { w: 2, h: 1 },
+			color: 'var(--ui-app-slate)',
 		},
 		{
 			key: 'builtin:log',
@@ -77,8 +79,7 @@
 			description: () => t('logViewer.description'),
 
 			icon: Logs,
-			color: 'var(--ui-app-rose)',
-			tileSize: { w: 1, h: 1 },
+			color: 'var(--ui-app-cyan)',
 		},
 		{
 			key: 'builtin:backup',
@@ -88,8 +89,7 @@
 			description: () => t('backup.description'),
 
 			icon: Archive,
-			color: 'var(--ui-app-steel)',
-			tileSize: { w: 2, h: 1 },
+			color: 'var(--ui-app-amber)',
 
 			get size() {
 				return { width: 680, height: 528 + WindowTitlebarHeights[settings.value.windowTitlebarSize] };
@@ -109,7 +109,14 @@
 
 	const request = new AbortController();
 	const marketplace = new MarketplaceDesktopApi(request.signal, log);
+	const marketplaceWindow = ref<InstanceType<typeof MarketplaceApp>>();
 	const installed = shallowRef<readonly MarketplacePlugin[]>();
+	const installedById = computed(
+		() => installed.value && new Map(installed.value.map((item) => [item.pluginId, item])),
+	);
+	const dependencyBlocks = computed(() => marketplaceDependencyBlocks(installedById.value ?? new Map()));
+	const blockedPlugins = computed(() => new Set(dependencyBlocks.value.keys()));
+	const contributedPluginIds = computed(() => new Set(contributions.value.map(({ context }) => context.self.id)));
 	const pluginIcons = computed(
 		() =>
 			new Map(
@@ -131,6 +138,10 @@
 							label: resolveApplicationLabel(entry.label, locale.value),
 							icon: pluginIcons.value.get(entry.context.self.id) ?? entry.icon,
 							visible: desktop.isTileVisible(entry.key),
+							tileSize: entry.defaultTileSize && {
+								w: entry.defaultTileSize.columns,
+								h: entry.defaultTileSize.rows,
+							},
 							readiness: entry.context.self.readiness.value,
 						},
 					]
@@ -145,7 +156,23 @@
 			return;
 		}
 		const application = marketplaceApplications.value.find((item) => item.key === key);
-		if (application) desktop.setTileVisible(key, application.label, visible);
+		if (application && !blockedPlugins.value.has(application.pluginId))
+			desktop.setTileVisible(key, application.label, visible, application.tileSize);
+	}
+
+	function dependencyMessage(pluginId: string): string {
+		const block = dependencyBlocks.value.get(pluginId)?.[0];
+		if (!block) return t('marketplace.status.blocked');
+		const dependency = installedById.value?.get(block.pluginId);
+		const name = dependency ? marketplaceInstalledName(dependency, locale.value) : block.pluginId;
+		return t('marketplace.dependency.' + block.reason, { name });
+	}
+
+	async function recoverDependency(pluginId: string, open: (key: string) => unknown): Promise<void> {
+		if (!dependencyBlocks.value.has(pluginId) || !open('builtin:marketplace')) return;
+		await nextTick();
+		const block = dependencyBlocks.value.get(pluginId)?.[0];
+		if (block) marketplaceWindow.value?.openDependency(block.pluginId);
 	}
 
 	const loading = ref(false);
@@ -161,6 +188,26 @@
 		},
 		{ flush: 'post' },
 	);
+	watch([ready, installedById], ([isReady, records]) => {
+		if (!isReady || !records) return;
+		const contributing = contributedPluginIds.value;
+		const blocked = blockedPlugins.value;
+		desktop.pruneTiles((key) => {
+			const pluginId = contributionPluginId(key);
+			if (pluginId === undefined) return;
+			if (blocked.has(pluginId)) return 'disabled';
+			if (contributing.has(pluginId)) return;
+			const record = records.get(pluginId);
+			if (!record) return 'uninstalled';
+			if (!record.enabled) return 'disabled';
+		});
+	});
+	watch(contributedPluginIds, (current, previous) => {
+		const records = installedById.value;
+		// 清单可以先于前端撤销到达。撤销后再读取一次，确认当前的安装状态。
+		if (ready.value && records && [...previous].some((id) => !current.has(id) && records.get(id)?.enabled !== true))
+			void refreshMarketplace();
+	});
 	onScopeDispose(() => request.abort());
 	watch(
 		() => state,
@@ -170,12 +217,15 @@
 		{ immediate: true },
 	);
 	watch(marketplace.operations, (operations, previous) => {
+		const previousById = new Map(previous.map((operation) => [operation.id, operation]));
 		if (
-			operations.some(
-				(next) =>
-					(next.state === 'succeeded' || next.state === 'failed') &&
-					!previous.some((old) => old.id === next.id && old.state === next.state),
-			)
+			operations.some(({ id, state, change, committed }) => {
+				const prior = previousById.get(id);
+				if ((state === 'succeeded' || state === 'failed') && prior?.state !== state) return true;
+				return (
+					committed && !prior?.committed && (change.action === 'set-enabled' || change.action === 'uninstall')
+				);
+			})
 		)
 			void refreshMarketplace();
 	});
@@ -216,10 +266,12 @@
 		:desktop="desktop"
 		:builtins="builtins"
 		:contributions="contributions"
+		:blocked-plugins="blockedPlugins"
 		:plugin-icons="pluginIcons"
 		:log="log"
 		:escape-action="settings.escapeAction"
 		:window-launcher="windowLauncher"
+		@blocked-application="recoverDependency"
 		:style="{ '--ui-window-titlebar-height': WindowTitlebarHeights[settings.windowTitlebarSize] + 'px' }"
 	>
 		<template #tile="{ application, size, open }">
@@ -240,6 +292,28 @@
 			<BackupTile v-else-if="application.key === 'builtin:backup'" :size="size" :open="open" />
 		</template>
 
+		<template #blocked-window="{ application, openApplication }">
+			<UiEmptyState
+				v-if="application.plugin"
+				class="dependency-blocked-window"
+				:icon="Puzzle"
+				:title="dependencyMessage(application.plugin.context.self.id)"
+			>
+				<UiButton
+					appearance="soft"
+					tone="primary"
+					@click="recoverDependency(application.plugin!.context.self.id, openApplication)"
+				>
+					{{
+						t(
+							'marketplace.dependency.action.' +
+								(dependencyBlocks.get(application.plugin.context.self.id)?.[0]?.reason ?? 'disabled'),
+						)
+					}}
+				</UiButton>
+			</UiEmptyState>
+		</template>
+
 		<template #window="{ application, minimized, openApplication }">
 			<LogApp v-if="application.key === 'builtin:log'" :history="log.history" :minimized="minimized" />
 			<SettingsApp
@@ -255,13 +329,15 @@
 			<BackupApp v-else-if="application.key === 'builtin:backup'" :api="backup" :log="log" :state="state" />
 			<MarketplaceApp
 				v-else-if="application.key === 'builtin:marketplace'"
+				ref="marketplaceWindow"
 				:installed="installed"
+				:dependency-blocks="dependencyBlocks"
 				:loading="loading"
 				:api="marketplace"
 				:applications="marketplaceApplications"
 				:plugin-runtime="pluginRuntime"
 				:builtins="marketplaceBuiltins"
-				:open-configuration-application="(key) => openApplication(key)?.view?.signal"
+				:open-configuration-application="(key) => openApplication(key)?.pluginView?.scope.signal"
 				@open-application="openApplication"
 				@show-application="showApplication"
 				:minimized="minimized"
@@ -271,3 +347,12 @@
 		</template>
 	</DesktopShell>
 </template>
+
+<style scoped>
+	.dependency-blocked-window {
+		min-block-size: 100%;
+	}
+	.dependency-blocked-window :deep(h3) {
+		overflow-wrap: anywhere;
+	}
+</style>

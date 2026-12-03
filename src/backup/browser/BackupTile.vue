@@ -30,11 +30,11 @@
 
 <style scoped>
 	.backup-tile {
-		--_backup-tile-accent: light-dark(#a16c5d, #ae7b6c);
-		--desktop-cover-text: var(--ui-backup-tile-text, light-dark(#603f39, #f3e0d9));
-		--desktop-cover-muted: var(--ui-backup-tile-text, light-dark(#76594e, #cbb0a5));
-		--desktop-cover-art: var(--ui-backup-tile-art, light-dark(#ab7d6e, #c58f7f));
-		--desktop-cover-background: var(--ui-backup-tile-background, light-dark(#f1e1db, #402f2d));
+		--_backup-tile-accent: light-dark(#8f6848, #9e7759);
+		--desktop-cover-text: var(--ui-backup-tile-text, light-dark(#4c3b2c, #f0e6dc));
+		--desktop-cover-muted: var(--ui-backup-tile-muted, light-dark(#6e5846, #c4b1a0));
+		--desktop-cover-art: var(--ui-backup-tile-art, light-dark(#a88b73, #b4977f));
+		--desktop-cover-background: var(--ui-backup-tile-background, light-dark(#f0e7dd, #332b24));
 	}
 	.backup-tile :deep(.desktop-cover__summary) {
 		padding: 0;

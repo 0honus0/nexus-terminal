@@ -64,6 +64,7 @@ export const MarketplacePluginSchema = z.strictObject({
 	version: z.string().min(1),
 	kind: PluginKindSchema.nullable(),
 	hasBackend: z.boolean().nullable(),
+	dependsOn: PluginManifestSchema.shape.nexus.shape.dependsOn.unwrap(),
 	icon: PluginIconSchema.optional(),
 	displayName: PluginDisplayNameSchema.optional(),
 	localizedNames: z.record(z.string(), PluginDisplayNameSchema).optional(),
@@ -74,6 +75,11 @@ export const MarketplacePluginSchema = z.strictObject({
 });
 
 export type MarketplacePlugin = z.infer<typeof MarketplacePluginSchema>;
+
+export interface MarketplaceDependencyBlock {
+	readonly pluginId: string;
+	readonly reason: 'disabled' | 'missing';
+}
 
 export const MarketplaceSetEnabledInputSchema = z.strictObject({
 	pluginId: z.string().min(1).max(214),

@@ -29,3 +29,18 @@ pnpm start:frontend
 ```
 
 两仓使用同一套 Prettier 和 ESLint 规则。运行 `pnpm check` 进行类型和格式检查，修改公共规则后用 `pnpm pack:format` 更新插件仓的工具包。
+
+### 本地目录插件
+
+测试 Node 插件时，先构建插件，再通过 `PLUGIN_DIRECTORIES` 启动后端。该变量是插件目录的 JSON 数组。目录可用绝对路径或相对于后端工作目录的路径，目录中的 `package.json` 声明 `nexus.entry.backend`。
+
+```sh
+pnpm --dir ../nexus-plugin/plugins/passkey build
+DATA_DIRECTORY=.data/passkey-dev \
+  PLUGIN_DIRECTORIES='["../nexus-plugin/plugins/passkey"]' \
+  pnpm start:backend
+```
+
+示例使用独立数据目录和默认端口 `9999`。后端接口、状态和插件间依赖可直接用开发目录验证。把待测插件及所需依赖的目录一并传入，改动后重新构建并重启后端。
+
+验证桌面应用或登录界面时，将本地构建产物打成插件包，通过本地测试仓库在市场安装。宿主根据安装记录发布浏览器入口。

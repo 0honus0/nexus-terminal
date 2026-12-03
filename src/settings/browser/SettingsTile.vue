@@ -39,25 +39,25 @@
 
 <style scoped>
 	.settings-tile {
-		--_settings-tile-accent: light-dark(#92695e, #a7776a);
-		--desktop-cover-text: var(--ui-settings-tile-text, light-dark(#504240, #eee0da));
-		--desktop-cover-muted: var(--ui-settings-tile-muted, light-dark(#6c5852, #c2a9a0));
-		--desktop-cover-art: var(--ui-settings-tile-art, light-dark(#9d7b6e, #b98e82));
-		--desktop-cover-background: var(--ui-settings-tile-background, light-dark(#ece3de, #37302f));
+		--_settings-tile-accent: light-dark(#4f5a66, #778491);
+		--desktop-cover-text: var(--ui-settings-tile-text, light-dark(#2b343d, #e8ebf0));
+		--desktop-cover-muted: var(--ui-settings-tile-muted, light-dark(#505b67, #b3bdc8));
+		--desktop-cover-art: var(--ui-settings-tile-art, light-dark(#798491, #8a97a5));
+		--desktop-cover-background: var(--ui-settings-tile-background, light-dark(#e6e8eb, #292e34));
 	}
 	.settings-tile[data-theme='system'] {
 		--desktop-cover-text: var(
 			--ui-settings-system-text,
-			var(--ui-settings-tile-text, light-dark(#534444, #eee1dc))
+			var(--ui-settings-tile-text, light-dark(#2b343d, #e8ebf0))
 		);
 		--desktop-cover-muted: var(
 			--ui-settings-system-muted,
-			var(--ui-settings-tile-muted, light-dark(#715e54, #c4aea5))
+			var(--ui-settings-tile-muted, light-dark(#505b67, #b3bdc8))
 		);
-		--desktop-cover-art: var(--ui-settings-system-art, var(--ui-settings-tile-art, light-dark(#a18074, #bb9387)));
+		--desktop-cover-art: var(--ui-settings-system-art, var(--ui-settings-tile-art, light-dark(#7c8690, #8996a2)));
 		--desktop-cover-background: var(
 			--ui-settings-system-background,
-			var(--ui-settings-tile-background, light-dark(#eee6e0, #39312e))
+			var(--ui-settings-tile-background, light-dark(#e9ebed, #2d3238))
 		);
 	}
 	.settings-tile :deep(.desktop-cover__summary) {

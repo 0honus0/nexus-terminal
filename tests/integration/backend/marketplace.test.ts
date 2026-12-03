@@ -453,6 +453,7 @@ test('安装记录持久化，市场列表和启停需要登录', { timeout: 100
 			version: '1.0.0',
 			kind: 'extension',
 			hasBackend: true,
+			dependsOn: {},
 			displayName: 'Managed plugin',
 			icon: 'wrench',
 			localizedNames: { 'zh-CN': '受管理插件' },
