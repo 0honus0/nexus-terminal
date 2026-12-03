@@ -969,7 +969,8 @@ test('必需依赖停用后统一暂停打开入口，原窗口可定位依赖�
 	await expect(recoverCard).toBeVisible();
 	await card.getByRole('button', { name: 'Manage Counter', exact: true }).click();
 	const dependencies = management.getByRole('table', { name: 'Blocked dependencies', exact: true });
-	await expect(dependencies.getByRole('rowheader')).toHaveText(['Foundation']);
+	await expect(dependencies.getByRole('columnheader', { name: 'Package name' })).toBeVisible();
+	await expect(dependencies.getByRole('rowheader')).toHaveText([providerId]);
 	await expect(management.getByRole('switch', { name: 'Show on desktop', exact: true })).toBeDisabled();
 	await dependencies.getByRole('button', { name: 'Enable', exact: true }).click();
 	await expect(management.getByRole('heading', { name: 'Foundation', exact: true })).toBeVisible();
@@ -994,7 +995,7 @@ test('必需依赖停用后统一暂停打开入口，原窗口可定位依赖�
 	await recoverCard.click();
 	expect((await enableRequest).postDataJSON()).toMatchObject({ enabled: true });
 	await expect(management).toBeHidden();
-	await expect(card.getByRole('button', { name: 'Launch Counter', exact: true })).toBeVisible();
+	await expect(card.getByRole('button', { name: 'Open Counter', exact: true })).toBeVisible();
 	await market.getByRole('button', { name: 'Close application', exact: true }).press('Enter');
 	await expect(counter).toHaveAttribute('data-window-id', windowId);
 	await expect(counter.getByText('Count: 0')).toBeVisible();
@@ -1034,10 +1035,7 @@ test('必需依赖停用后统一暂停打开入口，原窗口可定位依赖�
 	);
 	await market.getByRole('button', { name: 'Manage installed plugins', exact: true }).click();
 	await card.getByRole('button', { name: 'Resolve dependencies for Counter', exact: true }).click();
-	await expect(dependencies.getByRole('rowheader')).toHaveText([
-		providerId,
-		...otherProviders.map(([, name]) => name),
-	]);
+	await expect(dependencies.getByRole('rowheader')).toHaveText([providerId, ...otherProviders.map(([id]) => id)]);
 	const scrollArea = dependencies.locator('..');
 	await expect(scrollArea).toBeFocused();
 	for (const width of [390, 320]) {
@@ -1050,7 +1048,7 @@ test('必需依赖停用后统一暂停打开入口，原窗口可定位依赖�
 		await expect(dependencies.getByRole('columnheader', { name: 'Action' })).toHaveCSS('text-align', 'center');
 		await expectMarketplaceOperationLayout(management, 2);
 	}
-	const lastDependency = dependencies.getByRole('row').filter({ hasText: 'Tunnel' });
+	const lastDependency = dependencies.getByRole('row').filter({ hasText: '@example/tunnel' });
 	await lastDependency.getByRole('button', { name: 'Enable', exact: true }).focus();
 	await expect.poll(() => scrollArea.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
 	await dependencies.getByRole('button', { name: 'Find plugin', exact: true }).click();
@@ -2263,7 +2261,7 @@ test('刷新显示可更新版本，确认版本变更后开始更新', async ({
 		.getByRole('article')
 		.filter({ has: page.getByRole('button', { name: 'Manage Counter', exact: true }) });
 	const update = card.getByRole('button', { name: `Update Counter to ${newVersion}` });
-	const open = card.getByRole('button', { name: 'Launch Counter', exact: true });
+	const open = card.getByRole('button', { name: 'Open Counter', exact: true });
 	const status = card.getByRole('status');
 	const description = card.locator('.installed-card__description');
 	const viewport = page.viewportSize()!;
@@ -2282,6 +2280,7 @@ test('刷新显示可更新版本，确认版本变更后开始更新', async ({
 	for (const width of widths) {
 		await page.setViewportSize({ width, height: viewport.height });
 		await expect(update).toBeVisible();
+		await expect.poll(() => version.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
 		await expect(open).toHaveCSS('width', await manage.evaluate((button) => getComputedStyle(button).width));
 	}
 	await page.setViewportSize(viewport);
@@ -2683,7 +2682,7 @@ test('市场管理页展示内置应用，隐藏卡片后仍可打开和恢复�
 		await expect(card.getByText('v' + hostVersion, { exact: true })).toBeVisible();
 		await expect(card.getByText('App', { exact: true })).toHaveCount(0);
 		await expect(card.getByRole('switch')).toHaveCount(0);
-		const open = card.getByRole('button', { name: 'Launch ' + name, exact: true });
+		const open = card.getByRole('button', { name: 'Open ' + name, exact: true });
 		await expect(open).toBeVisible();
 	}
 
@@ -2692,13 +2691,14 @@ test('市场管理页展示内置应用，隐藏卡片后仍可打开和恢复�
 	await market.getByRole('button', { name: 'Manage Logs' }).click();
 	const details = page.getByRole('dialog', { name: 'Logs' });
 	await expect(details.getByRole('button', { name: 'Uninstall' })).toHaveCount(0);
+	await expect(details.getByRole('button', { name: 'Open', exact: true })).toHaveCount(0);
 	await expect(details.getByText('Version ' + hostVersion, { exact: true })).toHaveCSS('font-size', '12px');
 	await expect(details.getByText('Frontend activity in this browser session', { exact: true })).toBeVisible();
 	await details.getByRole('switch', { name: 'Show on desktop' }).click();
 	await expect(tile).toHaveCount(0);
 	await details.getByRole('button', { name: 'Close application' }).click();
 	await expect(details).toHaveCount(0);
-	await market.getByRole('button', { name: 'Launch Logs', exact: true }).click();
+	await market.getByRole('button', { name: 'Open Logs', exact: true }).click();
 	const logs = page.getByRole('region', { name: 'Logs', exact: true });
 	await expect(logs).toBeVisible();
 	await logs.getByRole('button', { name: 'Close application' }).click();
@@ -2975,7 +2975,7 @@ test('已安装卡片按清单区分应用与扩展，启用意图独立于运�
 	await expect(application.locator('[title="0.0.1-dev.1"]')).toHaveText('v0.0.1-dev.1');
 	await expect(application.getByRole('switch')).toHaveCount(0);
 	await expect(application.getByText('App', { exact: true })).toHaveCount(0);
-	await expect(application.getByRole('button', { name: 'Launch Counter' })).toBeVisible();
+	await expect(application.getByRole('button', { name: 'Open Counter' })).toBeVisible();
 	const extension = market.locator('article').filter({ has: page.getByRole('button', { name: 'Manage Support' }) });
 	await expect(extension).toHaveAttribute('data-status', 'blocked');
 	await expect(extension.getByRole('status')).toHaveCount(0);
@@ -2983,7 +2983,7 @@ test('已安装卡片按清单区分应用与扩展，启用意图独立于运�
 	await expect.poll(() => extension.evaluate((card: HTMLElement) => card.offsetWidth)).toBe(cardWidth);
 	await expect(extension.getByRole('switch')).toHaveCount(0);
 	await expect(extension.getByText('Extension', { exact: true })).toHaveCount(0);
-	await expect(extension.getByRole('button', { name: 'Launch Support' })).toHaveCount(0);
+	await expect(extension.getByRole('button', { name: 'Open Support' })).toHaveCount(0);
 	await expect(extension.getByText('@example/support', { exact: true })).toHaveCount(0);
 	const manageSupport = extension.getByRole('button', { name: 'Manage Support', exact: true });
 	await expect(manageSupport).toBeVisible();
@@ -3018,8 +3018,8 @@ test('已安装卡片按清单区分应用与扩展，启用意图独立于运�
 		await expect(target.getByRole('heading', { name: 'Counter', exact: true })).toBeVisible();
 		await expect(target.locator('svg.lucide-fingerprint')).toBeVisible();
 		await expect(target.getByText('v0.0.1-dev.1', { exact: true })).toBeVisible();
-		await expect(details.locator('footer').getByRole('button')).toHaveText(['Launch', 'Reload', 'Uninstall']);
-		await expectMarketplaceOperationLayout(details, 3);
+		await expect(details.locator('footer').getByRole('button')).toHaveText(['Reload', 'Uninstall']);
+		await expectMarketplaceOperationLayout(details, 2);
 		await expect(enable).toBeChecked();
 		const reload = details.getByRole('button', { name: 'Reload', exact: true });
 		let submitted = false;
@@ -3111,7 +3111,7 @@ test('已安装卡片按清单区分应用与扩展，启用意图独立于运�
 
 	await expect(application).toHaveAttribute('data-status', 'disabled');
 	await expect(status).toHaveCount(0);
-	await expect(application.getByRole('button', { name: 'Launch Counter' })).toHaveCount(0);
+	await expect(application.getByRole('button', { name: 'Open Counter' })).toHaveCount(0);
 	expect(await application.evaluate((card: HTMLElement) => card.offsetHeight)).toBe(initialCardHeight);
 
 	await expect(market.getByRole('heading', { name: 'Operations', exact: true })).toHaveCount(0);
@@ -3644,10 +3644,14 @@ for (const later of [false, true]) {
 				market.getByRole('region', { name: 'Repositories' }).getByText('Official', { exact: true }),
 			).toBeVisible();
 			await market.getByRole('searchbox').fill('');
-			await expect(pendingCard.getByRole('button')).toHaveCount(1);
-			await pendingCard.getByRole('button', { name: 'Manage Counter', exact: true }).click();
-			const details = page.getByRole('dialog', { name: 'Manage installed plugin', exact: true });
-			await details.getByRole('button', { name: 'Configure', exact: true }).click();
+			await expect(pendingCard.getByRole('button')).toHaveCount(2);
+			const manage = pendingCard.getByRole('button', { name: 'Manage Counter', exact: true });
+			const configure = pendingCard.getByRole('button', { name: 'Configure Counter', exact: true });
+			await expect(configure).toHaveCSS(
+				'width',
+				await manage.evaluate((button) => getComputedStyle(button).width),
+			);
+			await configure.click();
 			await expect(configuration).toBeVisible();
 			return;
 		}
@@ -3672,7 +3676,7 @@ for (const later of [false, true]) {
 		host.setRuntime([runtime]);
 		await details.getByRole('button', { name: 'Close application' }).click();
 		await expect(card).toHaveAttribute('data-status', 'configuration');
-		await expect(card.getByRole('button', { name: 'Launch Counter', exact: true })).toHaveCount(0);
+		await expect(card.getByRole('button', { name: 'Open Counter', exact: true })).toHaveCount(0);
 		await card.getByRole('button', { name: 'Manage Counter', exact: true }).click();
 		await expect(details.getByRole('button', { name: 'Configure', exact: true })).toBeVisible();
 	});

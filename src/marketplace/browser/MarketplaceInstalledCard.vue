@@ -24,15 +24,21 @@
 	const icon = computed(
 		() => props.icon ?? (props.kind === 'application' ? AppWindow : props.kind === 'extension' ? Puzzle : Package),
 	);
+	const actionMessages = computed(() => {
+		if (props.recovery)
+			return {
+				label: 'marketplace.dependency.card.' + props.recovery.kind,
+				named: 'marketplace.dependency.cardNamed.' + props.recovery.kind,
+			};
+		if (props.status === 'configuration')
+			return { label: 'marketplace.configureApplication', named: 'marketplace.configureNamedApplication' };
+		return { label: 'marketplace.open', named: 'marketplace.openNamedApplication' };
+	});
 </script>
 
 <template>
 	<li class="installed-card-item">
-		<article
-			class="installed-card"
-			:data-tone="status === 'available' ? 'primary' : marketplaceStatusTones[status]"
-			:data-status="status"
-		>
+		<article class="installed-card" :data-tone="marketplaceStatusTones[status]" :data-status="status">
 			<div class="installed-card__art" aria-hidden="true">
 				<component :is="icon" :stroke-width="1.35" />
 			</div>
@@ -88,17 +94,10 @@
 					density="compact"
 					:loading="recovery?.pending"
 					loading-focusable
-					:aria-label="
-						t(
-							recovery
-								? 'marketplace.dependency.cardNamed.' + recovery.kind
-								: 'marketplace.openNamedApplication',
-							{ name },
-						)
-					"
+					:aria-label="t(actionMessages.named, { name })"
 					@click="recovery ? $emit('recover') : $emit('open')"
 				>
-					{{ t(recovery ? 'marketplace.dependency.card.' + recovery.kind : 'marketplace.open') }}
+					{{ t(actionMessages.label) }}
 				</UiButton>
 			</footer>
 		</article>
@@ -113,13 +112,12 @@
 	}
 	.installed-card {
 		--_action-height: 32px;
-		--_card-accent: var(--ui-primary);
-		--_card-tint: 16%;
-		--_card-start: color-mix(in srgb, var(--_card-accent) 5%, var(--ui-surface));
-		--_card-end: color-mix(in srgb, var(--_card-accent) var(--_card-tint), var(--ui-surface));
-		--_card-border: var(--ui-border);
-		--_card-title: var(--ui-text);
-		--_card-summary: color-mix(in srgb, var(--ui-text) 22%, var(--ui-muted));
+		--_card-accent: light-dark(#626266, #b3b3b9);
+		--_card-surface: light-dark(#f1f1f1, #29292d);
+		--_card-tint: var(--_card-surface);
+		--_card-border: light-dark(#d6d6d9, #47474c);
+		--_card-title: light-dark(#262628, #ededf0);
+		--_card-summary: light-dark(#5e5e62, #b8b8be);
 		position: relative;
 		isolation: isolate;
 		display: grid;
@@ -131,40 +129,32 @@
 		padding: 8px 11px;
 		border: 1px solid var(--_card-border);
 		border-radius: var(--marketplace-card-radius);
-		background: linear-gradient(105deg, var(--_card-start), var(--_card-end));
-		color: var(--ui-text);
+		background: linear-gradient(
+			130deg,
+			color-mix(in srgb, var(--_card-tint) 24%, var(--_card-surface)),
+			color-mix(in srgb, var(--_card-tint) 11%, var(--_card-surface)) 55%,
+			var(--_card-surface)
+		);
+		color: var(--_card-title);
 		overflow: clip;
+	}
+	.installed-card[data-tone='success'] {
+		--_card-accent: var(--ui-primary);
+		--_card-surface: light-dark(#f5effa, #2b2436);
+		--_card-tint: var(--ui-primary);
 	}
 	.installed-card[data-tone='warning'] {
 		--_card-accent: var(--ui-warning);
-	}
-	.installed-card[data-tone='neutral'] {
-		--_card-accent: var(--ui-muted);
-	}
-	.installed-card[data-tone='danger'] {
-		--_card-accent: var(--ui-danger);
-	}
-	.installed-card:is([data-tone='warning'], [data-tone='neutral']) {
-		--_card-tint: 27%;
-	}
-	.installed-card[data-status='available'] {
-		--_card-start: light-dark(#f8f4ff, #2b233d);
-		--_card-end: light-dark(#e9dcfb, #403059);
-		--_card-border: light-dark(#cbb6e5, #645082);
-	}
-	.installed-card[data-status='blocked'] {
-		--_card-accent: light-dark(#824913, #efbf89);
-		--_card-start: light-dark(#fff8ed, #352619);
-		--_card-end: light-dark(#f9e7cb, #483320);
-		--_card-border: light-dark(#dbb689, #775737);
+		--_card-surface: light-dark(#fbf5e7, #2f2820);
+		--_card-tint: light-dark(#efb32e, #d5a65a);
 	}
 	.installed-card[data-status='disabled'] {
-		--_card-accent: light-dark(#556575, #a2afc1);
-		--_card-start: light-dark(#e9edf1, #2a2f38);
-		--_card-end: var(--_card-start);
-		--_card-border: light-dark(#b8c3ce, #546171);
-		--_card-title: light-dark(#394653, #d3dbe7);
-		--_card-summary: light-dark(#4f5d6a, #b4c0ce);
+		--_card-surface: light-dark(#e9e9e9, #232326);
+		--_card-border: light-dark(#cdcdcf, #3f3f43);
+		--_card-title: light-dark(#424245, #d0d0d4);
+	}
+	.installed-card[data-tone='danger'] .installed-card__status {
+		color: var(--ui-danger);
 	}
 	.installed-card__art {
 		position: absolute;
@@ -175,19 +165,19 @@
 		justify-content: end;
 		color: var(--_card-accent);
 		mask-image: linear-gradient(to left, #000, transparent min(108px, 46%));
-		opacity: 0.12;
+		opacity: 0.1;
 		pointer-events: none;
 	}
 	.installed-card__art > :deep(svg) {
-		inline-size: clamp(76px, 35cqi, 106px);
+		inline-size: clamp(56px, 28cqi, 78px);
 		block-size: auto;
 		transform: translate(8%, -6%) rotate(-10deg);
 	}
 	.installed-card__header {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) fit-content(clamp(80px, 28cqi, 100px));
-		align-items: start;
-		column-gap: 6px;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-start;
+		gap: 4px 6px;
 	}
 	.installed-card__body {
 		display: flex;
@@ -206,7 +196,8 @@
 		-webkit-line-clamp: 2;
 	}
 	.installed-card__name {
-		color: var(--_card-title);
+		flex: 1 1 4em;
+		min-inline-size: 0;
 		font-size: clamp(15px, 7cqi, 16px);
 		font-weight: 670;
 		line-height: 20px;
@@ -222,35 +213,34 @@
 		white-space: nowrap;
 	}
 	.installed-card__release {
-		justify-self: end;
 		display: flex;
+		flex: none;
 		align-items: center;
 		gap: 2px;
-		min-inline-size: 0;
 		max-inline-size: 100%;
-		block-size: 20px;
-		padding-inline: 8px;
-		border-radius: 999px;
-		background: color-mix(in srgb, var(--ui-text) 7%, transparent);
+		min-block-size: 20px;
+		margin-inline-start: auto;
+		padding: 2px 8px;
+		border-radius: 10px;
+		background: color-mix(in srgb, var(--_card-title) 7%, transparent);
 	}
 	.installed-card__release:has(.installed-card__update) {
+		padding-block: 0;
 		padding-inline: 6px 0;
 	}
 	.installed-card__version {
 		min-inline-size: 0;
-		overflow: hidden;
-		color: var(--ui-text);
 		font-size: 11px;
 		font-weight: 670;
 		font-variant-numeric: tabular-nums;
 		line-height: 16px;
-		white-space: nowrap;
-		text-overflow: ellipsis;
+		overflow-wrap: anywhere;
+		text-align: end;
 	}
 	.installed-card__update {
 		--ui-button-height: 24px;
 		--ui-button-radius: 999px;
-		--ui-button-text: var(--ui-primary);
+		--ui-button-text: var(--_card-title);
 		--ui-button-shadow: none;
 		--ui-button-disabled-background: transparent;
 		--ui-button-disabled-border: transparent;
@@ -264,25 +254,24 @@
 		gap: 8px;
 	}
 	.installed-card__action {
-		--_action-color: var(--ui-primary);
 		--ui-button-height: var(--_action-height);
-		--ui-button-radius: 10px;
+		--ui-button-radius: 8px;
 		--ui-button-padding-inline: 8px;
 		--ui-button-font-size: 12px;
 		--ui-button-font-weight: 650;
-		--ui-button-text: var(--_action-color);
-		--ui-button-border: color-mix(in srgb, var(--_action-color) 44%, var(--ui-border));
-		--ui-button-hover-border: color-mix(in srgb, var(--_action-color) 64%, var(--ui-border));
-		--ui-button-background: color-mix(in srgb, var(--_action-color) 14%, var(--ui-surface));
-		--ui-button-hover-background: color-mix(in srgb, var(--_action-color) 20%, var(--ui-surface));
-		--ui-button-active-background: color-mix(in srgb, var(--_action-color) 26%, var(--ui-surface));
+		--ui-button-text: light-dark(#171717, var(--ui-text));
+		--ui-button-border: color-mix(in srgb, var(--_card-accent) 16%, var(--_card-border));
+		--ui-button-hover-border: color-mix(in srgb, var(--_card-accent) 35%, var(--_card-border));
+		--ui-button-background: color-mix(in srgb, var(--ui-surface) 60%, transparent);
+		--ui-button-hover-background: color-mix(in srgb, var(--_card-tint) 12%, var(--ui-surface));
+		--ui-button-active-background: color-mix(in srgb, var(--_card-tint) 19%, var(--ui-surface));
 		--ui-button-background-image: none;
 		--ui-button-shadow: none;
 		--ui-button-backdrop-filter: none;
 	}
 	@media (any-pointer: coarse) {
 		.installed-card {
-			--_action-height: 44px;
+			--_action-height: 46px;
 		}
 		.installed-card__update {
 			--ui-button-height: 28px;

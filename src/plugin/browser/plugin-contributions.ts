@@ -73,6 +73,7 @@ const LoginSchema = z.strictObject({
 	...labelFields,
 	icon: ComponentSchema.shape.component.optional(),
 	start: z.custom<AuthLoginContribution['start']>((value) => typeof value === 'function'),
+	resume: z.custom<NonNullable<AuthLoginContribution['resume']>>((value) => typeof value === 'function').optional(),
 });
 
 const ThemeSchema = z.strictObject({

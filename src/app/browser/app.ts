@@ -1,10 +1,14 @@
 import { WindowLauncher } from '../../window/browser/window-plugin-api.js';
+import pTimeout from 'p-timeout';
 import { shallowRef, watch, type WatchHandle } from 'vue';
 import { AuthApi } from '../../auth/browser/auth-api.js';
 import { LogApi, LogWriter } from '../../log/browser/log-api.js';
 import { MarketplaceFrontendSource } from '../../marketplace/browser/marketplace-frontend-api.js';
 import { PluginRuntime } from '../../plugin/plugin-api.browser.js';
 import { StateClient } from '../../state/browser/state-api.js';
+import { CodedError } from '../../utils/error.js';
+
+const loginRedirectRoute = /^\/login\/([a-zA-Z0-9][\w-]*)\/callback$/u;
 
 /** 浏览器本体负责装配。各插件只取得绑定到当前实例的 ctx.app。 */
 export class App {
@@ -37,6 +41,7 @@ export class App {
 	#phase: AbortController | undefined;
 	readonly #state = shallowRef<StateClient>();
 	readonly #desktopPluginsReady = shallowRef(false);
+	readonly #resumingLogin = shallowRef(loginRedirectRoute.test(location.pathname) && !!location.search);
 
 	get contributions() {
 		return this.#plugins.contributions;
@@ -48,6 +53,10 @@ export class App {
 
 	get desktopPluginsReady(): boolean {
 		return this.#desktopPluginsReady.value;
+	}
+
+	get resumingLogin(): boolean {
+		return this.#resumingLogin.value;
 	}
 
 	get pluginRuntime() {
@@ -67,7 +76,10 @@ export class App {
 			},
 			{ immediate: true, flush: 'sync' },
 		);
-		return this.auth.refresh();
+		return this.auth.refresh().catch((cause: unknown) => {
+			if (this.#resumingLogin.value) this.#finishLoginRedirect(location.pathname);
+			throw cause;
+		});
 	}
 
 	close(): Promise<void> {
@@ -102,6 +114,7 @@ export class App {
 		this.#state.value = undefined;
 		this.#desktopPluginsReady.value = false;
 		if (account) {
+			this.#resumingLogin.value = false;
 			// 首份清单或入口长时间不可用时，仍进入桌面。状态连接继续正常恢复。
 			const deadline = setTimeout(() => {
 				if (this.#desktopPluginsReady.value) return;
@@ -158,17 +171,60 @@ export class App {
 		signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
 
 		const refresh = async (readAuth: boolean) => {
+			const prelogin = this.#source.refreshPrelogin(signal);
 			const results = await Promise.allSettled([
 				readAuth ? this.auth.refresh(signal) : undefined,
-				this.#source.refreshPrelogin(signal),
+				this.#resumingLogin.value ? pTimeout(prelogin, { milliseconds: 15_000, signal }) : prelogin,
 			]);
 			if (signal.aborted) return;
 			if (results.some(({ status }) => status === 'rejected'))
 				this.log.report({ source: 'app', level: 'warn', code: 'APP_PRELOGIN_REFRESH_FAILED' });
+			if (this.#resumingLogin.value) await this.#resumeLogin();
+			if (signal.aborted) return;
 			timer = setTimeout(() => void refresh(true), 3000);
 		};
 
 		// 第一次进入登录页已有新读取的会话。撤销会话后仍要重新核对。
 		await refresh(reset);
+	}
+
+	async #resumeLogin(): Promise<void> {
+		const { pathname, search } = location;
+		try {
+			const id = loginRedirectRoute.exec(pathname)?.[1];
+			if (!id || !search) return;
+			history.replaceState(history.state, '', pathname);
+			const methods = this.auth.state.value?.methods;
+			const candidates = this.#plugins.contributions.value.flatMap((entry) => {
+				if (entry.kind !== 'login' || entry.id !== id || !entry.resume || entry.lifetime.signal.aborted)
+					return [];
+				const method = methods?.find(
+					({ pluginId, id }) => pluginId === entry.context.self.id && id === entry.id,
+				);
+				return method ? [{ entry, method, resume: entry.resume }] : [];
+			});
+			const [candidate] = candidates;
+			if (!candidate || candidates.length !== 1) throw new CodedError('AUTH_METHOD_UNAVAILABLE');
+			const { entry, method, resume } = candidate;
+			const signal = AbortSignal.any([
+				this.#controller.signal,
+				entry.lifetime.signal,
+				AbortSignal.timeout(35_000),
+			]);
+			await pTimeout(
+				this.auth.runPluginLogin(method.baseURL, signal, (action) => resume(action, search)),
+				{ milliseconds: Infinity, signal },
+			);
+		} catch (cause) {
+			this.auth.reportFailure(cause);
+		} finally {
+			this.#finishLoginRedirect(pathname);
+		}
+	}
+
+	#finishLoginRedirect(pathname: string): void {
+		if (location.pathname === pathname && loginRedirectRoute.test(pathname))
+			history.replaceState(history.state, '', this.auth.state.value?.account ? '/' : '/login');
+		this.#resumingLogin.value = false;
 	}
 }

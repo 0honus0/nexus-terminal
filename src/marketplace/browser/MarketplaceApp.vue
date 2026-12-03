@@ -44,6 +44,7 @@
 	import type { MarketplaceInstallDialogState } from './marketplace-install-dialog-types.js';
 	import {
 		isMarketplaceUpdate,
+		marketplaceConfigurationApplication,
 		marketplaceDescription,
 		marketplaceInstalledStatus,
 		marketplaceInstalledName,
@@ -117,12 +118,7 @@
 	const managedOpen = ref(false);
 	let managedFocusId: string | undefined;
 	const managed = computed(() => (managedId.value ? installedById.value.get(managedId.value) : undefined));
-	const managedBlocks = computed(() =>
-		(dependencyBlocks.get(managedId.value ?? '') ?? []).map((block) => ({
-			...block,
-			name: dependencyName(block.pluginId) ?? block.pluginId,
-		})),
-	);
+	const managedBlocks = computed(() => dependencyBlocks.get(managedId.value ?? '') ?? []);
 	const applicationsByPlugin = computed(() => {
 		const groups = new Map<string, (typeof applications)[number][]>();
 		for (const application of applications) {
@@ -133,12 +129,9 @@
 		return groups;
 	});
 	const managedEntries = computed(() => (managedId.value && applicationsByPlugin.value.get(managedId.value)) || []);
-	const managedLaunch = computed(() => {
+	const managedConfiguration = computed(() => {
 		const item = managed.value;
-		if (!item?.enabled || item.kind !== 'application' || managedEntries.value.length !== 1) return;
-		const status = installedStatus(item);
-		if (status === 'available' || status === 'configuration')
-			return { key: managedEntries.value[0]!.key, configuration: status === 'configuration' };
+		if (item) return installedPresentation(item, managedEntries.value).configuration;
 	});
 	const managedName = computed(() =>
 		managed.value ? marketplaceInstalledName(managed.value, locale.value, managedEntries.value[0]?.label) : '',
@@ -309,36 +302,45 @@
 			const entries = applicationsByPlugin.value.get(item.pluginId) ?? [];
 			const name = marketplaceInstalledName(item, locale.value, entries[0]?.label);
 			const kind = t('marketplace.kind.' + (item.kind ?? 'unknown'));
+			if (!`${name} ${item.pluginId} ${kind}`.toLowerCase().includes(filter)) return [];
+			const { status, configuration } = installedPresentation(item, entries);
+			const launch =
+				configuration ??
+				(status === 'available' && item.kind === 'application' && entries.length === 1
+					? entries[0]
+					: undefined);
 			const blocks = dependencyBlocks.get(item.pluginId) ?? [];
 			const block = blocks[0];
-			return `${name} ${item.pluginId} ${kind}`.toLowerCase().includes(filter)
-				? [
-						{
-							item,
-							name,
-							entries,
-							status: installedStatus(item),
-							update: updates.value.get(item.pluginId),
-							recovery: block && {
-								kind: blocks.length > 1 ? ('multiple' as const) : block.reason,
-								block: blocks.length === 1 ? block : undefined,
-								pending:
-									blocks.length === 1 &&
-									block.reason === 'disabled' &&
-									activeIds.value.has(block.pluginId),
-							},
-						},
-					]
-				: [];
+			return [
+				{
+					item,
+					name,
+					entries,
+					status,
+					launch,
+					update: updates.value.get(item.pluginId),
+					recovery: block && {
+						kind: blocks.length > 1 ? ('multiple' as const) : block.reason,
+						block: blocks.length === 1 ? block : undefined,
+						pending:
+							blocks.length === 1 && block.reason === 'disabled' && activeIds.value.has(block.pluginId),
+					},
+				},
+			];
 		});
 	});
 
-	function installedStatus(item: MarketplacePlugin) {
-		if (dependencyBlocks.has(item.pluginId)) return 'blocked';
-		return marketplaceInstalledStatus({
-			...item,
-			runtime: marketplacePluginRuntime(item, pluginRuntime?.get(item.pluginId)),
-		});
+	function installedPresentation(item: MarketplacePlugin, entries: readonly (typeof applications)[number][]) {
+		const runtime = marketplacePluginRuntime(item, pluginRuntime?.get(item.pluginId));
+		const status = dependencyBlocks.has(item.pluginId)
+			? 'blocked'
+			: marketplaceInstalledStatus({ ...item, runtime });
+		const readiness = runtime?.readiness;
+		const configuration =
+			status === 'configuration' && item.kind === 'application' && readiness?.state === 'pending'
+				? marketplaceConfigurationApplication(entries, readiness.reason)
+				: undefined;
+		return { status, configuration };
 	}
 
 	function dependencyName(pluginId: string): string | undefined {
@@ -919,7 +921,7 @@
 							</template>
 							<ul class="marketplace-installed-cards">
 								<MarketplaceInstalledCard
-									v-for="{ item, name, entries, status, update, recovery } in group.items"
+									v-for="{ item, name, entries, status, launch, update, recovery } in group.items"
 									:key="item.pluginId"
 									:data-marketplace-plugin="item.pluginId"
 									:name="name"
@@ -931,11 +933,9 @@
 									:recovery="recovery"
 									:update-version="update?.version"
 									:update-disabled="planning || activeIds.has(item.pluginId)"
-									:openable="
-										status === 'available' && item.kind === 'application' && entries.length === 1
-									"
+									:openable="!!launch"
 									@manage="inspectInstalled(item.pluginId)"
-									@open="entries[0] && emit('openApplication', entries[0].key)"
+									@open="launch && emit('openApplication', launch.key)"
 									@recover="recoverInstalled(item.pluginId, recovery?.block)"
 									@update="update && startInstallation(update, { requireConfirmation: true })"
 								/>
@@ -1090,17 +1090,6 @@
 					</template>
 				</UiListItem>
 			</UiList>
-			<template v-if="managedBuiltin" #footer>
-				<UiButton
-					tone="primary"
-					@click="
-						builtinOpen = false;
-						emit('openApplication', managedBuiltin.key);
-					"
-				>
-					{{ t('marketplace.open') }}
-				</UiButton>
-			</template>
 		</UiDialog>
 		<UiDialog
 			v-model:open="managedOpen"
@@ -1219,15 +1208,15 @@
 				</template>
 				<template v-else>
 					<UiButton
-						v-if="managedLaunch"
+						v-if="managedConfiguration"
 						tone="primary"
 						:disabled="activeIds.has(managed.pluginId)"
 						@click="
 							managedOpen = false;
-							emit('openApplication', managedLaunch.key);
+							emit('openApplication', managedConfiguration.key);
 						"
 					>
-						{{ t(managedLaunch.configuration ? 'marketplace.configureApplication' : 'marketplace.open') }}
+						{{ t('marketplace.configureApplication') }}
 					</UiButton>
 					<UiButton
 						v-if="managed.enabled"
@@ -1339,6 +1328,12 @@
 	}
 	.marketplace-toolbar :deep(.ui-input) {
 		padding-inline-end: 3px;
+	}
+	.marketplace-toolbar :deep(input[type='search']::-webkit-search-cancel-button) {
+		filter: brightness(0) invert(var(--marketplace-search-clear-invert, 0));
+	}
+	:where([data-ui-mode='dark']:not([data-ui-theme-mode='light']), [data-ui-theme-mode='dark']) .marketplace-toolbar {
+		--marketplace-search-clear-invert: 1;
 	}
 	.marketplace-nav {
 		display: grid;

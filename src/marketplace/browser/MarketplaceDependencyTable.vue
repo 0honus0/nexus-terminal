@@ -3,7 +3,7 @@
 	import { UiBadge, UiButton, UiScrollArea } from '../../ui/browser/ui-components-api.js';
 	import type { MarketplaceDependencyBlock } from '../marketplace-types.js';
 
-	defineProps<{ rows: readonly (MarketplaceDependencyBlock & { name: string })[] }>();
+	defineProps<{ rows: readonly MarketplaceDependencyBlock[] }>();
 	defineEmits<{ recover: [pluginId: string] }>();
 	const { t } = useI18n({ useScope: 'global' });
 </script>
@@ -26,7 +26,7 @@
 			<tbody>
 				<tr v-for="row in rows" :key="row.pluginId">
 					<th scope="row" data-ui-selection="text">
-						<span :title="row.name">{{ row.name }}</span>
+						{{ row.pluginId }}
 					</th>
 					<td>
 						<UiBadge tone="warning">{{ t('marketplace.dependency.state.' + row.reason) }}</UiBadge>
@@ -81,11 +81,8 @@
 	.marketplace-dependency-table tbody tr + tr > * {
 		border-block-start: 1px solid var(--ui-border);
 	}
-	.marketplace-dependency-table th[scope='row'] span {
-		display: block;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+	.marketplace-dependency-table th[scope='row'] {
+		overflow-wrap: anywhere;
 	}
 	.dependency-state {
 		inline-size: 92px;

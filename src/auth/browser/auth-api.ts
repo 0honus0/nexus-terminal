@@ -14,6 +14,7 @@ import {
 	type AuthChangePassword,
 	type AuthState,
 } from '../auth-http-types.js';
+import type { AuthLoginContribution } from './auth-plugin-api.js';
 
 export { default as AuthPage } from './AuthPage.vue';
 
@@ -59,6 +60,19 @@ export class AuthApi {
 		const { success, data } = AuthCredentialsSchema.safeParse(credentials);
 		if (!success) throw new CodedError('AUTH_CREDENTIALS_REQUIRED');
 		await this.#change(state.initialized ? authLoginPath : authInitializePath, data, signal);
+	}
+
+	async runPluginLogin(baseURL: string, signal: AbortSignal, run: AuthLoginContribution['start']): Promise<void> {
+		signal.throwIfAborted();
+		const url = URL.parse(baseURL, location.origin);
+		if (!url || url.origin !== location.origin || !url.pathname.startsWith('/api/auth/plugins/'))
+			throw new CodedError('AUTH_METHOD_UNAVAILABLE');
+		await run({
+			baseURL,
+			signal,
+
+			onComplete: () => this.refresh(signal),
+		});
 	}
 
 	logout(): Promise<void> {

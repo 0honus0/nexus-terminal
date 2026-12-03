@@ -22,6 +22,7 @@
 	import MarketplaceStatusBadge from './MarketplaceStatusBadge.vue';
 	import type { MarketplaceInstallDialogState } from './marketplace-install-dialog-types.js';
 	import {
+		marketplaceConfigurationApplication,
 		marketplaceInstalledStatus,
 		marketplaceLabel,
 		marketplacePackageName,
@@ -175,19 +176,12 @@
 				(runtime?.readiness.state === 'pending' ? runtime.readiness.reason : undefined) ??
 				(frontend?.state === 'pending' ? frontend.reason : undefined);
 			const status = installedStatus === 'available' && reason ? 'configuration' : installedStatus;
-			const application = !reason
-				? undefined
-				: reason.applicationId
-					? entries.find(({ id }) => id === reason.applicationId)
-					: entries.length === 1
-						? entries[0]
-						: undefined;
 			return {
 				id: pack.name,
 				name: marketplacePackageName(pack, locale.value),
 				version: pack.version,
 				status,
-				application,
+				application: marketplaceConfigurationApplication(entries, reason),
 			};
 		}),
 	);

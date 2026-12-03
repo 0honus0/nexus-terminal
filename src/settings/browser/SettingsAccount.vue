@@ -261,8 +261,6 @@
 		block-size: var(--ui-control-height-default, 36px);
 		overflow: hidden;
 		padding-inline: 10px;
-		border-radius: 9px;
-		background: color-mix(in srgb, var(--ui-muted) 9%, var(--ui-surface));
 		color: var(--ui-text);
 		font-size: 15px;
 		font-weight: 560;

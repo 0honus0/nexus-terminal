@@ -22,6 +22,7 @@
 		getState: () => Pick<StateClient, 'subscribe'> | undefined;
 		getPluginRuntime: () => ReadonlyMap<string, PluginRuntimeInfo> | undefined;
 		desktopPluginsReady: () => boolean;
+		resumingLogin: () => boolean;
 		preparePlugins: () => void;
 		windowLauncher: Pick<WindowLauncher, 'attach'>;
 	}>();
@@ -213,13 +214,18 @@
 	<LogNotices :log="log" />
 	<UiTransition preset="fade" :appear="false">
 		<AppStartup
-			v-if="checkingSession || (signedIn && !desktopReady)"
+			v-if="checkingSession || resumingLogin() || (signedIn && !desktopReady)"
 			:motion-enabled="motionEnabled"
 			:failed="desktopFailed"
 			@retry="reload"
 		/>
 	</UiTransition>
-	<AuthPage v-if="!signedIn && !checkingSession" :auth="auth" :contributions="contributions" @sign-in="prepareHome">
+	<AuthPage
+		v-if="!signedIn && !checkingSession && !resumingLogin()"
+		:auth="auth"
+		:contributions="contributions"
+		@sign-in="prepareHome"
+	>
 		<template #language>
 			<UiSelect v-model="language" class="app-language" :options="languageOptions" :aria-label="t('language')" />
 		</template>

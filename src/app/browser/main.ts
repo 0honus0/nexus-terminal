@@ -40,6 +40,8 @@ const vue = createApp(AppView, {
 
 	desktopPluginsReady: () => app.desktopPluginsReady,
 
+	resumingLogin: () => app.resumingLogin,
+
 	preparePlugins: () => app.preparePlugins(),
 });
 

@@ -15,7 +15,6 @@
 	} from '@lucide/vue';
 	import type { PluginContributionList, PluginLoginEntry } from '../../plugin/plugin-api.browser.js';
 	import { UiButton, UiInput, UiField } from '../../ui/browser/ui-base-api.js';
-	import { CodedError } from '../../utils/error.js';
 	import type { AuthApi } from './auth-api.js';
 
 	interface LoginButton {
@@ -87,28 +86,17 @@
 	async function startMethod(button: LoginButton): Promise<void> {
 		if (loading.value || !buttons.value.includes(button)) return;
 		const { entry, baseURL } = button;
-		const url = URL.parse(baseURL, location.origin);
-		if (!url || url.origin !== location.origin || !url.pathname.startsWith('/api/auth/plugins/')) {
-			auth.reportFailure(new CodedError('AUTH_METHOD_UNAVAILABLE'));
-			return;
-		}
 		const controller = new AbortController();
 		const signal = AbortSignal.any([controller.signal, page.signal, entry.lifetime.signal]);
 		active.value = { ...button, controller };
 		try {
 			await run(async () => {
 				emit('signIn');
-				const action = entry.start({
-					baseURL,
-					signal,
-
-					async onComplete() {
-						signal.throwIfAborted();
-						await auth.refresh(signal);
-					},
-				});
 				// 撤销即释放登录按钮，迟到的插件回调仍受本次信号限制。
-				await pTimeout(Promise.resolve(action), { milliseconds: Infinity, signal });
+				await pTimeout(
+					auth.runPluginLogin(baseURL, signal, (action) => entry.start(action)),
+					{ milliseconds: Infinity, signal },
+				);
 			}, signal);
 		} finally {
 			controller.abort();
@@ -223,19 +211,30 @@
 						<div class="auth-divider">
 							<span>{{ t('auth.otherMethods') }}</span>
 						</div>
-						<UiButton
-							v-for="button in buttons"
-							:key="button.entry.key"
-							type="button"
-							block
-							:disabled="loading && active?.entry !== button.entry"
-							:loading="active?.entry === button.entry"
-							loading-animation="spinner"
-							@click="startMethod(button)"
-							><template v-if="button.entry.icon" #leading
-								><component :is="button.entry.icon" :size="18" /></template
-							>{{ toValue(button.entry.label) }}</UiButton
-						>
+						<div class="auth-methods" :class="{ 'auth-methods--single': buttons.length === 1 }">
+							<UiButton
+								v-for="(button, index) in buttons"
+								:key="button.entry.key"
+								class="auth-method"
+								:class="{
+									'auth-method--span':
+										buttons.length > 1 && buttons.length % 2 === 1 && index === buttons.length - 1,
+								}"
+								type="button"
+								block
+								:disabled="loading && active?.entry !== button.entry"
+								:loading="active?.entry === button.entry"
+								loading-animation="spinner"
+								@click="startMethod(button)"
+								><template v-if="button.entry.icon" #leading
+									><component
+										:is="button.entry.icon"
+										:size="18"
+										class="auth-method__icon"
+										aria-hidden="true" /></template
+								><span class="auth-method__label">{{ toValue(button.entry.label) }}</span></UiButton
+							>
+						</div>
 					</div>
 				</form>
 			</div>
@@ -420,14 +419,14 @@
 		margin-top: 4px;
 	}
 	.auth-alternatives {
+		container-type: inline-size;
 		display: grid;
-		gap: 10px;
+		gap: 12px;
 	}
 	.auth-divider {
 		display: flex;
 		align-items: center;
 		gap: 12px;
-		margin-bottom: 4px;
 		color: var(--ui-muted);
 		font-size: 11px;
 	}
@@ -437,6 +436,59 @@
 		flex: 1;
 		height: 1px;
 		background: var(--ui-border);
+	}
+	.auth-methods {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 10px;
+	}
+	.auth-methods--single {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.auth-method {
+		--ui-button-height: 44px;
+		--ui-button-radius: 11px;
+		--ui-button-padding-inline: 12px;
+		--ui-button-background: color-mix(in srgb, var(--ui-muted) 3%, var(--ui-surface));
+		--ui-button-border: color-mix(in srgb, var(--ui-border) 90%, transparent);
+		--ui-button-hover-background: color-mix(in srgb, var(--ui-primary) 7%, var(--ui-surface));
+		--ui-button-hover-border: color-mix(in srgb, var(--ui-primary) 34%, var(--ui-border));
+		min-width: 0;
+	}
+	.auth-method :deep(.ui-button__content) {
+		min-width: 0;
+		max-width: 100%;
+	}
+	.auth-method--span {
+		grid-column: 1 / -1;
+	}
+	.auth-method__icon {
+		color: var(--ui-primary);
+		flex: none;
+	}
+	.auth-method__label {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	@container (max-width: 340px) {
+		.auth-methods {
+			gap: 8px;
+		}
+		.auth-method {
+			--ui-button-padding-inline: 8px;
+			--ui-button-gap: 6px;
+			font-size: 12.5px;
+		}
+		.auth-method__icon {
+			width: 16px;
+			height: 16px;
+		}
+	}
+	@container (max-width: 310px) {
+		.auth-methods {
+			grid-template-columns: minmax(0, 1fr);
+		}
 	}
 	@media (max-width: 760px) {
 		.auth-screen {

@@ -5,7 +5,7 @@ export interface AuthLoginActionApi {
 	readonly baseURL: string;
 	readonly signal: AbortSignal;
 
-	/** 通知宿主重新读取服务端会话。整页跳转在页面返回时由宿主启动流程确认。 */
+	/** 通知宿主重新读取服务端会话。 */
 	onComplete(): Promise<void>;
 }
 
@@ -15,4 +15,6 @@ export interface AuthLoginContribution {
 	readonly label: MaybeRefOrGetter<string>;
 	readonly icon?: Component;
 	start(action: AuthLoginActionApi): void | Promise<void>;
+	/** 处理 `/login/<id>/callback` 回跳。建立服务端会话后调用 onComplete。 */
+	resume?(action: AuthLoginActionApi, query: string): void | Promise<void>;
 }

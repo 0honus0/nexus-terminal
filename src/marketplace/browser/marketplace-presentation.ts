@@ -116,6 +116,15 @@ export function marketplacePluginRuntime(item: MarketplacePlugin, live?: PluginR
 	return live?.version === item.version ? live : item.runtime;
 }
 
+export function marketplaceConfigurationApplication<T extends { id: string }>(
+	entries: readonly T[],
+	reason: { readonly applicationId?: string } | undefined,
+): T | undefined {
+	if (!reason) return;
+	if (reason.applicationId) return entries.find(({ id }) => id === reason.applicationId);
+	if (entries.length === 1) return entries[0];
+}
+
 export function marketplaceInstalledStatus({
 	enabled,
 	hasBackend,
