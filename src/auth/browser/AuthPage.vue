@@ -29,10 +29,14 @@
 	const page = new AbortController();
 	const loading = ref(false);
 	const showPassword = ref(false);
-	const registering = computed(() => state.value?.initialized === false);
+	const registering = computed<boolean>((wasRegistering) =>
+		state.value?.account ? wasRegistering === true : state.value?.initialized === false,
+	);
 	const username = ref('');
 	const password = ref('');
 	const active = shallowRef<LoginButton & { controller: AbortController }>();
+	const pending = computed(() => loading.value || !!state.value?.account);
+	const pendingMethod = computed(() => (pending.value ? active.value?.entry : undefined));
 	const buttons = computed<LoginButton[]>(() => {
 		if (!state.value?.initialized) return [];
 		return contributions.value.flatMap((entry) => {
@@ -50,14 +54,16 @@
 		buttons,
 		(current) => {
 			const action = active.value;
-			if (action && !current.some(({ entry, baseURL }) => entry === action.entry && baseURL === action.baseURL))
+			if (action && !current.some(({ entry, baseURL }) => entry === action.entry && baseURL === action.baseURL)) {
+				active.value = undefined;
 				action.controller.abort();
+			}
 		},
 		{ flush: 'sync' },
 	);
 
 	async function run(action: () => Promise<void>, signal = page.signal): Promise<void> {
-		if (loading.value || signal.aborted) return;
+		if (pending.value || signal.aborted) return;
 		loading.value = true;
 		try {
 			await action();
@@ -70,6 +76,7 @@
 
 	async function submit(): Promise<void> {
 		await run(async () => {
+			active.value = undefined;
 			emit('signIn');
 			try {
 				await auth.signIn({ username: username.value, password: password.value }, page.signal);
@@ -84,7 +91,7 @@
 	}
 
 	async function startMethod(button: LoginButton): Promise<void> {
-		if (loading.value || !buttons.value.includes(button)) return;
+		if (pending.value || !buttons.value.includes(button)) return;
 		const { entry, baseURL } = button;
 		const controller = new AbortController();
 		const signal = AbortSignal.any([controller.signal, page.signal, entry.lifetime.signal]);
@@ -100,7 +107,8 @@
 			}, signal);
 		} finally {
 			controller.abort();
-			active.value = undefined;
+			// 会话已确认时保留该入口的加载状态，直到桌面就绪。
+			if (!state.value?.account) active.value = undefined;
 		}
 	}
 </script>
@@ -137,7 +145,7 @@
 				</div>
 			</div>
 			<div class="auth-panel">
-				<form class="auth-card" :aria-busy="loading" @submit.prevent="submit">
+				<form class="auth-card" :aria-busy="pending" @submit.prevent="submit">
 					<header class="auth-card__header">
 						<h1>{{ t(registering ? 'auth.initialize' : 'auth.loginLabel') }}</h1>
 						<p v-if="registering">{{ t('auth.setupHint') }}</p>
@@ -153,7 +161,7 @@
 							:spellcheck="false"
 							:placeholder="t('auth.usernamePlaceholder')"
 							required
-							:disabled="!state || loading"
+							:disabled="!state || pending"
 						>
 							<template #leading><UserRound :size="18" aria-hidden="true" /></template>
 						</UiInput>
@@ -168,7 +176,7 @@
 							:autocomplete="registering ? 'new-password' : 'current-password'"
 							:placeholder="t('auth.passwordPlaceholder')"
 							required
-							:disabled="!state || loading"
+							:disabled="!state || pending"
 						>
 							<template #leading><LockKeyhole :size="18" aria-hidden="true" /></template>
 							<template #trailing
@@ -177,7 +185,7 @@
 									density="compact"
 									:aria-label="t(showPassword ? 'auth.hidePassword' : 'auth.showPassword')"
 									:aria-pressed="showPassword"
-									:disabled="!state"
+									:disabled="!state || pending"
 									@click="showPassword = !showPassword"
 									><component :is="showPassword ? EyeOff : Eye" :size="18" /></UiButton
 							></template>
@@ -190,8 +198,8 @@
 						tone="primary"
 						appearance="solid"
 						block
-						:loading="loading && !active"
-						:disabled="!!active"
+						:loading="pending && !pendingMethod"
+						:disabled="!!pendingMethod"
 						loading-animation="spinner"
 						><template #trailing><ArrowRight :size="18" /></template
 						>{{ t(registering ? 'auth.initialize' : 'auth.login') }}</UiButton
@@ -202,7 +210,7 @@
 						type="button"
 						block
 						:loading="checking"
-						:disabled="loading || checking"
+						:disabled="pending || checking"
 						@click="retry"
 						><template #leading><RefreshCw :size="18" /></template
 						>{{ t(checking ? 'auth.connect' : 'auth.retry') }}</UiButton
@@ -221,9 +229,10 @@
 										buttons.length > 1 && buttons.length % 2 === 1 && index === buttons.length - 1,
 								}"
 								type="button"
+								appearance="soft"
 								block
-								:disabled="loading && active?.entry !== button.entry"
-								:loading="active?.entry === button.entry"
+								:disabled="pending && pendingMethod !== button.entry"
+								:loading="pendingMethod === button.entry"
 								loading-animation="spinner"
 								@click="startMethod(button)"
 								><template v-if="button.entry.icon" #leading
@@ -446,27 +455,46 @@
 		grid-template-columns: minmax(0, 1fr);
 	}
 	.auth-method {
-		--ui-button-height: 44px;
-		--ui-button-radius: 11px;
-		--ui-button-padding-inline: 12px;
-		--ui-button-background: color-mix(in srgb, var(--ui-muted) 3%, var(--ui-surface));
-		--ui-button-border: color-mix(in srgb, var(--ui-border) 90%, transparent);
-		--ui-button-hover-background: color-mix(in srgb, var(--ui-primary) 7%, var(--ui-surface));
-		--ui-button-hover-border: color-mix(in srgb, var(--ui-primary) 34%, var(--ui-border));
+		--auth-method-icon-size: 32px;
+		--ui-button-height: 52px;
+		--ui-button-radius: 13px;
+		--ui-button-padding-inline: 9px;
+		--ui-button-gap: 9px;
+		--ui-button-font-weight: 610;
+		--ui-button-background: color-mix(in srgb, var(--ui-primary) 6%, var(--ui-surface));
+		--ui-button-background-image: linear-gradient(
+			130deg,
+			color-mix(in srgb, var(--ui-primary) 5%, transparent),
+			transparent 80%
+		);
+		--ui-button-border: color-mix(in srgb, var(--ui-primary) 17%, var(--ui-border));
+		--ui-button-hover-background: color-mix(in srgb, var(--ui-primary) 11%, var(--ui-surface));
+		--ui-button-hover-border: color-mix(in srgb, var(--ui-primary) 37%, var(--ui-border));
+		--ui-button-active-background: color-mix(in srgb, var(--ui-primary) 15%, var(--ui-surface));
+		--ui-button-shadow: none;
+		--ui-button-backdrop-filter: none;
 		min-width: 0;
 	}
 	.auth-method :deep(.ui-button__content) {
+		justify-content: flex-start;
+		width: 100%;
 		min-width: 0;
-		max-width: 100%;
+	}
+	.auth-method :deep(.ui-button__leading) {
+		inline-size: var(--auth-method-icon-size);
+		block-size: var(--auth-method-icon-size);
+		border-radius: 9px;
+		background: color-mix(in srgb, var(--ui-primary) 13%, transparent);
+		color: var(--ui-primary);
 	}
 	.auth-method--span {
 		grid-column: 1 / -1;
 	}
 	.auth-method__icon {
-		color: var(--ui-primary);
 		flex: none;
 	}
 	.auth-method__label {
+		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -476,9 +504,11 @@
 			gap: 8px;
 		}
 		.auth-method {
+			--auth-method-icon-size: 28px;
+			--ui-button-height: 48px;
 			--ui-button-padding-inline: 8px;
-			--ui-button-gap: 6px;
-			font-size: 12.5px;
+			--ui-button-gap: 7px;
+			--ui-button-font-size: 12.5px;
 		}
 		.auth-method__icon {
 			width: 16px;

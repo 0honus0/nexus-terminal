@@ -279,7 +279,6 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 				host.send(data);
 			});
 		});
-		const firstResponse = page.waitForResponse(isEntry);
 		const sharedImports = new Promise<void>((resolve) => (releaseImports = resolve));
 		let importRequests = 0;
 		await page.route('**/assets/plugin-imports-*.js', async (route) => {
@@ -292,10 +291,21 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 		await expect(page).toHaveURL(origin + '/login');
 		await page.getByLabel('Password', { exact: true }).fill('test-password');
 		expect(importRequests).toBe(0);
-		await page.getByRole('button', { name: 'Create account', exact: true }).click();
+		const createAccount = page.getByRole('button', { name: 'Create account', exact: true });
+		const signedIn = page.waitForResponse(
+			async (response) =>
+				response.url() === origin + '/api/auth/state' &&
+				response.ok() &&
+				(await response.json()).account?.id === 'owner',
+		);
+		await createAccount.click();
+		await signedIn;
 		await expect.poll(() => importRequests).toBe(1);
-		await expect(page.getByRole('status', { name: 'Preparing your workspace' })).toBeVisible();
+		await expect(createAccount).toHaveAttribute('aria-busy', 'true');
+		await expect(page).toHaveURL(origin + '/login');
+		await expect(page.locator('.app-startup')).toHaveCount(0);
 		await expect(page.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0);
+		const firstResponse = page.waitForResponse(isEntry);
 		releaseImports();
 		const result = await firstResponse;
 		await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();

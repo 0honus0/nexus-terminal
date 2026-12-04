@@ -10,6 +10,9 @@ import {
 	type MarketplacePlugin,
 } from '../../src/marketplace/marketplace-types.js';
 import type { PluginRuntimeInfo } from '../../src/plugin/plugin-state-types.js';
+import { settingsBase } from '../../src/settings/settings-http-types.js';
+import { defaultSettings } from '../../src/settings/settings-types.js';
+import fixtureManifest from '../fixtures/plugins/test/package.json' with { type: 'json' };
 import { expect, test } from './plugin-host-fixture.js';
 
 for (const entryFails of [false, true]) {
@@ -85,6 +88,128 @@ for (const firstReadFailed of [false, true]) {
 }
 
 const installedPluginsPath = `**/api/plugins/${encodeURIComponent(MarketplacePluginId)}/manager/plugins`;
+
+for (const keepLoginMethod of [true, false]) {
+	test(`手机通行密钥登录等桌面就绪后一次切换（保留入口 ${keepLoginMethod}）`, async ({ page, host: _host }) => {
+		await page.setViewportSize({ width: 390, height: 844 });
+		const { name: pluginId, version } = fixtureManifest;
+		const baseURL = `/api/auth/plugins/${encodeURIComponent(pluginId)}/passkey/`;
+		const entryURL = `${marketplaceFrontendBase}/${encodeURIComponent(pluginId)}/${version}/index.js`;
+		let signedIn = false;
+		await page.route('**/api/auth/state', (route) =>
+			route.fulfill({
+				json: {
+					initialized: true,
+					account: signedIn ? { id: 'owner', username: 'test' } : null,
+					methods:
+						signedIn && !keepLoginMethod ? [] : [{ pluginId, id: 'passkey', label: 'Passkey', baseURL }],
+				},
+			}),
+		);
+		await page.route('**/api/marketplace/frontends/prelogin', (route) =>
+			route.fulfill({
+				json: { items: [{ pluginId, version, dependsOn: {}, entryURL, hasBackend: false, backend: null }] },
+			}),
+		);
+		await page.route('**' + entryURL, (route) =>
+			route.fulfill({
+				contentType: 'text/javascript',
+				body: `export function activate(context) {
+				context.contribute({ login: [{ id: 'passkey', label: 'Passkey', async start(action) {
+					await fetch(action.baseURL + 'verify', { method: 'POST', signal: action.signal });
+					await action.onComplete();
+				} }] });
+				context.self.readiness.set({ state: 'ready' });
+			}`,
+			}),
+		);
+		await page.route('**' + baseURL + 'verify', (route) => {
+			signedIn = true;
+			return route.fulfill({ json: {} });
+		});
+		const release = Promise.withResolvers<void>();
+		let pluginListRequested = false;
+		await page.route(installedPluginsPath, async (route) => {
+			pluginListRequested = true;
+			await release.promise;
+			await route.fallback();
+		});
+
+		const passkey = page.getByRole('button', { name: 'Passkey', exact: true });
+		const pending = keepLoginMethod ? passkey : page.getByRole('button', { name: 'Sign in', exact: true });
+		const startup = page.locator('.app-startup');
+		const desktop = page.locator('.desktop-shell');
+		try {
+			await page.goto('/login');
+			await expect(startup).toHaveCount(0);
+			await passkey.click();
+			await expect.poll(() => pluginListRequested).toBe(true);
+			await expect(page).toHaveURL(/\/login$/u);
+			await expect(pending).toHaveAttribute('aria-busy', 'true');
+			await expect(page.getByLabel('Username', { exact: true })).toBeDisabled();
+			await expect(startup).toHaveCount(0);
+			await expect(desktop).toHaveCount(0);
+		} finally {
+			release.resolve();
+		}
+
+		await expect(desktop).toBeVisible();
+		await expect(page).toHaveURL(/\/$/u);
+		await expect(passkey).toHaveCount(0);
+		await expect(startup).toHaveCount(0);
+	});
+}
+
+test('账号密码登录在桌面就绪时应用账号外观和语言', async ({ page, host: _host }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.emulateMedia({ colorScheme: 'light' });
+	const account = { id: 'owner', username: 'test' };
+	let signedIn = false;
+	await page.route('**/api/auth/state', (route) =>
+		route.fulfill({ json: { initialized: true, account: signedIn ? account : null, methods: [] } }),
+	);
+	await page.route('**/api/auth/login', (route) => {
+		signedIn = true;
+		return route.fulfill({ json: account });
+	});
+	await page.route('**/api/marketplace/frontends/prelogin', (route) => route.fulfill({ json: { items: [] } }));
+	await page.route('**' + settingsBase, (route) =>
+		route.fulfill({ json: { revision: 2, preferences: { ...defaultSettings, locale: 'zh', theme: 'dark' } } }),
+	);
+	const release = Promise.withResolvers<void>();
+	let pluginListRequested = false;
+	await page.route(installedPluginsPath, async (route) => {
+		pluginListRequested = true;
+		await release.promise;
+		await route.fallback();
+	});
+
+	const login = page.getByRole('button', { name: 'Sign in', exact: true });
+	const html = page.locator('html');
+	try {
+		await page.goto('/login');
+		await page.getByLabel('Username', { exact: true }).fill('test');
+		await page.getByLabel('Password', { exact: true }).fill('fixture-password');
+		const preferences = page.waitForResponse((response) => new URL(response.url()).pathname === settingsBase);
+		await login.click();
+		await (await preferences).finished();
+		await expect.poll(() => pluginListRequested).toBe(true);
+		await page.evaluate(
+			() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+		);
+		await expect(login).toHaveAttribute('aria-busy', 'true');
+		await expect(html).toHaveAttribute('lang', 'en');
+		await expect(html).toHaveAttribute('data-ui-mode', 'light');
+		await expect(page.locator('.app-startup, .desktop-shell')).toHaveCount(0);
+	} finally {
+		release.resolve();
+	}
+
+	await expect(page.locator('.desktop-shell')).toBeVisible();
+	await expect(html).toHaveAttribute('lang', 'zh');
+	await expect(html).toHaveAttribute('data-ui-mode', 'dark');
+	await expect(page).toHaveURL(/\/$/u);
+});
 
 async function dragDialog(page: Page, dialog: Locator, dx: number, dy: number) {
 	const header = dialog.locator('.ui-dialog__header');

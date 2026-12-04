@@ -7,7 +7,7 @@
 	import { AuthPage, type AuthApi } from '../../auth/browser/auth-api.js';
 	import { LogNotices, type LogApi } from '../../log/browser/log-api.js';
 	import { SettingsPreferencesApi } from '../../settings/browser/settings-preferences-api.js';
-	import { DefaultWindowThemeColor } from '../../settings/settings-types.js';
+	import { DefaultWindowThemeColor, type SettingsPreferences } from '../../settings/settings-types.js';
 	import type { PluginContributionList, PluginThemeEntry } from '../../plugin/plugin-api.browser.js';
 	import type { PluginRuntimeInfo } from '../../plugin/plugin-state-types.js';
 	import { UiSelect, UiTransition } from '../../ui/browser/ui-base-api.js';
@@ -45,23 +45,44 @@
 	});
 	const signedIn = computed(() => !!props.auth.state.value?.account);
 
+	// 认证首次读取在根组件挂载后启动，之后的后台刷新沿用原界面。
+	const checkingSession = ref(true);
+	watch(props.auth.checking, (checking) => {
+		if (!checking) checkingSession.value = false;
+	});
+
+	const desktop = shallowRef<Component>();
+	const desktopFailed = ref(false);
+	const desktopReady = ref(false);
+	let desktopLoad: Promise<void> | undefined;
+	// 登录页已显示时，等桌面首屏可呈现后再切换。
+	const loginVisible = computed<boolean>((wasVisible) => {
+		if (checkingSession.value || props.resumingLogin()) return false;
+		if (!signedIn.value) return true;
+		return wasVisible === true && !desktopReady.value && !desktopFailed.value;
+	});
+	const displayedSettings = computed<SettingsPreferences>((previous) => {
+		if (previous && signedIn.value && loginVisible.value) return previous;
+		return settings.value;
+	});
+
 	function syncSessionPath(): void {
 		const session = props.auth.state.value;
 		const { pathname, search, hash } = location;
 		if (!session || (pathname !== '/' && pathname !== '/login')) return;
 
-		const target = session.account ? '/' : '/login';
+		const target = session.account && !loginVisible.value ? '/' : '/login';
 		if (pathname !== target) history.replaceState(history.state, '', target + search + hash);
 	}
 
-	watch(props.auth.state, syncSessionPath, { immediate: true });
+	watch([props.auth.state, loginVisible], syncSessionPath, { immediate: true });
 	useEventListener(window, 'popstate', syncSessionPath);
 
 	const signingOut = ref(false);
 	const previewSpeed = ref<number>();
 	const reducedMotion = usePreferredReducedMotion();
-	const motionEnabled = computed(() => settings.value.motionEffects && reducedMotion.value !== 'reduce');
-	const motionSpeed = computed(() => previewSpeed.value ?? settings.value.animationSpeed);
+	const motionEnabled = computed(() => displayedSettings.value.motionEffects && reducedMotion.value !== 'reduce');
+	const motionSpeed = computed(() => previewSpeed.value ?? displayedSettings.value.animationSpeed);
 	provideUiMotion({ enabled: motionEnabled, speed: motionSpeed });
 	watch(
 		[motionEnabled, motionSpeed],
@@ -80,17 +101,6 @@
 		{ immediate: true },
 	);
 	onScopeDispose(() => preferences.disconnect());
-
-	// 认证首次读取在根组件挂载后启动，之后的后台刷新沿用原界面。
-	const checkingSession = ref(true);
-	watch(props.auth.checking, (checking) => {
-		if (!checking) checkingSession.value = false;
-	});
-
-	const desktop = shallowRef<Component>();
-	const desktopFailed = ref(false);
-	const desktopReady = ref(false);
-	let desktopLoad: Promise<void> | undefined;
 
 	function loadDesktop(): Promise<void> {
 		return (desktopLoad ??= import('./AppDesktop.vue')
@@ -135,7 +145,7 @@
 
 	const dark = usePreferredDark();
 	const selectedTheme = computed({
-		get: () => settings.value.themeId,
+		get: () => displayedSettings.value.themeId,
 
 		set: (themeId) => preferences.update({ themeId }),
 	});
@@ -163,7 +173,7 @@
 	onScopeDispose(() => registeredThemes.clear());
 
 	watch(
-		[dark, () => settings.value.theme],
+		[dark, () => displayedSettings.value.theme],
 		([systemDark, mode]) => {
 			document.documentElement.dataset.uiMode =
 				mode === 'dark' || (mode === 'system' && systemDark) ? 'dark' : 'light';
@@ -172,7 +182,7 @@
 	);
 
 	watch(
-		() => settings.value.wallpaper,
+		() => displayedSettings.value.wallpaper,
 		(wallpaper) => {
 			document.documentElement.dataset.uiWallpaper = wallpaper;
 		},
@@ -180,7 +190,7 @@
 	);
 
 	watch(
-		() => settings.value.windowThemeColor,
+		() => displayedSettings.value.windowThemeColor,
 		(color) => {
 			const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
 			if (meta) meta.content = color ?? DefaultWindowThemeColor;
@@ -189,7 +199,7 @@
 	);
 
 	watch(
-		() => settings.value.locale,
+		() => displayedSettings.value.locale,
 		(language) => {
 			locale.value = language;
 			document.documentElement.lang = language;
@@ -214,20 +224,21 @@
 	<LogNotices :log="log" />
 	<UiTransition preset="fade" :appear="false">
 		<AppStartup
-			v-if="checkingSession || resumingLogin() || (signedIn && !desktopReady)"
+			v-if="!loginVisible && !desktopReady"
 			:motion-enabled="motionEnabled"
 			:failed="desktopFailed"
 			@retry="reload"
 		/>
 	</UiTransition>
-	<AuthPage
-		v-if="!signedIn && !checkingSession && !resumingLogin()"
-		:auth="auth"
-		:contributions="contributions"
-		@sign-in="prepareHome"
-	>
+	<AuthPage v-if="loginVisible" :auth="auth" :contributions="contributions" @sign-in="prepareHome">
 		<template #language>
-			<UiSelect v-model="language" class="app-language" :options="languageOptions" :aria-label="t('language')" />
+			<UiSelect
+				v-model="language"
+				class="app-language"
+				:options="languageOptions"
+				:aria-label="t('language')"
+				:disabled="signedIn"
+			/>
 		</template>
 	</AuthPage>
 	<component
