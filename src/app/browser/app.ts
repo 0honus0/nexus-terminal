@@ -39,6 +39,9 @@ export class App {
 	#imports: Promise<void> | undefined;
 	#stopAuth: WatchHandle | undefined;
 	#phase: AbortController | undefined;
+	#sessionCheck: { signal: AbortSignal; task: Promise<void> } | undefined;
+	#sessionRetry: ReturnType<typeof setTimeout> | undefined;
+	#recoveringState: StateClient | undefined;
 	readonly #state = shallowRef<StateClient>();
 	readonly #desktopPluginsReady = shallowRef(false);
 	readonly #resumingLogin = shallowRef(loginRedirectRoute.test(location.pathname) && !!location.search);
@@ -65,27 +68,37 @@ export class App {
 
 	/** 认证状态决定插件清单来源。登录前后的同一修订可以复用加载器与实例。 */
 	start(): Promise<void> {
-		this.#controller.signal.throwIfAborted();
-		this.#stopAuth ??= watch(
-			() => {
-				const state = this.auth.state.value;
-				return state && (state.account?.id ?? null);
-			},
-			(account, previous) => {
-				if (account !== undefined) this.#enter(account, previous === 'owner');
-			},
-			{ immediate: true, flush: 'sync' },
-		);
-		return this.auth.refresh().catch((cause: unknown) => {
-			if (this.#resumingLogin.value) this.#finishLoginRedirect(location.pathname);
-			throw cause;
-		});
+		const { signal } = this.#controller;
+		signal.throwIfAborted();
+		if (!this.#stopAuth) {
+			this.#stopAuth = watch(
+				() => {
+					const state = this.auth.state.value;
+					return state && (state.account?.id ?? null);
+				},
+				(account, previous) => {
+					if (account !== undefined) this.#enter(account, previous === 'owner');
+				},
+				{ immediate: true, flush: 'sync' },
+			);
+			window.addEventListener('online', this.#recheckWhenVisible, { signal });
+			document.addEventListener('visibilitychange', this.#recheckWhenVisible, { signal });
+			window.addEventListener(
+				'pageshow',
+				(event) => {
+					if (event.persisted) this.#recheckWhenVisible();
+				},
+				{ signal },
+			);
+		}
+		return this.#checkSession();
 	}
 
 	close(): Promise<void> {
 		this.#controller.abort();
 		this.#stopAuth?.();
 		this.#phase?.abort();
+		clearTimeout(this.#sessionRetry);
 		this.#state.value?.close();
 		return this.#plugins.close();
 	}
@@ -110,6 +123,8 @@ export class App {
 	#enter(account: 'owner' | null, wasAuthenticated: boolean): void {
 		this.#phase?.abort();
 		this.#phase = new AbortController();
+		clearTimeout(this.#sessionRetry);
+		this.#recoveringState = undefined;
 		this.#state.value?.close();
 		this.#state.value = undefined;
 		this.#desktopPluginsReady.value = false;
@@ -134,7 +149,16 @@ export class App {
 			const client = new StateClient({
 				log: this.log,
 
-				onSessionExpired: () => void this.#recoverSession(client),
+				onSessionExpired: () => {
+					if (this.#state.value !== client) return;
+					this.#recoveringState = client;
+					const pending = this.#sessionCheck?.task;
+					if (pending) {
+						void pending.then(() => {
+							if (this.#recoveringState === client) return this.#checkSession();
+						});
+					} else void this.#checkSession();
+				},
 			});
 			state = client;
 			this.#source.connect(client, () => {
@@ -151,14 +175,33 @@ export class App {
 		}
 	}
 
-	async #recoverSession(client: StateClient): Promise<void> {
-		const signal = this.#phase?.signal;
-		if (!signal || signal.aborted || this.#state.value !== client) return;
+	readonly #recheckWhenVisible = (): void => {
+		if (document.visibilityState === 'visible') void this.#checkSession();
+	};
+
+	#checkSession(): Promise<void> {
+		const signal = this.#phase?.signal ?? this.#controller.signal;
+		if (signal.aborted) return Promise.resolve();
+		if (this.#sessionCheck?.signal === signal) return this.#sessionCheck.task;
+		clearTimeout(this.#sessionRetry);
+		const task = this.#reconcileSession(signal).finally(() => {
+			if (this.#sessionCheck?.task === task) this.#sessionCheck = undefined;
+		});
+		this.#sessionCheck = { signal, task };
+		return task;
+	}
+
+	async #reconcileSession(signal: AbortSignal): Promise<void> {
+		const recovering = this.#recoveringState;
 		try {
-			await this.auth.reconcileSession(signal);
-			if (!signal.aborted && this.#state.value === client && this.auth.state.value?.account) this.#connect();
+			await this.auth.reconcileSession(AbortSignal.any([signal, AbortSignal.timeout(8000)]));
+			if (signal.aborted || !recovering || recovering !== this.#state.value) return;
+			this.#recoveringState = undefined;
+			this.#connect();
 		} catch {
-			if (!signal.aborted && this.#state.value === client) this.auth.expire();
+			if (signal.aborted) return;
+			// Mobile browsers can resume the page before the connection is usable.
+			this.#sessionRetry = setTimeout(() => void this.#checkSession(), 3000);
 		}
 	}
 
@@ -171,15 +214,18 @@ export class App {
 		signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
 
 		const refresh = async (readAuth: boolean) => {
-			const prelogin = this.#source.refreshPrelogin(signal);
+			const preloginSignal = this.#resumingLogin.value
+				? AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+				: signal;
+			const prelogin = this.#source.refreshPrelogin(preloginSignal);
 			const results = await Promise.allSettled([
-				readAuth ? this.auth.refresh(signal) : undefined,
+				readAuth ? this.#checkSession() : undefined,
 				this.#resumingLogin.value ? pTimeout(prelogin, { milliseconds: 15_000, signal }) : prelogin,
 			]);
 			if (signal.aborted) return;
 			if (results.some(({ status }) => status === 'rejected'))
 				this.log.report({ source: 'app', level: 'warn', code: 'APP_PRELOGIN_REFRESH_FAILED' });
-			if (this.#resumingLogin.value) await this.#resumeLogin();
+			if (this.#resumingLogin.value && results[1]?.status === 'fulfilled') await this.#resumeLogin();
 			if (signal.aborted) return;
 			timer = setTimeout(() => void refresh(true), 3000);
 		};

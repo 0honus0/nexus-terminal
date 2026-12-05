@@ -1,4 +1,5 @@
 import { computed, ref, shallowReadonly, shallowRef } from 'vue';
+import { promiseTimeout } from '@vueuse/core';
 import { HttpProblemSchema } from '../../http/http-problem-http-types.js';
 import type { LogApi } from '../../log/browser/log-api.js';
 import { CodedError } from '../../utils/error.js';
@@ -43,7 +44,7 @@ export class AuthApi {
 		const revision = ++this.#revision;
 		this.#reads.value++;
 		try {
-			const response = await this.#request(authStatePath, { signal: lifetime });
+			const response = await this.#request(authStatePath, { signal: lifetime, cache: 'no-store' });
 			const state = AuthStateSchema.parse(await response.json());
 			lifetime.throwIfAborted();
 			if (revision <= this.#published) return;
@@ -71,7 +72,7 @@ export class AuthApi {
 			baseURL,
 			signal,
 
-			onComplete: () => this.refresh(signal),
+			onComplete: () => this.#confirmPluginSession(signal),
 		});
 	}
 
@@ -90,18 +91,26 @@ export class AuthApi {
 		await this.refresh(signal);
 	}
 
-	/** 来自宿主状态连接的会话撤销通知。 */
-	expire(): void {
-		const state = this.#state.value;
-		if (!state?.account) return;
-		this.#published = ++this.#revision;
-		this.#state.value = { ...state, account: null };
-	}
-
 	reportFailure(cause: unknown): void {
 		if (this.#signal.aborted) return;
 		const code = cause instanceof CodedError ? cause.code : 'AUTH_REQUEST_FAILED';
 		this.#log.report({ source: 'auth', level: 'error', code, userVisible: true });
+	}
+
+	async #confirmPluginSession(signal: AbortSignal): Promise<void> {
+		const lifetime = AbortSignal.any([signal, this.#signal]);
+		lifetime.throwIfAborted();
+		this.#published = ++this.#revision;
+		for (let attempt = 0; ; attempt++) {
+			try {
+				await this.refresh(AbortSignal.any([lifetime, AbortSignal.timeout(4000)]));
+				break;
+			} catch (cause) {
+				if (lifetime.aborted || attempt === 2) throw cause;
+				await promiseTimeout(1000);
+			}
+		}
+		if (!this.#state.value?.account) throw new CodedError('AUTH_STATE_READ_FAILED');
 	}
 
 	async #change(path: string, input: object, signal: AbortSignal): Promise<void> {

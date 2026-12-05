@@ -239,6 +239,9 @@ importers:
       '@1adybug/mi-sans':
         specifier: ^0.1.2
         version: 0.1.2
+      '@floating-ui/vue':
+        specifier: 2.0.1
+        version: 2.0.1(vue@3.5.45(typescript@6.0.3))
       '@lucide/vue':
         specifier: 1.72.0
         version: 1.72.0(vue@3.5.45(typescript@6.0.3))

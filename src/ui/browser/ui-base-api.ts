@@ -10,4 +10,6 @@ export { default as UiSelect } from './components/UiSelect.vue';
 
 export { default as UiToastStack } from './components/UiToastStack.vue';
 
+export { default as UiTooltipLayer } from './components/UiTooltipLayer.vue';
+
 export { default as UiTransition } from './components/UiTransition.vue';

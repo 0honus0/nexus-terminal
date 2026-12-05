@@ -3,6 +3,7 @@ import { mergeConfig } from 'vite';
 import host from '../vite.config.js';
 
 const config = mergeConfig(host, {
+	cacheDir: fileURLToPath(new URL('../node_modules/.vite-browser-tests', import.meta.url)),
 	resolve: {
 		alias: [
 			{

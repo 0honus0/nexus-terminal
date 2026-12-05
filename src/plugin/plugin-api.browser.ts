@@ -15,7 +15,7 @@ export { buildPluginDependencyGraph } from './plugin-dependencies.js';
 
 export { resolveApplicationLabel } from './browser/plugin-contribution-api.js';
 
-export { resolvePluginIcon } from './browser/plugin-icons.js';
+export { resolvePluginIcon, resolvePluginIconAppearance, type PluginIconAppearance } from './browser/plugin-icons.js';
 
 export { PluginRuntime, type BrowserPluginTarget } from './browser/plugin-runtime-api.js';
 

@@ -318,6 +318,12 @@
 	}
 	.ui-dialog__footer :deep([data-ui='button']) {
 		--ui-button-height: var(--ui-dialog-action-height, 40px);
+		--ui-button-border: color-mix(in srgb, currentColor 28%, var(--ui-border));
+		--ui-button-hover-border: color-mix(in srgb, currentColor 44%, var(--ui-border));
+	}
+	.ui-dialog__footer :deep([data-ui='button'][data-appearance='solid'][data-tone='primary']) {
+		--ui-button-border: var(--ui-primary-hover);
+		--ui-button-hover-border: color-mix(in srgb, var(--ui-primary-hover) 78%, var(--ui-text));
 	}
 	html[data-layout-profile='compact'] .ui-dialog {
 		--ui-dialog-padding: 20px;

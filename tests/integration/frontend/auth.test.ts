@@ -13,7 +13,10 @@ function fixture() {
 	return { auth, signal, log };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+	vi.useRealTimers();
+	vi.unstubAllGlobals();
+});
 
 describe('浏览器认证会话', () => {
 	it('服务端撤销会话后丢弃迟到的已登录状态', async () => {
@@ -21,18 +24,40 @@ describe('浏览器认证会话', () => {
 		const fetch = vi
 			.fn<typeof globalThis.fetch>()
 			.mockResolvedValueOnce(Response.json(signedIn))
-			.mockReturnValueOnce(late.promise);
+			.mockReturnValueOnce(late.promise)
+			.mockResolvedValueOnce(Response.json(signedOut));
 		vi.stubGlobal('fetch', fetch);
 		const { auth, signal } = fixture();
 		try {
 			await auth.refresh();
 			const pending = auth.refresh();
 			expect(auth.checking.value).toBe(true);
-			auth.expire();
+			await auth.reconcileSession(signal.signal);
 			late.resolve(Response.json(signedIn));
 			await pending;
 			expect(auth.state.value).toEqual(signedOut);
 			expect(auth.checking.value).toBe(false);
+		} finally {
+			signal.abort();
+		}
+	});
+
+	it('保留短暂查询失败的会话，恢复后再发布服务端状态', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi
+				.fn<typeof globalThis.fetch>()
+				.mockResolvedValueOnce(Response.json(signedIn))
+				.mockRejectedValueOnce(new TypeError('connection interrupted'))
+				.mockResolvedValueOnce(Response.json(signedOut)),
+		);
+		const { auth, signal } = fixture();
+		try {
+			await auth.refresh();
+			await expect(auth.reconcileSession(signal.signal)).rejects.toThrow('connection interrupted');
+			expect(auth.state.value).toEqual(signedIn);
+			await auth.reconcileSession(signal.signal);
+			expect(auth.state.value).toEqual(signedOut);
 		} finally {
 			signal.abort();
 		}
@@ -53,6 +78,29 @@ describe('浏览器认证会话', () => {
 			).rejects.toThrow('connection interrupted');
 			expect(auth.state.value).toEqual(signedIn);
 			expect(fetch.mock.calls.map(([, options]) => options?.method ?? 'GET')).toEqual(['GET', 'POST', 'GET']);
+		} finally {
+			signal.abort();
+		}
+	});
+
+	it('插件建立会话后重试中断的会话查询', async () => {
+		vi.useFakeTimers();
+		const fetch = vi
+			.fn<typeof globalThis.fetch>()
+			.mockResolvedValueOnce(Response.json(signedOut))
+			.mockRejectedValueOnce(new TypeError('connection interrupted'))
+			.mockResolvedValueOnce(Response.json(signedIn));
+		vi.stubGlobal('fetch', fetch);
+		const { auth, signal } = fixture();
+		try {
+			await auth.refresh();
+			const login = auth.runPluginLogin('/api/auth/plugins/fixture/', signal.signal, (action) =>
+				action.onComplete(),
+			);
+			await vi.advanceTimersByTimeAsync(1000);
+			await login;
+			expect(auth.state.value).toEqual(signedIn);
+			expect(fetch.mock.calls.map(([path]) => path)).toEqual(Array(3).fill('/api/auth/state'));
 		} finally {
 			signal.abort();
 		}

@@ -33,6 +33,10 @@
 <template>
 	<button
 		data-ui="button"
+		:data-ui-tooltip="
+			(props.title ?? (props.iconOnly && typeof $attrs['aria-label'] === 'string' ? $attrs['aria-label'] : '')) ||
+			undefined
+		"
 		:data-appearance="props.appearance"
 		:data-tone="props.tone"
 		:data-density="props.density"

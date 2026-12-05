@@ -517,7 +517,7 @@
 		<template #footer>
 			<slot v-if="stage === 'details'" name="detailsFooter" />
 			<template v-else>
-				<UiButton ref="secondaryAction" class="install-cancel" @click="secondary">
+				<UiButton ref="secondaryAction" @click="secondary">
 					{{ secondaryLabel }}
 				</UiButton>
 				<MarketplaceOperationButton
@@ -541,11 +541,6 @@
 </template>
 
 <style scoped>
-	.install-cancel {
-		--ui-button-border: color-mix(in srgb, var(--ui-text) 28%, var(--ui-border));
-		--ui-button-hover-border: color-mix(in srgb, var(--ui-text) 44%, var(--ui-border));
-	}
-
 	:global(.marketplace-install-dialog) {
 		--ui-dialog-footer-min-content-height: var(--ui-dialog-action-height, 40px);
 	}

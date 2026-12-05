@@ -10,6 +10,8 @@ export const WindowTitlebarSizeSchema = z.enum(['compact', 'standard', 'comforta
 
 export const WindowTitlebarHeights = { compact: 36, standard: 44, comfortable: 52 } as const;
 
+export const CompactWindowTitlebarHeights = { compact: 30, standard: 36, comfortable: 42 } as const;
+
 export const DefaultWindowThemeColor = '#343a40';
 
 export const SettingsPreferencesSchema = z.strictObject({

@@ -1,16 +1,37 @@
-import { Fingerprint, KeyRound, Server, ShieldCheck, SquareTerminal, Terminal, Wrench } from '@lucide/vue';
+import {
+	Fingerprint,
+	FolderOpen,
+	KeyRound,
+	Monitor,
+	Server,
+	ShieldCheck,
+	SquareTerminal,
+	Terminal,
+	Wrench,
+} from '@lucide/vue';
 import type { Component } from 'vue';
 
-const icons: ReadonlyMap<string, Component> = new Map([
-	['fingerprint', Fingerprint],
-	['key-round', KeyRound],
-	['server', Server],
-	['shield-check', ShieldCheck],
-	['square-terminal', SquareTerminal],
-	['terminal', Terminal],
-	['wrench', Wrench],
+export interface PluginIconAppearance {
+	readonly component: Component;
+	readonly color?: string;
+}
+
+const icons: ReadonlyMap<string, PluginIconAppearance> = new Map([
+	['fingerprint', { component: Fingerprint, color: 'var(--ui-app-rose)' }],
+	['folder-open', { component: FolderOpen, color: 'var(--ui-app-copper)' }],
+	['key-round', { component: KeyRound, color: 'var(--ui-app-amber)' }],
+	['monitor', { component: Monitor, color: 'var(--ui-app-blue)' }],
+	['server', { component: Server }],
+	['shield-check', { component: ShieldCheck, color: 'var(--ui-app-cyan)' }],
+	['square-terminal', { component: SquareTerminal }],
+	['terminal', { component: Terminal }],
+	['wrench', { component: Wrench }],
 ]);
 
-export function resolvePluginIcon(icon?: string): Component | undefined {
+export function resolvePluginIconAppearance(icon?: string): PluginIconAppearance | undefined {
 	return icon ? icons.get(icon) : undefined;
+}
+
+export function resolvePluginIcon(icon?: string): Component | undefined {
+	return resolvePluginIconAppearance(icon)?.component;
 }

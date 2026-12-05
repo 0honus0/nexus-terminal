@@ -90,7 +90,13 @@
 		>
 			<ChevronRight :size="12" />
 		</UiButton>
-		<nav id="desktop-dock" class="desktop-dock" :aria-label="t('desktop.tools')" :inert="!expanded">
+		<nav
+			id="desktop-dock"
+			class="desktop-dock"
+			:aria-label="t('desktop.tools')"
+			:inert="!expanded"
+			data-ui-tooltip-side="top"
+		>
 			<UiButton
 				class="dock-action"
 				icon-only

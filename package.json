@@ -57,6 +57,7 @@
   },
   "devDependencies": {
     "@1adybug/mi-sans": "^0.1.2",
+    "@floating-ui/vue": "2.0.1",
     "@lucide/vue": "1.72.0",
     "@nexus-terminal/format": "file:scripts/format",
     "@playwright/test": "^1.65.1",

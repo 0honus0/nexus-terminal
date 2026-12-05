@@ -1,6 +1,6 @@
 <script setup lang="ts">
 	import type { WindowLauncher } from '../../window/browser/window-plugin-api.js';
-	import { useEventListener, usePreferredDark, usePreferredReducedMotion } from '@vueuse/core';
+	import { promiseTimeout, useEventListener, usePreferredDark, usePreferredReducedMotion } from '@vueuse/core';
 	import { computed, onScopeDispose, ref, shallowRef, watch, type Component } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import type { StateClient } from '../../state/browser/state-api.js';
@@ -10,7 +10,7 @@
 	import { DefaultWindowThemeColor, type SettingsPreferences } from '../../settings/settings-types.js';
 	import type { PluginContributionList, PluginThemeEntry } from '../../plugin/plugin-api.browser.js';
 	import type { PluginRuntimeInfo } from '../../plugin/plugin-state-types.js';
-	import { UiSelect, UiTransition } from '../../ui/browser/ui-base-api.js';
+	import { UiSelect, UiTooltipLayer, UiTransition } from '../../ui/browser/ui-base-api.js';
 	import { provideUiMotion } from '../../ui/browser/ui-motion-api.js';
 	import { provideUiThemes, UiThemes } from '../../ui/browser/ui-theme-api.js';
 	import AppStartup from './AppStartup.vue';
@@ -45,16 +45,14 @@
 	});
 	const signedIn = computed(() => !!props.auth.state.value?.account);
 
-	// 认证首次读取在根组件挂载后启动，之后的后台刷新沿用原界面。
-	const checkingSession = ref(true);
-	watch(props.auth.checking, (checking) => {
-		if (!checking) checkingSession.value = false;
-	});
+	// Keep startup visible until the server has confirmed the initial session state.
+	const checkingSession = computed(() => props.auth.state.value === undefined);
 
 	const desktop = shallowRef<Component>();
 	const desktopFailed = ref(false);
 	const desktopReady = ref(false);
 	let desktopLoad: Promise<void> | undefined;
+	const desktopReloadKey = 'nexus.desktop.reloading';
 	// 登录页已显示时，等桌面首屏可呈现后再切换。
 	const loginVisible = computed<boolean>((wasVisible) => {
 		if (checkingSession.value || props.resumingLogin()) return false;
@@ -118,6 +116,37 @@
 		void loadDesktop().catch(() => undefined);
 	}
 
+	async function recoverDesktop(signal: AbortSignal): Promise<boolean> {
+		const active = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
+		try {
+			if (sessionStorage.getItem(desktopReloadKey)) return false;
+			while (!active.aborted) {
+				try {
+					await props.auth.reconcileSession(active);
+					break;
+				} catch {
+					if (!active.aborted) await promiseTimeout(1000);
+				}
+			}
+			if (active.aborted || !signedIn.value) return false;
+			// A failed module fetch can stay cached for this document.
+			sessionStorage.setItem(desktopReloadKey, 'true');
+			location.reload();
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
+	function markDesktopReady(): void {
+		desktopReady.value = true;
+		try {
+			sessionStorage.removeItem(desktopReloadKey);
+		} catch {
+			// Session storage may be disabled by the browser.
+		}
+	}
+
 	watch(
 		signedIn,
 		(active, _, onCleanup) => {
@@ -130,7 +159,12 @@
 			const scope = new AbortController();
 			onCleanup(() => scope.abort());
 			desktopFailed.value = false;
-			void loadDesktop().catch(() => {
+			void loadDesktop().catch(async (cause: unknown) => {
+				if (scope.signal.aborted) return;
+				const loadFailed =
+					cause instanceof TypeError ||
+					(cause instanceof Error && cause.message.startsWith('Unable to preload CSS for '));
+				if (loadFailed && (await recoverDesktop(scope.signal))) return;
 				if (scope.signal.aborted) return;
 				desktopFailed.value = true;
 				props.log.report({ source: 'app', level: 'error', code: 'APP_DESKTOP_LOAD_FAILED' });
@@ -221,6 +255,7 @@
 </script>
 
 <template>
+	<UiTooltipLayer />
 	<LogNotices :log="log" />
 	<UiTransition preset="fade" :appear="false">
 		<AppStartup
@@ -254,7 +289,7 @@
 		:plugin-runtime="getPluginRuntime()"
 		:signing-out="signingOut"
 		:window-launcher="windowLauncher"
-		@ready="desktopReady = true"
+		@ready="markDesktopReady"
 		@logout="logout"
 	/>
 </template>

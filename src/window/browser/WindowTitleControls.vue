@@ -119,7 +119,7 @@
 				<div
 					class="window-tab"
 					:data-tone="tab.status?.tone"
-					:title="tab.status ? tab.label + ' · ' + tab.status.label : undefined"
+					:data-ui-tooltip="tab.status ? tab.label + ' · ' + tab.status.label : undefined"
 				>
 					<TabsTrigger
 						:value="tab.id"
@@ -210,6 +210,7 @@
 
 <style scoped>
 	.window-tabs {
+		--_tab-add-space: 0px;
 		display: flex;
 		align-items: stretch;
 		flex: 1;
@@ -217,14 +218,19 @@
 		min-width: 0;
 		container-type: inline-size;
 	}
+	.window-tabs:has(> [data-ui='button']) {
+		--_tab-add-space: calc(var(--ui-button-height) + 2px);
+	}
 	.window-tabs__list {
+		--_tab-curve-size: 8px;
 		display: flex;
 		align-items: stretch;
-		gap: 2px;
+		gap: 5px;
 		min-width: 0;
 		flex-wrap: nowrap;
 		overflow: auto hidden;
-		padding: 1px 2px;
+		padding-inline: var(--_tab-curve-size);
+		scroll-padding-inline: var(--_tab-curve-size);
 		scrollbar-width: none;
 		overscroll-behavior-x: contain;
 		touch-action: none;
@@ -240,34 +246,12 @@
 		display: flex;
 		align-items: center;
 		flex: none;
-		max-width: clamp(76px, calc(100cqi - var(--ui-button-height) - 6px), 210px);
-		border: 1px solid transparent;
-		border-radius: 7px;
+		max-width: clamp(76px, calc(100cqi - var(--_tab-add-space) - 2 * var(--_tab-curve-size)), 210px);
+		border-radius: 9px 9px 0 0;
 		color: var(--ui-muted);
 		transition:
 			background var(--ui-motion-duration, 150ms) ease,
 			color var(--ui-motion-duration, 150ms) ease;
-	}
-	.window-tab + .window-tab:not(:has([data-state='active']))::before {
-		content: '';
-		position: absolute;
-		left: -2px;
-		top: 50%;
-		width: 1px;
-		height: 15px;
-		transform: translateY(-50%);
-		border-radius: 999px;
-		background: light-dark(
-			color-mix(in srgb, var(--ui-text) 16%, transparent),
-			color-mix(in srgb, var(--ui-text) 18%, transparent)
-		);
-		pointer-events: none;
-		transition: opacity var(--ui-motion-duration, 120ms) ease;
-	}
-	.window-tab:has([data-state='active']) + .window-tab:not(:has([data-state='active']))::before,
-	.window-tab:hover + .window-tab:not(:has([data-state='active']))::before,
-	.window-tab:not(:has([data-state='active'])):hover::before {
-		opacity: 0;
 	}
 	.window-tab:not(:has([data-state='active'])):hover {
 		background: light-dark(
@@ -301,10 +285,34 @@
 		background: color-mix(in srgb, var(--_tab-tone) 18%, transparent);
 	}
 	.window-tab:has([data-state='active']) {
-		border-color: color-mix(in srgb, var(--ui-text) 16%, transparent);
+		z-index: 1;
 		background: var(--ui-surface);
-		box-shadow: 0 1px 2px color-mix(in srgb, var(--ui-text) 9%, transparent);
 		color: var(--ui-text);
+	}
+	.window-tab:has([data-state='active'])::before,
+	.window-tab:has([data-state='active'])::after {
+		position: absolute;
+		bottom: 0;
+		width: var(--_tab-curve-size);
+		height: var(--_tab-curve-size);
+		pointer-events: none;
+		content: '';
+	}
+	.window-tab:has([data-state='active'])::before {
+		right: 100%;
+		background: radial-gradient(
+			circle at top left,
+			transparent calc(var(--_tab-curve-size) - 0.5px),
+			var(--ui-surface) var(--_tab-curve-size)
+		);
+	}
+	.window-tab:has([data-state='active'])::after {
+		left: 100%;
+		background: radial-gradient(
+			circle at top right,
+			transparent calc(var(--_tab-curve-size) - 0.5px),
+			var(--ui-surface) var(--_tab-curve-size)
+		);
 	}
 	.window-tab[data-tone='warning']:has([data-state='active']),
 	.window-tab[data-tone='danger']:has([data-state='active']),
@@ -368,7 +376,7 @@
 	}
 	.window-tab > :deep([data-ui='button']) {
 		flex: none;
-		--ui-button-height: min(28px, calc(var(--_titlebar-height) - 12px));
+		--ui-button-height: var(--_window-tab-close-height, min(28px, calc(var(--_titlebar-height) - 12px)));
 		margin-inline-end: 1px;
 		border-radius: 999px;
 		opacity: 0.56;

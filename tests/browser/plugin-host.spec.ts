@@ -67,14 +67,12 @@ for (const firstReadFailed of [false, true]) {
 		try {
 			await page.goto('/');
 			if (firstReadFailed) {
-				const retry = page.getByRole('button', { name: 'Try again', exact: true });
-				await expect(retry).toBeVisible();
-				expect(reads).toBe(1);
+				await expect(page.getByRole('status', { name: 'Preparing your workspace' })).toBeVisible();
+				await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(0);
 				expect(preloginReads).toBe(0);
-				await retry.click();
 			}
 
-			await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+			await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible({ timeout: 8000 });
 			await expect.poll(() => preloginReads).toBe(1);
 			expect(reads).toBe(initialReads);
 			releasePrelogin.resolve();
@@ -87,7 +85,74 @@ for (const firstReadFailed of [false, true]) {
 	});
 }
 
+for (const failsAgain of [false, true]) {
+	test(`桌面资源读取失败后只自动重载一次（再次失败：${failsAgain}）`, async ({ page, host: _host }) => {
+		let reads = 0;
+		await page.route(
+			(url) => url.pathname.endsWith('/AppDesktop.vue') && !url.searchParams.has('vue'),
+			async (route) => {
+				if (++reads === 1 || failsAgain) await route.abort('internetdisconnected');
+				else await route.continue();
+			},
+		);
+		await page.goto('/');
+		if (failsAgain) {
+			await expect(page.getByRole('button', { name: 'Reload page' })).toBeVisible();
+			await expect(page.locator('.desktop-shell')).toHaveCount(0);
+		} else {
+			await expect(page.locator('.desktop-shell')).toBeVisible();
+			await expect(page.getByRole('button', { name: 'Reload page' })).toHaveCount(0);
+		}
+		expect(reads).toBe(2);
+		await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(0);
+		await expect(page).toHaveURL(/\/$/u);
+	});
+}
+
 const installedPluginsPath = `**/api/plugins/${encodeURIComponent(MarketplacePluginId)}/manager/plugins`;
+
+test('窗口按钮的全局提示响应悬停和键盘，并随操作关闭', async ({ page, host: _host }) => {
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	const settings = page.getByRole('region', { name: 'Settings', exact: true });
+	const maximize = settings.getByRole('button', { name: 'Maximize', exact: true });
+	const tooltip = page.getByRole('tooltip', { name: 'Maximize', exact: true });
+	await expect(maximize).not.toHaveAttribute('title');
+	await maximize.hover();
+	await expect(tooltip).toBeVisible();
+	await page.mouse.move(1, 1);
+	await expect(tooltip).toHaveCount(0);
+
+	await settings.getByRole('button', { name: 'Minimize', exact: true }).focus();
+	await page.keyboard.press('Tab');
+	await expect(maximize).toBeFocused();
+	await expect(tooltip).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(tooltip).toHaveCount(0);
+	await expect(maximize).toBeFocused();
+	await settings.evaluate((settingsWindow) => {
+		const input = document.createElement('input');
+		input.setAttribute('aria-label', 'Escape action');
+		input.value = 'clear me';
+		input.addEventListener('keydown', (event) => {
+			if (event.key !== 'Escape') return;
+			input.value = '';
+			event.stopPropagation();
+		});
+		settingsWindow.querySelector('.application-window__body')!.append(input);
+	});
+	const input = settings.getByRole('textbox', { name: 'Escape action' });
+	await input.focus();
+	await maximize.hover();
+	await expect(tooltip).toBeVisible();
+	await input.press('Escape');
+	await expect(input).toHaveValue('');
+	await expect(tooltip).toHaveCount(0);
+	await input.evaluate((element) => element.remove());
+	await maximize.click();
+	await expect(tooltip).toHaveCount(0);
+	await expect(settings.getByRole('button', { name: 'Restore window', exact: true })).toBeVisible();
+});
 
 for (const keepLoginMethod of [true, false]) {
 	test(`手机通行密钥登录等桌面就绪后一次切换（保留入口 ${keepLoginMethod}）`, async ({ page, host: _host }) => {
@@ -1396,6 +1461,7 @@ test('全局标题栏高度同时调整系统窗口与插件标签栏', async ({
 	await expect(settingsBar).toHaveCSS('height', '52px');
 
 	await page.setViewportSize({ width: 320, height: 800 });
+	await expect(settingsBar).toHaveCSS('height', '42px');
 	await expect(control).toHaveCSS('text-align', 'center');
 	const selectedLabel = control.locator('.ui-select__value');
 	await expect.poll(() => selectedLabel.evaluate((label) => label.scrollWidth - label.clientWidth)).toBe(0);

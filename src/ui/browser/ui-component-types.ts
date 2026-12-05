@@ -30,6 +30,8 @@ export type UiButtonDensity = UiControlDensity;
 export type UiButtonLoadingAnimation = 'icon' | 'spinner';
 
 export interface UiButtonProps {
+	/** 已本地化的全局悬停提示。纯图标按钮默认使用 aria-label。 */
+	title?: string;
 	appearance?: UiButtonAppearance;
 	tone?: UiButtonTone;
 	density?: UiButtonDensity;

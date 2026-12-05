@@ -317,9 +317,10 @@
 		--ui-button-height: min(36px, calc(var(--_titlebar-height) - 7px));
 		align-items: stretch;
 		gap: 6px;
-		padding: calc(3px + var(--_titlebar-safe-top)) 6px 3px;
+		padding: calc(6px + var(--_titlebar-safe-top)) 6px 0 0;
+		border-bottom: 0;
 		background: color-mix(in srgb, var(--ui-window-header, var(--ui-surface)) 88%, var(--ui-text));
-		border-color: color-mix(in srgb, var(--ui-text) 24%, var(--ui-surface));
+		box-shadow: inset 0 -1px color-mix(in srgb, var(--ui-border) 76%, var(--ui-surface));
 	}
 	.application-window__titlebar:has(.window-tabs) .application-window__controls {
 		align-self: center;
@@ -375,15 +376,18 @@
 		box-shadow: none;
 	}
 	.is-compact .application-window__titlebar {
+		--_titlebar-height: var(--ui-compact-window-titlebar-height, 36px);
 		--_titlebar-safe-top: env(safe-area-inset-top);
+		--ui-button-height: min(34px, calc(var(--_titlebar-height) - 4px));
 		padding-top: env(safe-area-inset-top);
 		padding-left: max(14px, env(safe-area-inset-left));
 		padding-right: max(10px, env(safe-area-inset-right));
 	}
 	.is-compact .application-window__titlebar:has(.window-tabs) {
+		--_window-tab-close-height: min(28px, calc(var(--_titlebar-height) - 6px));
 		gap: 3px;
+		padding-block-start: calc(3px + var(--_titlebar-safe-top));
 		padding-inline: max(3px, env(safe-area-inset-left)) max(3px, env(safe-area-inset-right));
-		padding-top: calc(3px + var(--_titlebar-safe-top));
 	}
 	.is-compact .application-window__body {
 		padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);

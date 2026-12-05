@@ -20,13 +20,13 @@
 	import {
 		contributionPluginId,
 		resolveApplicationLabel,
-		resolvePluginIcon,
+		resolvePluginIconAppearance,
 		type PluginContributionList,
 	} from '../../plugin/plugin-api.browser.js';
 	import type { PluginRuntimeInfo } from '../../plugin/plugin-state-types.js';
 	import { SettingsApp, SettingsTile } from '../../settings/browser/settings-api.js';
 	import type { SettingsPreferencesApi } from '../../settings/browser/settings-preferences-api.js';
-	import { WindowTitlebarHeights } from '../../settings/settings-types.js';
+	import { CompactWindowTitlebarHeights, WindowTitlebarHeights } from '../../settings/settings-types.js';
 	import type { AuthApi } from '../../auth/browser/auth-api.js';
 	import { UiButton, UiEmptyState } from '../../ui/browser/ui-components-api.js';
 
@@ -121,8 +121,8 @@
 		() =>
 			new Map(
 				installed.value?.flatMap(({ pluginId, icon }) => {
-					const component = resolvePluginIcon(icon);
-					return component ? [[pluginId, component] as const] : [];
+					const appearance = resolvePluginIconAppearance(icon);
+					return appearance ? [[pluginId, appearance] as const] : [];
 				}),
 			),
 	);
@@ -136,7 +136,7 @@
 							id: entry.id,
 							pluginId: entry.context.self.id,
 							label: resolveApplicationLabel(entry.label, locale.value),
-							icon: pluginIcons.value.get(entry.context.self.id) ?? entry.icon,
+							icon: pluginIcons.value.get(entry.context.self.id)?.component ?? entry.icon,
 							visible: desktop.isTileVisible(entry.key),
 							tileSize: entry.defaultTileSize && {
 								w: entry.defaultTileSize.columns,
@@ -272,7 +272,10 @@
 		:escape-action="settings.escapeAction"
 		:window-launcher="windowLauncher"
 		@blocked-application="recoverDependency"
-		:style="{ '--ui-window-titlebar-height': WindowTitlebarHeights[settings.windowTitlebarSize] + 'px' }"
+		:style="{
+			'--ui-window-titlebar-height': WindowTitlebarHeights[settings.windowTitlebarSize] + 'px',
+			'--ui-compact-window-titlebar-height': CompactWindowTitlebarHeights[settings.windowTitlebarSize] + 'px',
+		}"
 	>
 		<template #tile="{ application, size, open }">
 			<MarketplaceTile

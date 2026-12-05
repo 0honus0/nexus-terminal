@@ -862,6 +862,7 @@
 					type="button"
 					class="marketplace-nav__item"
 					:aria-label="t('marketplaceTile.manage')"
+					:data-ui-tooltip="t('marketplaceTile.manage')"
 					:aria-pressed="managing"
 					@click="setManaging(true)"
 				>
@@ -1188,10 +1189,7 @@
 			</MarketplaceOperationDetails>
 			<template v-if="managed" #footer>
 				<template v-if="confirmingUninstall">
-					<UiButton
-						class="marketplace-operation-cancel"
-						@click="uninstallSubmitting ? (managedOpen = false) : cancelUninstall()"
-					>
+					<UiButton @click="uninstallSubmitting ? (managedOpen = false) : cancelUninstall()">
 						{{ t(uninstallSubmitting ? 'marketplace.close' : 'marketplace.cancel') }}
 					</UiButton>
 					<MarketplaceOperationButton
@@ -1255,7 +1253,7 @@
 				:error="runtimeFailure && t('notices.' + runtimeFailure)"
 			/>
 			<template #footer>
-				<UiButton class="marketplace-operation-cancel" @click="runtimeChangeOpen = false">{{
+				<UiButton @click="runtimeChangeOpen = false">{{
 					t(runtimeSubmitting ? 'marketplace.close' : 'marketplace.cancel')
 				}}</UiButton>
 				<MarketplaceOperationButton
@@ -1283,11 +1281,7 @@
 			tone="danger"
 		>
 			<template #footer>
-				<UiButton
-					class="marketplace-operation-cancel"
-					:disabled="submittingIds.has(clearTarget.pluginId)"
-					@click="clearOpen = false"
-				>
+				<UiButton :disabled="submittingIds.has(clearTarget.pluginId)" @click="clearOpen = false">
 					{{ t('marketplace.cancel') }}
 				</UiButton>
 				<UiButton
@@ -1424,10 +1418,6 @@
 	:global(.marketplace-operation-dialog) {
 		--ui-dialog-width: 680px;
 		block-size: 560px;
-	}
-	.marketplace-operation-cancel {
-		--ui-button-border: color-mix(in srgb, var(--ui-text) 28%, var(--ui-border));
-		--ui-button-hover-border: color-mix(in srgb, var(--ui-text) 44%, var(--ui-border));
 	}
 	.marketplace-uninstall-data {
 		--data-accent: var(--ui-muted);

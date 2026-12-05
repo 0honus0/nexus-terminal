@@ -84,6 +84,15 @@
 		font-family: var(--ui-input-password-font-family, system-ui, sans-serif);
 		letter-spacing: 0;
 	}
+	.ui-input input[type='number'] {
+		appearance: textfield;
+		font-variant-numeric: tabular-nums;
+	}
+	.ui-input input[type='number']::-webkit-inner-spin-button,
+	.ui-input input[type='number']::-webkit-outer-spin-button {
+		appearance: none;
+		margin: 0;
+	}
 	.ui-input input::placeholder {
 		color: var(--ui-muted);
 		font-size: 13px;

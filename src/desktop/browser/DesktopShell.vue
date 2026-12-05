@@ -3,7 +3,7 @@
 	import { ChevronLeft, ChevronRight, MoveDiagonal2, Package, Plus, X } from '@lucide/vue';
 	import { useResizeObserver, useWindowSize } from '@vueuse/core';
 	import { PaginationList, PaginationListItem, PaginationRoot } from 'reka-ui';
-	import { computed, onMounted, onScopeDispose, ref, toValue, watch, type Component } from 'vue';
+	import { computed, onMounted, onScopeDispose, ref, toValue, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { LayoutProfiles, LayoutProfileSchema, resolveLayoutProfile } from '../../layout/layout-api.js';
 	import type { LogApi } from '../../log/browser/log-api.js';
@@ -13,6 +13,7 @@
 		resolveApplicationLabel,
 		type PluginComponentEntry,
 		type PluginContributionList,
+		type PluginIconAppearance,
 	} from '../../plugin/plugin-api.browser.js';
 	import {
 		UiButton,
@@ -38,7 +39,7 @@
 		defineProps<{
 			contributions: PluginContributionList;
 			blockedPlugins: ReadonlySet<string>;
-			pluginIcons: ReadonlyMap<string, Component>;
+			pluginIcons: ReadonlyMap<string, PluginIconAppearance>;
 			log: Pick<LogApi, 'report'>;
 			builtins: readonly DesktopApplication[];
 			desktop: DesktopApi;
@@ -103,7 +104,8 @@
 
 									label: () => resolveApplicationLabel(plugin.label, locale.value),
 
-									icon: pluginIcons.get(plugin.context.self.id) ?? plugin.icon ?? Package,
+									icon: pluginIcons.get(plugin.context.self.id)?.component ?? plugin.icon ?? Package,
+									color: pluginIcons.get(plugin.context.self.id)?.color,
 									multipleWindows: plugin.multipleWindows,
 									size: plugin.defaultWindowSize,
 									tileSize: plugin.defaultTileSize && {
@@ -398,6 +400,7 @@
 								class="desktop-tile__move"
 								type="button"
 								:aria-label="t('desktop.move', { title: tileLabel(tile) })"
+								:data-ui-tooltip="t('desktop.move', { title: tileLabel(tile) })"
 								@keydown="nudge"
 							/>
 							<span v-show="editing" class="desktop-tile__resize" aria-hidden="true">
@@ -408,6 +411,7 @@
 									class="desktop-tile__size"
 									type="button"
 									:aria-label="t('desktop.resize', { title: tileLabel(tile) })"
+									:data-ui-tooltip="t('desktop.resize', { title: tileLabel(tile) })"
 									@click="sizingKey = tile.key"
 								>
 									{{ tile.w }} × {{ tile.h }}
@@ -417,6 +421,7 @@
 									class="desktop-tile__remove"
 									type="button"
 									:aria-label="t('desktop.removeTile', { title: tileLabel(tile) })"
+									:data-ui-tooltip="t('desktop.removeTile', { title: tileLabel(tile) })"
 									@click="desktop.remove(profile, tile.key)"
 								>
 									<X :size="16" />
@@ -442,6 +447,7 @@
 						v-if="profile !== 'compact'"
 						type="button"
 						:aria-label="t('desktop.previousPage')"
+						:data-ui-tooltip="t('desktop.previousPage')"
 						:disabled="displayPages.length === 1"
 						@click="stepPage(-1)"
 					>
@@ -476,6 +482,7 @@
 									class="desktop-pages__remove"
 									type="button"
 									:aria-label="t('desktop.removePage', { page: item.value })"
+									:data-ui-tooltip="t('desktop.removePage', { page: item.value })"
 									:disabled="pages.length === 1"
 									@click="desktop.removePage(profile, displayPages[item.value - 1]!.pageId)"
 								>
@@ -489,6 +496,7 @@
 						v-if="profile !== 'compact'"
 						type="button"
 						:aria-label="t('desktop.nextPage')"
+						:data-ui-tooltip="t('desktop.nextPage')"
 						:disabled="displayPages.length === 1"
 						@click="stepPage(1)"
 					>
