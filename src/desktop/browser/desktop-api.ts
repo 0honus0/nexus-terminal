@@ -5,15 +5,9 @@ import { z } from 'zod';
 import { desktopRows, LayoutProfiles, LayoutProfileSchema, type LayoutProfile } from '../../layout/layout-api.js';
 import type { LogApi } from '../../log/browser/log-api.js';
 
-import type { WindowApplication } from '../../window/browser/window-api.js';
 import { findDesktopPosition } from './desktop-grid-layout.js';
 
-export {
-	computeDesktopGridMetrics,
-	paginateDesktopPages,
-	type DesktopDisplayPage,
-	type DesktopGridMetrics,
-} from './desktop-grid-layout.js';
+export { computeDesktopGridMetrics, paginateDesktopPages } from './desktop-grid-layout.js';
 
 export { default as DesktopShell } from './DesktopShell.vue';
 
@@ -47,10 +41,6 @@ type DesktopLayout = z.infer<typeof DesktopLayoutSchema>;
 export interface DesktopTileProps {
 	readonly size: { readonly columns: number; readonly rows: number };
 	open(): void;
-}
-
-export interface DesktopApplication extends WindowApplication {
-	readonly tileSize?: { readonly w: number; readonly h: number };
 }
 
 function emptyLayout(): DesktopLayout {
@@ -193,11 +183,11 @@ export class DesktopApi {
 		);
 	}
 
-	setTileVisible(key: string, label: string, visible: boolean, size?: DesktopApplication['tileSize']): void {
+	setTileVisible(key: string, label: string, visible: boolean): void {
 		for (const profile of LayoutProfileSchema.options) {
 			if (visible) {
 				const current = this.page(profile).id;
-				this.add(profile, { key, label, w: size?.w ?? 1, h: size?.h ?? 1 });
+				this.add(profile, { key, label, w: 1, h: 1 });
 				this.selectPage(profile, current);
 			} else this.remove(profile, key);
 		}

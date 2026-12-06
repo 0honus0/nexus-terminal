@@ -126,10 +126,11 @@ it('三档网格行高与列宽联动，短视口做无损溢出分页且保留�
 	expect(restored[0]!.page.tiles).toBe(tiles);
 });
 
-it('setTileVisible 未声明尺寸时默认 1×1，声明尺寸时按声明写入并受列数约束', () => {
+it('显示应用时使用 1×1 磁贴，手动加入较宽磁贴时受列数约束', () => {
 	const { desktop } = openDesktop();
 	desktop.setTileVisible('plugin:a', 'A', true);
-	desktop.setTileVisible('plugin:b', 'B', true, { w: 6, h: 2 });
+	for (const profile of ['compact', 'medium', 'wide'] as const)
+		desktop.add(profile, { key: 'plugin:b', label: 'B', w: 6, h: 2 });
 	expect(desktop.page('compact').tiles).toEqual([
 		{ key: 'plugin:a', label: 'A', x: 0, y: 0, w: 1, h: 1 },
 		{ key: 'plugin:b', label: 'B', x: 0, y: 1, w: 4, h: 2 },

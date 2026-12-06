@@ -33,7 +33,7 @@
 		min-width: 0;
 	}
 	.ui-form-row__body {
-		flex: 1 1 12rem;
+		flex: 1 1 var(--ui-form-label-basis, 12rem);
 		min-width: 0;
 	}
 	label {

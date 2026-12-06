@@ -2,7 +2,7 @@ import { GridStackEngine, type GridStackNode } from 'gridstack';
 import { desktopRows, LayoutProfiles, type LayoutProfile } from '../../layout/layout-api.js';
 import type { DesktopPage, DesktopTile } from './desktop-api.js';
 
-export interface DesktopGridMetrics {
+interface DesktopGridMetrics {
 	readonly cellHeight: number;
 	readonly margin: number;
 	readonly visibleRows: number;

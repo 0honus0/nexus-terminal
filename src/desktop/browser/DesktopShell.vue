@@ -25,8 +25,13 @@
 	} from '../../ui/browser/ui-components-api.js';
 	import { provideDismissLayers } from '../../ui/browser/ui-dismiss-layer-api.js';
 	import { useUiMotion } from '../../ui/browser/ui-motion-api.js';
-	import { WindowApi, WindowLayer, type DesktopWindow } from '../../window/browser/window-api.js';
-	import type { DesktopApi, DesktopApplication, DesktopPage, DesktopTile } from './desktop-api.js';
+	import {
+		WindowApi,
+		WindowLayer,
+		type DesktopWindow,
+		type WindowApplication,
+	} from '../../window/browser/window-api.js';
+	import type { DesktopApi, DesktopPage, DesktopTile } from './desktop-api.js';
 	import { computeDesktopGridMetrics, paginateDesktopPages, type DesktopDisplayPage } from './desktop-grid-layout.js';
 	import DesktopGrid from './DesktopGrid.vue';
 	import DesktopTileCover from './DesktopTileCover.vue';
@@ -53,7 +58,7 @@
 		pendingPluginNames: ReadonlyMap<string, string>;
 		inventorySettled: boolean;
 		log: Pick<LogApi, 'report'>;
-		builtins: readonly DesktopApplication[];
+		builtins: readonly WindowApplication[];
 		desktop: DesktopApi;
 		escapeAction: 'minimize' | 'close';
 		windowLauncher: Pick<WindowLauncher, 'attach'>;
@@ -105,7 +110,7 @@
 	});
 	const applications = computed(
 		() =>
-			new Map<string, DesktopApplication>([
+			new Map<string, WindowApplication>([
 				...builtins.map((app) => [app.key, app] as const),
 				...plugins.value
 					.filter(({ kind }) => kind === 'applications')
@@ -122,10 +127,6 @@
 									color: pluginIcons.get(plugin.context.self.id)?.color,
 									multipleWindows: plugin.multipleWindows,
 									size: plugin.defaultWindowSize,
-									tileSize: plugin.defaultTileSize && {
-										w: plugin.defaultTileSize.columns,
-										h: plugin.defaultTileSize.rows,
-									},
 									scrollMode: plugin.scrollMode,
 									scrollbarGutter: plugin.scrollbarGutter,
 									plugin,
@@ -235,14 +236,14 @@
 		...[...applications.value.values()].map((app) => ({
 			key: app.key,
 			label: app.label(),
-			w: app.tileSize?.w ?? 1,
-			h: app.tileSize?.h ?? 1,
+			w: 1,
+			h: 1,
 		})),
 		...[...widgets.value.values()].map((entry) => ({
 			key: entry.key,
 			label: toValue(entry.label),
-			w: entry.defaultTileSize?.columns ?? 1,
-			h: entry.defaultTileSize?.rows ?? 1,
+			w: 1,
+			h: 1,
 		})),
 	];
 
@@ -287,7 +288,7 @@
 		return windows.open(application);
 	}
 
-	function applicationForLaunch(key: string): DesktopApplication | undefined {
+	function applicationForLaunch(key: string): WindowApplication | undefined {
 		const pluginId = contributionPluginId(key);
 		if (pluginId && blockedPlugins.has(pluginId)) {
 			emit('blockedApplication', pluginId, openApplication);
@@ -828,9 +829,6 @@
 	.desktop-tile__move:focus-visible {
 		outline: 2px solid var(--ui-primary);
 		outline-offset: -3px;
-	}
-	.is-adjusting .desktop-tile__move {
-		cursor: grabbing;
 	}
 	.desktop-tile__remove {
 		right: 7px;

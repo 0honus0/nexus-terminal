@@ -5,12 +5,12 @@
 	import { useI18n } from 'vue-i18n';
 	import { UiButton } from '../../ui/browser/ui-base-api.js';
 	import type { WindowApi } from '../../window/browser/window-api.js';
-	import type { DesktopApplication } from './desktop-api.js';
+	import type { WindowApplication } from '../../window/browser/window-api.js';
 
 	const { windows, pins, applications } = defineProps<{
 		windows: WindowApi;
 		pins: readonly string[];
-		applications: ReadonlyMap<string, DesktopApplication>;
+		applications: ReadonlyMap<string, WindowApplication>;
 	}>();
 	const emit = defineEmits<{ add: []; prepare: [key: string]; open: [key: string, event: MouseEvent] }>();
 	const editing = defineModel<boolean>('editing', { required: true });

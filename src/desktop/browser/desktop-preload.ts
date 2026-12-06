@@ -1,13 +1,13 @@
 import { useStorage } from '@vueuse/core';
 import { computed, onScopeDispose, watch } from 'vue';
 import type { PluginComponentEntry } from '../../plugin/plugin-api.browser.js';
-import type { DesktopApplication } from './desktop-api.js';
+import type { WindowApplication } from '../../window/browser/window-api.js';
 
 const recentLimit = 8;
 const idleLimit = 2;
 
 export function useDesktopPreload(
-	applications: () => ReadonlyMap<string, DesktopApplication>,
+	applications: () => ReadonlyMap<string, WindowApplication>,
 	suggestedKeys: () => readonly string[],
 ) {
 	const recent = useStorage<string[]>('nexus.desktop.recent-applications', []);

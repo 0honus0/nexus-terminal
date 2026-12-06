@@ -111,6 +111,47 @@ for (const failsAgain of [false, true]) {
 
 const installedPluginsPath = `**/api/plugins/${encodeURIComponent(MarketplacePluginId)}/manager/plugins`;
 
+test('OpenID Connect 的完整名称显示在 1×1 磁贴内', async ({ page, host: _host }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	const pluginId = fixtureManifest.name;
+	await page.route(`**${marketplaceFrontendBase}/${encodeURIComponent(pluginId)}/*/index.js`, (route) =>
+		route.fulfill({
+			contentType: 'text/javascript',
+			body: `export function activate(context) {
+				context.contribute({ applications: [{ id: 'main', label: 'OpenID Connect', component: { render: () => null } }] });
+				context.self.readiness.set({ state: 'ready' });
+			}`,
+		}),
+	);
+	const tile = page.locator(`[data-tile="${pluginId}:applications:main"]`);
+	const launcher = tile.getByRole('button', { name: 'OpenID Connect', exact: true });
+	const title = launcher.locator('.desktop-cover__title');
+	for (const [width, height] of [
+		[320, 568],
+		[390, 844],
+		[1366, 768],
+	] as const) {
+		await page.setViewportSize({ width, height });
+		await page.goto('/');
+		await expect(launcher).toHaveAttribute('data-single', 'true');
+		await expect(title).toHaveText('OpenID Connect');
+		await expect
+			.poll(() =>
+				launcher.evaluate((element) => {
+					const name = element.querySelector('.desktop-cover__title')!;
+					const icon = element.querySelector('.application-tile__icon')!.getBoundingClientRect();
+					const bounds = element.getBoundingClientRect();
+					return {
+						textFits: name.scrollWidth <= name.clientWidth && name.scrollHeight <= name.clientHeight,
+						contentFits: icon.top >= bounds.top && name.getBoundingClientRect().bottom <= bounds.bottom,
+						iconSquare: Math.abs(icon.width - icon.height) < 1,
+					};
+				}),
+			)
+			.toEqual({ textFits: true, contentFits: true, iconSquare: true });
+	}
+});
+
 test('再次进入时会话确认后先显示桌面，插件就绪后在原位打开', async ({ page, host: _host }) => {
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await page.emulateMedia({ reducedMotion: 'reduce' });

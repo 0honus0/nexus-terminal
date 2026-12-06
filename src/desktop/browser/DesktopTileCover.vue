@@ -188,10 +188,14 @@
 		justify-content: center;
 		gap: clamp(4px, 6cqb, 6px);
 		width: 100%;
+		min-height: 0;
 		text-align: center;
 	}
 	.desktop-cover[data-single] .application-tile__icon {
-		width: clamp(44px, min(72cqi, 68cqb), 60px);
+		flex-shrink: 1;
+		width: auto;
+		height: clamp(44px, min(72cqi, 68cqb), 60px);
+		min-height: 0;
 		border: 0;
 		border-radius: 23%;
 		background: linear-gradient(
@@ -209,11 +213,12 @@
 		height: 54%;
 	}
 	.desktop-cover[data-single] .desktop-cover__title {
+		flex: none;
 		color: var(--ui-text);
 		font-size: clamp(11px, 13cqi, 12.5px);
 		font-weight: 520;
 		line-height: 1.3;
-		-webkit-line-clamp: 1;
+		overflow-wrap: anywhere;
 	}
 	@container (max-width: 190px) {
 		.desktop-cover__full-title {
@@ -339,7 +344,7 @@
 			border-radius: 7px;
 		}
 		.desktop-cover[data-single] .application-tile__icon {
-			width: clamp(28px, 56cqb, 42px);
+			height: clamp(28px, 56cqb, 42px);
 			border-radius: 23%;
 		}
 		.desktop-cover[data-single] .desktop-cover__identity {
@@ -360,7 +365,7 @@
 		.desktop-cover__art {
 			display: none;
 		}
-		.desktop-cover__title {
+		.desktop-cover:not([data-single]) .desktop-cover__title {
 			-webkit-line-clamp: 1;
 		}
 		.desktop-cover[data-summary] .desktop-cover__identity {

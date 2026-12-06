@@ -1,12 +1,13 @@
 <script setup lang="ts">
 	import { version as hostVersion } from '../../../package.json';
 	import type { WindowLauncher } from '../../window/browser/window-plugin-api.js';
+	import type { WindowApplication } from '../../window/browser/window-api.js';
 	import { Archive, Logs, Puzzle, Settings, Store } from '@lucide/vue';
 	import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch, watchPostEffect } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import type { StateClient } from '../../state/browser/state-api.js';
 	import { BackupApi, BackupApp, BackupTile } from '../../backup/browser/backup-api.js';
-	import { DesktopApi, DesktopShell, type DesktopApplication } from '../../desktop/browser/desktop-api.js';
+	import { DesktopApi, DesktopShell } from '../../desktop/browser/desktop-api.js';
 	import { LogApp, LogTile } from '../../log/browser/log-history-api.js';
 	import type { LogApi } from '../../log/browser/log-api.js';
 	import {
@@ -64,7 +65,7 @@
 	const desktop = new DesktopApi(log);
 	const preview = desktop.hasSavedLayout ? startupPreview : undefined;
 	const backup = new BackupApi();
-	const builtins: readonly (DesktopApplication & { description: () => string })[] = [
+	const builtins: readonly (WindowApplication & { description: () => string })[] = [
 		{
 			key: 'builtin:marketplace',
 
@@ -178,10 +179,6 @@
 							label: resolveApplicationLabel(entry.label, locale.value),
 							icon: pluginIcons.value.get(entry.context.self.id)?.component ?? entry.icon,
 							visible: desktop.isTileVisible(entry.key),
-							tileSize: entry.defaultTileSize && {
-								w: entry.defaultTileSize.columns,
-								h: entry.defaultTileSize.rows,
-							},
 							readiness: entry.context.self.readiness.value,
 						},
 					]
@@ -192,12 +189,12 @@
 	function showApplication(key: string, visible: boolean): void {
 		const builtin = builtins.find((item) => item.key === key);
 		if (builtin) {
-			desktop.setTileVisible(key, builtin.label(), visible, builtin.tileSize);
+			desktop.setTileVisible(key, builtin.label(), visible);
 			return;
 		}
 		const application = marketplaceApplications.value.find((item) => item.key === key);
 		if (application && !blockedPlugins.value.has(application.pluginId))
-			desktop.setTileVisible(key, application.label, visible, application.tileSize);
+			desktop.setTileVisible(key, application.label, visible);
 	}
 
 	function dependencyMessage(pluginId: string): string {

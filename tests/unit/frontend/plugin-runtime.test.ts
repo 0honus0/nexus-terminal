@@ -325,26 +325,6 @@ test('同一插件贡献重复时回滚整批，并继续加载无关插件', as
 	assert.ok(events.some(({ code, pluginId }) => code === 'PLUGIN_START_FAILED' && pluginId === faulty.id));
 });
 
-test('插件可声明六行高的磁贴，超过网格上限的贡献被拒绝', async (t) => {
-	const { runtime } = setup();
-	t.after(() => runtime.close());
-	await runtime.sync(
-		[6, 7].map((rows) =>
-			fixture(`@test/tile-${rows}`, {
-				activate(context) {
-					context.contribute({
-						widgets: [{ id: 'tile', label: 'Tile', component, defaultTileSize: { columns: 1, rows } }],
-					});
-				},
-			}),
-		),
-	);
-	assert.deepEqual(
-		runtime.contributions.value.map(({ key }) => key),
-		['@test/tile-6:widgets:tile'],
-	);
-});
-
 test('清单引入环时撤销受影响实例，解除后恢复，独立实例继续使用原贡献', async (t) => {
 	const { runtime, events } = setup();
 	t.after(() => runtime.close());

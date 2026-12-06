@@ -17,8 +17,6 @@ export interface PluginComponentContribution {
 	readonly id: string;
 	readonly label: MaybeRefOrGetter<string>;
 	readonly component: Component<PluginComponentProps>;
-	/** 首次加入桌面时的默认占格，未声明时为 1×1。 */
-	readonly defaultTileSize?: { readonly columns: number; readonly rows: number };
 }
 
 export interface PluginApplicationTileProps extends PluginComponentProps {
