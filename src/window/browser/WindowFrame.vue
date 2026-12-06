@@ -206,20 +206,22 @@
 					<div class="application-window__controls">
 						<UiButton
 							appearance="ghost"
+							tone="warning"
 							icon-only
 							:title="t('desktop.minimize')"
 							:aria-label="t('desktop.minimize')"
 							@click="item.minimized = true"
-							><Minus :size="16"
+							><Minus :stroke-width="2.4" aria-hidden="true"
 						/></UiButton>
 						<UiButton
 							v-if="!compact"
 							appearance="ghost"
+							tone="success"
 							icon-only
 							:title="t(item.maximized ? 'desktop.restore' : 'desktop.maximize')"
 							:aria-label="t(item.maximized ? 'desktop.restore' : 'desktop.maximize')"
 							@click="item.maximized = !item.maximized"
-							><component :is="item.maximized ? Copy : Square" :size="14"
+							><component :is="item.maximized ? Copy : Square" :stroke-width="2.4" aria-hidden="true"
 						/></UiButton>
 						<UiButton
 							appearance="ghost"
@@ -230,7 +232,7 @@
 							:title="t('closeApplication')"
 							:aria-label="t('closeApplication')"
 							@click="windows.requestClose(item)"
-							><X :size="17"
+							><X :stroke-width="2.4" aria-hidden="true"
 						/></UiButton>
 					</div>
 				</header>
@@ -270,7 +272,7 @@
 		flex-direction: column;
 		pointer-events: auto;
 		border: 1px solid var(--_window-border, var(--ui-border));
-		border-radius: 20px;
+		border-radius: var(--ui-window-radius, 20px);
 		/* 活动窗口已有 is-focused 边框与阴影，焦点交接不叠加浏览器默认外框。 */
 		outline: none;
 		background: var(--ui-surface);
@@ -314,27 +316,23 @@
 		touch-action: none;
 	}
 	.application-window__titlebar:has(.window-tabs) {
+		--_window-tab-surface: var(--ui-surface);
+		--_window-tab-join-height: 3px;
 		--ui-button-height: min(36px, calc(var(--_titlebar-height) - 7px));
 		align-items: stretch;
 		gap: 6px;
-		padding: calc(6px + var(--_titlebar-safe-top)) 6px 0 0;
+		padding: calc(3px + var(--_titlebar-safe-top)) 6px var(--_window-tab-join-height) 0;
 		border-bottom: 0;
-		background: color-mix(in srgb, var(--ui-window-header, var(--ui-surface)) 88%, var(--ui-text));
-		box-shadow: inset 0 -1px color-mix(in srgb, var(--ui-border) 76%, var(--ui-surface));
+		background:
+			linear-gradient(
+				to top,
+				var(--_window-tab-surface) var(--_window-tab-join-height),
+				transparent var(--_window-tab-join-height)
+			),
+			color-mix(in srgb, var(--ui-window-header, var(--ui-surface)) 88%, var(--ui-text));
 	}
 	.application-window__titlebar:has(.window-tabs) .application-window__controls {
 		align-self: center;
-	}
-	.application-window__titlebar:has(.window-actions) .application-window__controls {
-		position: relative;
-		padding-inline-start: 6px;
-	}
-	.application-window__titlebar:has(.window-actions) .application-window__controls::before {
-		content: '';
-		position: absolute;
-		inset-inline-start: 0;
-		inset-block: 22%;
-		border-inline-start: 1px solid color-mix(in srgb, var(--ui-text) 25%, transparent);
 	}
 	.application-window__identity {
 		display: flex;
@@ -357,9 +355,74 @@
 		text-overflow: ellipsis;
 	}
 	.application-window__controls {
+		--_window-control-dot-size: 14px;
+		--ui-button-height: 26px;
+		--ui-button-radius: 50%;
+		--ui-button-font-size: 11px;
+		--ui-button-text: #261a1e;
+		--ui-button-background: transparent;
+		--ui-button-background-image: none;
+		--ui-button-hover-background: transparent;
+		--ui-button-active-background: transparent;
+		--ui-button-border: transparent;
+		--ui-button-hover-border: transparent;
+		--ui-button-shadow: none;
+		--ui-button-focus-shadow: none;
+		--ui-button-backdrop-filter: none;
 		display: flex;
+		align-items: center;
 		flex-shrink: 0;
-		gap: 3px;
+	}
+	.application-window__controls > .ui-button {
+		isolation: isolate;
+	}
+	.application-window__controls > .ui-button[data-tone='warning'] {
+		--_window-control-color: var(--ui-window-minimize-color, #f6bc42);
+	}
+	.application-window__controls > .ui-button[data-tone='success'] {
+		--_window-control-color: var(--ui-window-maximize-color, #37c764);
+	}
+	.application-window__controls > .ui-button[data-tone='danger'] {
+		--_window-control-color: var(--ui-window-close-color, #f56861);
+	}
+	.application-window__controls > .ui-button::before {
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		box-sizing: border-box;
+		width: var(--_window-control-dot-size);
+		height: var(--_window-control-dot-size);
+		margin: auto;
+		border: 1px solid rgb(0 0 0 / 12%);
+		border-radius: 50%;
+		background: var(--_window-control-color);
+		pointer-events: none;
+		content: '';
+	}
+	.application-window__controls > .ui-button:not(:disabled):hover::before {
+		filter: brightness(1.07);
+	}
+	.application-window__controls > .ui-button:not(:disabled):active::before {
+		filter: brightness(0.85);
+	}
+	.application-window__controls > .ui-button :deep(svg) {
+		width: 1em;
+		height: 1em;
+	}
+	.application-window__controls > .ui-button:focus-visible {
+		outline-offset: -2px;
+	}
+	@media (pointer: coarse), (hover: none) {
+		.application-window__controls {
+			--_window-control-dot-size: 18px;
+			--ui-button-height: min(36px, calc(var(--_titlebar-height) - 6px));
+			--ui-button-font-size: 12px;
+		}
+	}
+	@media (forced-colors: active) {
+		.application-window__controls > .ui-button::before {
+			display: none;
+		}
 	}
 	.application-window__body {
 		flex: 1;
@@ -385,8 +448,9 @@
 	}
 	.is-compact .application-window__titlebar:has(.window-tabs) {
 		--_window-tab-close-height: min(28px, calc(var(--_titlebar-height) - 6px));
+		--_window-tab-join-height: 2px;
 		gap: 3px;
-		padding-block-start: calc(3px + var(--_titlebar-safe-top));
+		padding-block-start: calc(1px + var(--_titlebar-safe-top));
 		padding-inline: max(3px, env(safe-area-inset-left)) max(3px, env(safe-area-inset-right));
 	}
 	.is-compact .application-window__body {

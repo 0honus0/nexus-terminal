@@ -11,7 +11,7 @@ it('应用预览和保存的主题，撤销后恢复宿主原有变量和配色'
 	const selected = ref('');
 	root.style.setProperty('--ui-primary', 'teal', 'important');
 	root.dataset.uiThemeMode = 'light';
-	const themes = new UiThemes(root, selected);
+	const themes = new UiThemes(root, selected, ref('en'));
 	try {
 		const unregister = themes.registerTheme(pluginId, night);
 		themes.previewTheme(themeId);
@@ -44,7 +44,7 @@ it('应用预览和保存的主题，撤销后恢复宿主原有变量和配色'
 
 it('登记后保留主题快照，宿主在覆盖期间改写的变量继续生效', async () => {
 	const root = document.createElement('div');
-	const themes = new UiThemes(root, ref(themeId));
+	const themes = new UiThemes(root, ref(themeId), ref('en'));
 	const tokens = { ...night.tokens };
 	try {
 		themes.registerTheme(pluginId, { ...night, tokens });
@@ -57,4 +57,26 @@ it('登记后保留主题快照，宿主在覆盖期间改写的变量继续生�
 	}
 	expect(root.style.getPropertyValue('--ui-primary')).toBe('coral');
 	expect(() => themes.registerTheme(pluginId, night)).toThrow('UI_THEME_NOT_INSTALLED');
+});
+
+it('根据宿主语言更新主题名称并保留当前主题选择', () => {
+	const locale = ref('en');
+	const themes = new UiThemes(document.createElement('div'), ref(themeId), locale);
+	try {
+		const labels = new Map([
+			['en', 'Night'],
+			['zh', '夜间'],
+		]);
+		themes.registerTheme(pluginId, {
+			...night,
+
+			label: (language = 'en') => labels.get(language) ?? 'Night',
+		});
+		expect(themes.themes.value[0]?.label).toBe('Night');
+		locale.value = 'zh';
+		expect(themes.themes.value[0]?.label).toBe('夜间');
+		expect(themes.state.value.activeThemeId).toBe(themeId);
+	} finally {
+		themes.close();
+	}
 });

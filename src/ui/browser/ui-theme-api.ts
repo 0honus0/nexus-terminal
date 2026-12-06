@@ -5,7 +5,7 @@ import {
 	provide,
 	ref,
 	shallowReactive,
-	toValue,
+	unref,
 	watchEffect,
 	type ComputedRef,
 	type InjectionKey,
@@ -39,6 +39,7 @@ export interface UiThemeApi {
 export class UiThemes implements UiThemeApi {
 	readonly #root: HTMLElement;
 	readonly #selected: Ref<string>;
+	readonly #locale: Readonly<Ref<string>>;
 	readonly #registered = shallowReactive(new Map<string, { pluginId: string; theme: UiTheme }>());
 	readonly #preview = ref<string | null>(null);
 	readonly #owned = new Map<string, { value: string; priority: string; applied: string }>();
@@ -50,7 +51,7 @@ export class UiThemes implements UiThemeApi {
 		[...this.#registered].map(([id, { pluginId, theme }]) => ({
 			id,
 			pluginId,
-			label: toValue(theme.label),
+			label: typeof theme.label === 'function' ? theme.label(this.#locale.value) : unref(theme.label),
 			mode: theme.mode,
 			builtin: false,
 		})),
@@ -62,9 +63,10 @@ export class UiThemes implements UiThemeApi {
 		return { selectedThemeId, previewThemeId, activeThemeId: this.#registered.has(current) ? current : '' };
 	});
 
-	constructor(root: HTMLElement, selected: Ref<string>) {
+	constructor(root: HTMLElement, selected: Ref<string>, locale: Readonly<Ref<string>>) {
 		this.#root = root;
 		this.#selected = selected;
+		this.#locale = locale;
 		this.#stop = watchEffect(() => {
 			const theme = this.#registered.get(this.#preview.value ?? selected.value)?.theme;
 			this.#release();

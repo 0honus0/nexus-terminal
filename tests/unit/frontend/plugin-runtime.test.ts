@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { effectScope, nextTick, ref, shallowRef, watch } from 'vue';
 import { z } from 'zod';
+import { AppLifecycle, type PluginLifecycleApi } from '../../../src/app/browser/app-lifecycle-api.js';
 import { PluginScope } from '../../../src/plugin/plugin-api.js';
 import type { StateClient } from '../../../src/state/browser/state-api.js';
 import { PluginStateClient } from '../../../src/state/browser/state-plugin-client-api.js';
@@ -33,7 +34,13 @@ function fixture(id: string, module: PluginModuleApi, dependsOn: Record<string, 
 	};
 }
 
-function setup() {
+function setup(
+	lifecycle: PluginLifecycleApi = {
+		state: ref({ foreground: true, online: true }),
+
+		onResume: () => () => {},
+	},
+) {
 	const events: LogInput[] = [];
 	const log = {
 		bind: () => ({
@@ -49,6 +56,7 @@ function setup() {
 	const windows = new WindowLauncher();
 	const runtime = new PluginRuntime({
 		services: {
+			lifecycle,
 			log,
 
 			state: () => undefined,
@@ -58,6 +66,62 @@ function setup() {
 	});
 	return { runtime, events, windows };
 }
+
+test('恢复通知等待前台和网络状态，并随窗口和插件释放', async (t) => {
+	const page = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+	const browser = Object.assign(new EventTarget(), { document: page, navigator: { onLine: true } });
+	const app = new AbortController();
+	const view = new AbortController();
+	const lifecycle = new AppLifecycle(browser as unknown as Window, app.signal);
+	const { runtime } = setup(lifecycle);
+	t.after(() => runtime.close());
+	t.after(() => app.abort());
+	const calls: string[] = [];
+	await runtime.sync([
+		fixture('@test/resume', {
+			activate(context) {
+				assert.equal(context.app.lifecycle.state, lifecycle.state);
+				context.app.lifecycle.onResume(() => {
+					calls.push('window');
+				}, view.signal);
+				context.app.lifecycle.onResume(() => {
+					calls.push('plugin');
+				});
+			},
+		}),
+	]);
+	assert.deepEqual(calls, []);
+	page.visibilityState = 'hidden';
+	page.dispatchEvent(new Event('visibilitychange'));
+	browser.dispatchEvent(new Event('pagehide'));
+	browser.navigator.onLine = false;
+	browser.dispatchEvent(new Event('offline'));
+	await nextTick();
+	assert.deepEqual(lifecycle.state.value, { foreground: false, online: false });
+	page.visibilityState = 'visible';
+	page.dispatchEvent(new Event('visibilitychange'));
+	browser.dispatchEvent(new Event('pageshow'));
+	await nextTick();
+	assert.deepEqual(lifecycle.state.value, { foreground: true, online: false });
+	assert.deepEqual(calls, []);
+	browser.navigator.onLine = true;
+	browser.dispatchEvent(new Event('online'));
+	browser.dispatchEvent(new Event('pageshow'));
+	await nextTick();
+	assert.deepEqual(calls, ['window', 'plugin']);
+	view.abort();
+	browser.dispatchEvent(new Event('pagehide'));
+	await nextTick();
+	browser.dispatchEvent(new Event('pageshow'));
+	await nextTick();
+	assert.deepEqual(calls, ['window', 'plugin', 'plugin']);
+	await runtime.sync([]);
+	browser.dispatchEvent(new Event('pagehide'));
+	await nextTick();
+	browser.dispatchEvent(new Event('pageshow'));
+	await nextTick();
+	assert.deepEqual(calls, ['window', 'plugin', 'plugin']);
+});
 
 function gate<Value = void>() {
 	let resolve!: (value: Value) => void;
@@ -259,6 +323,26 @@ test('同一插件贡献重复时回滚整批，并继续加载无关插件', as
 		[independent.id],
 	);
 	assert.ok(events.some(({ code, pluginId }) => code === 'PLUGIN_START_FAILED' && pluginId === faulty.id));
+});
+
+test('插件可声明六行高的磁贴，超过网格上限的贡献被拒绝', async (t) => {
+	const { runtime } = setup();
+	t.after(() => runtime.close());
+	await runtime.sync(
+		[6, 7].map((rows) =>
+			fixture(`@test/tile-${rows}`, {
+				activate(context) {
+					context.contribute({
+						widgets: [{ id: 'tile', label: 'Tile', component, defaultTileSize: { columns: 1, rows } }],
+					});
+				},
+			}),
+		),
+	);
+	assert.deepEqual(
+		runtime.contributions.value.map(({ key }) => key),
+		['@test/tile-6:widgets:tile'],
+	);
 });
 
 test('清单引入环时撤销受影响实例，解除后恢复，独立实例继续使用原贡献', async (t) => {

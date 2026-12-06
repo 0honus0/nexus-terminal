@@ -15,7 +15,6 @@ import {
 	MarketplaceCatalogListSchema,
 	MarketplaceInstallAttemptsSchema,
 	MarketplaceOperationListSchema,
-	MarketplacePluginListSchema,
 	MarketplaceRepositoryListSchema,
 	MarketplaceRetainedDataListSchema,
 	MarketplaceUninstallPlanSchema,
@@ -118,10 +117,6 @@ export class MarketplaceDesktopApi {
 		const { items } = await request('/manager/operations', MarketplaceOperationListSchema, this.#signal);
 		if (publication === this.#publication) this.#accept(items);
 		return this.operations.value;
-	}
-
-	async readInstalled(signal: AbortSignal) {
-		return (await request('/manager/plugins', MarketplacePluginListSchema, signal)).items;
 	}
 
 	async refreshCatalog(refreshOfficial: boolean, view: AbortSignal): Promise<void> {

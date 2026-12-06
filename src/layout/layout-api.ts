@@ -5,6 +5,8 @@ export const LayoutProfileSchema = z.enum(['compact', 'medium', 'wide']);
 
 export type LayoutProfile = z.infer<typeof LayoutProfileSchema>;
 
+export const desktopRows = 6;
+
 export interface LayoutProfileMetrics {
 	readonly minWidth: number;
 	readonly columns: number;
@@ -24,28 +26,28 @@ export const LayoutProfiles = {
 		maxWidth: 420,
 		paddingInline: 20,
 		margin: 7,
-		minContentHeight: 74,
+		minContentHeight: 68,
 		maxContentHeight: 88,
 		aspect: 1.08,
 	},
 	medium: {
 		minWidth: 640,
 		columns: 6,
-		maxWidth: 720,
+		maxWidth: 840,
 		paddingInline: 24,
 		margin: 8,
 		minContentHeight: 84,
-		maxContentHeight: 94,
+		maxContentHeight: 104,
 		aspect: 0.98,
 	},
 	wide: {
 		minWidth: 1200,
 		columns: 12,
-		maxWidth: 1400,
+		maxWidth: 1600,
 		paddingInline: 32,
 		margin: 8,
 		minContentHeight: 84,
-		maxContentHeight: 94,
+		maxContentHeight: 104,
 		aspect: 0.98,
 	},
 } as const satisfies Record<LayoutProfile, LayoutProfileMetrics>;

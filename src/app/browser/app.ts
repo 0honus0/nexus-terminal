@@ -3,10 +3,15 @@ import pTimeout from 'p-timeout';
 import { shallowRef, watch, type WatchHandle } from 'vue';
 import { AuthApi } from '../../auth/browser/auth-api.js';
 import { LogApi, LogWriter } from '../../log/browser/log-api.js';
-import { MarketplaceFrontendSource } from '../../marketplace/browser/marketplace-frontend-api.js';
+import {
+	MarketplaceFrontendSource,
+	readMarketplaceInstalled,
+} from '../../marketplace/browser/marketplace-frontend-api.js';
+import type { MarketplacePlugin } from '../../marketplace/marketplace-types.js';
 import { PluginRuntime } from '../../plugin/plugin-api.browser.js';
 import { StateClient } from '../../state/browser/state-api.js';
 import { CodedError } from '../../utils/error.js';
+import { AppLifecycle } from './app-lifecycle-api.js';
 
 const loginRedirectRoute = /^\/login\/([a-zA-Z0-9][\w-]*)\/callback$/u;
 
@@ -14,10 +19,12 @@ const loginRedirectRoute = /^\/login\/([a-zA-Z0-9][\w-]*)\/callback$/u;
 export class App {
 	readonly log = new LogApi(new LogWriter());
 	readonly #controller = new AbortController();
+	readonly #lifecycle = new AppLifecycle(window, this.#controller.signal);
 	readonly auth = new AuthApi(this.#controller.signal, this.log);
 	readonly windows = new WindowLauncher();
 	readonly #plugins = new PluginRuntime({
 		services: {
+			lifecycle: this.#lifecycle,
 			log: this.log,
 
 			state: () => this.#state.value,
@@ -39,11 +46,13 @@ export class App {
 	#imports: Promise<void> | undefined;
 	#stopAuth: WatchHandle | undefined;
 	#phase: AbortController | undefined;
+	#initialInstalled: Promise<readonly MarketplacePlugin[] | undefined> | undefined;
 	#sessionCheck: { signal: AbortSignal; task: Promise<void> } | undefined;
 	#sessionRetry: ReturnType<typeof setTimeout> | undefined;
 	#recoveringState: StateClient | undefined;
 	readonly #state = shallowRef<StateClient>();
 	readonly #desktopPluginsReady = shallowRef(false);
+	readonly #preloginPending = shallowRef(false);
 	readonly #resumingLogin = shallowRef(loginRedirectRoute.test(location.pathname) && !!location.search);
 
 	get contributions() {
@@ -58,12 +67,20 @@ export class App {
 		return this.#desktopPluginsReady.value;
 	}
 
+	get preloginPending(): boolean {
+		return this.#preloginPending.value;
+	}
+
 	get resumingLogin(): boolean {
 		return this.#resumingLogin.value;
 	}
 
 	get pluginRuntime() {
 		return this.#source.runtime;
+	}
+
+	get initialInstalled() {
+		return this.#initialInstalled;
 	}
 
 	/** 认证状态决定插件清单来源。登录前后的同一修订可以复用加载器与实例。 */
@@ -81,15 +98,7 @@ export class App {
 				},
 				{ immediate: true, flush: 'sync' },
 			);
-			window.addEventListener('online', this.#recheckWhenVisible, { signal });
-			document.addEventListener('visibilitychange', this.#recheckWhenVisible, { signal });
-			window.addEventListener(
-				'pageshow',
-				(event) => {
-					if (event.persisted) this.#recheckWhenVisible();
-				},
-				{ signal },
-			);
+			this.#lifecycle.onResume(() => this.#checkSession());
 		}
 		return this.#checkSession();
 	}
@@ -103,7 +112,7 @@ export class App {
 		return this.#plugins.close();
 	}
 
-	/** 和登录请求或状态订阅并行，实际入口加载时统一等待共享模块。 */
+	/** 和插件清单、登录请求或状态订阅并行，实际入口加载时统一等待共享模块。 */
 	preparePlugins(): void {
 		if (!this.#controller.signal.aborted) void this.#prepareImports().catch(() => undefined);
 	}
@@ -123,13 +132,24 @@ export class App {
 	#enter(account: 'owner' | null, wasAuthenticated: boolean): void {
 		this.#phase?.abort();
 		this.#phase = new AbortController();
+		this.#initialInstalled = undefined;
 		clearTimeout(this.#sessionRetry);
 		this.#recoveringState = undefined;
 		this.#state.value?.close();
 		this.#state.value = undefined;
 		this.#desktopPluginsReady.value = false;
+		this.#preloginPending.value = account === null;
 		if (account) {
 			this.#resumingLogin.value = false;
+			const { signal } = this.#phase;
+			// 清单和桌面组件并行读取，首屏继续等到安装数量已知或读取超时。
+			this.#initialInstalled = readMarketplaceInstalled(
+				AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+			).catch(() => {
+				if (!signal.aborted)
+					this.log.report({ source: 'marketplace', level: 'warn', code: 'MARKETPLACE_PLUGINS_READ_FAILED' });
+				return undefined;
+			});
 			// 首份清单或入口长时间不可用时，仍进入桌面。状态连接继续正常恢复。
 			const deadline = setTimeout(() => {
 				if (this.#desktopPluginsReady.value) return;
@@ -175,10 +195,6 @@ export class App {
 		}
 	}
 
-	readonly #recheckWhenVisible = (): void => {
-		if (document.visibilityState === 'visible') void this.#checkSession();
-	};
-
 	#checkSession(): Promise<void> {
 		const signal = this.#phase?.signal ?? this.#controller.signal;
 		if (signal.aborted) return Promise.resolve();
@@ -209,20 +225,21 @@ export class App {
 		// 退出会话先清理旧实例。登录时由会话快照接管，已加载的公开实例继续使用。
 		if (reset) await this.#source.reset();
 		if (signal.aborted) return;
+		const state = this.auth.state.value;
+		if (state?.initialized && state.methods.some(({ pluginId }) => pluginId !== null)) this.preparePlugins();
 
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
 
 		const refresh = async (readAuth: boolean) => {
-			const preloginSignal = this.#resumingLogin.value
-				? AbortSignal.any([signal, AbortSignal.timeout(15_000)])
-				: signal;
+			const preloginSignal = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
 			const prelogin = this.#source.refreshPrelogin(preloginSignal);
 			const results = await Promise.allSettled([
 				readAuth ? this.#checkSession() : undefined,
 				this.#resumingLogin.value ? pTimeout(prelogin, { milliseconds: 15_000, signal }) : prelogin,
 			]);
 			if (signal.aborted) return;
+			this.#preloginPending.value = false;
 			if (results.some(({ status }) => status === 'rejected'))
 				this.log.report({ source: 'app', level: 'warn', code: 'APP_PRELOGIN_REFRESH_FAILED' });
 			if (this.#resumingLogin.value && results[1]?.status === 'fulfilled') await this.#resumeLogin();

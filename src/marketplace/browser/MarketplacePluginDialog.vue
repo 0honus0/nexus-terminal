@@ -8,7 +8,12 @@
 	import type { MarketplacePlugin } from '../marketplace-types.js';
 	import MarketplaceInstallDialog from './MarketplaceInstallDialog.vue';
 	import type { MarketplaceInstallDialogState } from './marketplace-install-dialog-types.js';
-	import { isMarketplaceUpdate, marketplaceDescription, marketplaceLabel } from './marketplace-presentation.js';
+	import {
+		isMarketplaceUpdate,
+		marketplaceDescription,
+		marketplaceLabel,
+		marketplacePackageName,
+	} from './marketplace-presentation.js';
 
 	const props = defineProps<{
 		plugin: MarketplaceCatalogPlugin | undefined;
@@ -191,17 +196,23 @@
 	<UiDialog
 		v-if="detailsOpen"
 		v-model:open="dependenciesOpen"
+		class="catalog-dependencies-dialog"
 		:title="t('marketplace.dependencyDetails')"
 		:close-label="t('closeApplication')"
 	>
-		<template v-if="plugin && selected">
-			<section class="catalog-dependencies__section">
-				<h3>{{ t('marketplace.pluginDependencies') }}</h3>
+		<div v-if="plugin && selected" class="catalog-dependencies">
+			<div class="catalog-dependencies__target" data-ui-selection="text">
+				<h3>{{ marketplacePackageName(selected.package, locale) }}</h3>
+				<span class="catalog-dependencies__identifier">{{ plugin.id }}</span>
+				<code>{{ selected.package.version }}</code>
+			</div>
+			<section>
+				<h4>{{ t('marketplace.pluginDependencies') }}</h4>
 				<dl v-if="pluginDependencies.length" class="catalog-dependencies__list">
-					<div v-for="{ id, range, name } in pluginDependencies" :key="id">
+					<div v-for="{ id, range, name } in pluginDependencies" :key="id" class="catalog-dependencies__row">
 						<dt class="catalog-dependencies__plugin" data-ui-selection="text">
-							<strong :title="name">{{ name }}</strong>
-							<span :title="id">{{ id }}</span>
+							<strong>{{ name }}</strong>
+							<span v-if="name !== id" class="catalog-dependencies__identifier">{{ id }}</span>
 						</dt>
 						<dd data-ui-selection="text">
 							<code>{{ range }}</code>
@@ -212,10 +223,10 @@
 					{{ t('marketplace.noPluginDependencies') }}
 				</p>
 			</section>
-			<section v-if="sharedDependencies.length" class="catalog-dependencies__section">
-				<h3>{{ t('marketplace.sharedDependencies') }}</h3>
+			<section v-if="sharedDependencies.length">
+				<h4>{{ t('marketplace.sharedDependencies') }}</h4>
 				<dl class="catalog-dependencies__list">
-					<div v-for="[id, range] in sharedDependencies" :key="id">
+					<div v-for="[id, range] in sharedDependencies" :key="id" class="catalog-dependencies__row">
 						<dt data-ui-selection="text">{{ id }}</dt>
 						<dd data-ui-selection="text">
 							<code>{{ range }}</code>
@@ -223,6 +234,9 @@
 					</div>
 				</dl>
 			</section>
+		</div>
+		<template #footer="{ close }">
+			<UiButton @click="close">{{ t('marketplace.close') }}</UiButton>
 		</template>
 	</UiDialog>
 </template>
@@ -283,57 +297,100 @@
 	.catalog-detail__field + .catalog-detail__field {
 		border-block-start: 1px solid var(--ui-border);
 	}
-	.catalog-dependencies__section + .catalog-dependencies__section {
-		margin-top: 24px;
+	:global(.catalog-dependencies-dialog) {
+		--ui-dialog-width: 520px;
+		--ui-dialog-padding: clamp(14px, 4vw, 22px);
+		--ui-dialog-action-height: 36px;
 	}
-	h3 {
-		font-size: 12px;
-		font-weight: 600;
-		margin: 0 0 12px;
+	.catalog-dependencies {
+		display: grid;
+		gap: 16px;
+		container-type: inline-size;
+		line-height: 1.45;
+	}
+	.catalog-dependencies__target,
+	.catalog-dependencies__row {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) fit-content(44%);
+		align-items: center;
+		gap: 2px 10px;
+		overflow-wrap: anywhere;
+	}
+	.catalog-dependencies__target {
+		padding: 12px;
+		border: 1px solid color-mix(in srgb, var(--ui-primary) 24%, var(--ui-border));
+		border-radius: 10px;
+		background: color-mix(in srgb, var(--ui-primary) 5%, var(--ui-surface));
+	}
+	.catalog-dependencies__target h3 {
+		margin: 0;
+		font-size: 15px;
+		font-weight: 650;
+	}
+	.catalog-dependencies__target code {
+		grid-area: 1 / 2 / span 2;
+		justify-self: end;
+		color: var(--ui-primary);
+	}
+	.catalog-dependencies h4 {
+		margin: 0 0 6px;
+		font-size: 13px;
+		font-weight: 650;
 	}
 	.catalog-dependencies__list {
 		margin: 0;
+		border: 1px solid var(--ui-border);
+		border-radius: 10px;
 	}
-	.catalog-dependencies__list > div {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		padding: 8px 0;
-		font-size: 12px;
-		line-height: 1.6;
+	.catalog-dependencies__row {
+		min-height: 39px;
+		padding: 7px 10px;
+		font-size: 13px;
 	}
-	.catalog-dependencies__list dt {
-		flex: 1;
+	.catalog-dependencies__row + .catalog-dependencies__row {
+		border-block-start: 1px solid var(--ui-border);
+	}
+	.catalog-dependencies__row dd {
+		display: grid;
+		justify-items: end;
 		min-width: 0;
-		overflow-wrap: anywhere;
-	}
-	.catalog-dependencies__list dd {
-		min-width: 0;
-		max-width: 45%;
-		color: var(--ui-muted);
 		margin: 0;
-		text-align: end;
-		overflow-wrap: anywhere;
 	}
-	.catalog-dependencies__plugin {
-		display: flex;
-		align-items: center;
-		gap: 8px;
+	.catalog-dependencies__plugin strong,
+	.catalog-dependencies__identifier {
+		display: block;
 	}
-	.catalog-dependencies__plugin > * {
-		min-inline-size: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.catalog-dependencies__plugin > span {
-		padding-inline-start: 8px;
-		border-inline-start: 1px solid var(--ui-border);
+	.catalog-dependencies__identifier {
 		color: var(--ui-muted);
+		font-size: 12px;
+	}
+	.catalog-dependencies code {
+		padding: 3px 6px;
+		border: 1px solid var(--ui-border);
+		border-radius: 6px;
+		background: color-mix(in srgb, var(--ui-text) 4%, var(--ui-surface));
+		font:
+			11px/1.4 ui-monospace,
+			monospace;
 	}
 	.catalog-dependencies__empty {
 		color: var(--ui-muted);
 		font-size: 12px;
 		margin: 0;
+	}
+	@container (max-width: 340px) {
+		.catalog-dependencies__target .catalog-dependencies__identifier,
+		.catalog-dependencies__plugin .catalog-dependencies__identifier {
+			grid-area: 2 / 1 / 3 / 3;
+		}
+		.catalog-dependencies__target code,
+		.catalog-dependencies__row:has(.catalog-dependencies__identifier) dd {
+			grid-area: 1 / 2;
+		}
+		.catalog-dependencies__plugin:has(.catalog-dependencies__identifier) {
+			display: grid;
+			grid-area: 1 / 1 / 3 / 3;
+			grid-template: subgrid / subgrid;
+		}
 	}
 </style>

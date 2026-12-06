@@ -5,40 +5,7 @@
 	margin-inline: auto;
 	box-sizing: border-box;
 	color: var(--ui-text);
-	display: grid;
-	gap: 24px;
 	min-width: 0;
-}
-.nexus-backup__intro {
-	display: flex;
-	align-items: center;
-	gap: 16px;
-}
-.nexus-backup__symbol {
-	display: grid;
-	place-items: center;
-	width: 56px;
-	height: 56px;
-	border: 1px solid color-mix(in srgb, var(--ui-primary) 22%, var(--ui-border));
-	border-radius: 15px;
-	color: var(--ui-primary);
-	background: linear-gradient(
-		145deg,
-		color-mix(in srgb, var(--ui-primary) 18%, var(--ui-surface)),
-		var(--ui-surface)
-	);
-	flex: none;
-}
-.nexus-backup h1 {
-	font-size: 22px;
-	margin: 0;
-	font-weight: 670;
-}
-.nexus-backup p {
-	margin: 0;
-	color: var(--ui-muted);
-	font-size: 12px;
-	line-height: 1.7;
 }
 .nexus-backup__sections {
 	display: grid;
@@ -134,9 +101,6 @@
 	opacity: 0.6;
 }
 @container (max-width: 460px) {
-	.nexus-backup__intro {
-		display: none;
-	}
 	.nexus-backup__panel {
 		--ui-section-padding: 16px;
 	}

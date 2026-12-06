@@ -38,7 +38,11 @@ const vue = createApp(AppView, {
 
 	getPluginRuntime: () => app.pluginRuntime,
 
+	getInitialInstalled: () => app.initialInstalled,
+
 	desktopPluginsReady: () => app.desktopPluginsReady,
+
+	preloginPending: () => app.preloginPending,
 
 	resumingLogin: () => app.resumingLogin,
 

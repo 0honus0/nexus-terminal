@@ -34,6 +34,7 @@ export interface BrowserPluginTarget extends PluginIdentity {
 
 interface PluginRuntimeOptions {
 	readonly services: {
+		readonly lifecycle: PluginAppApi['lifecycle'];
 		readonly log: Pick<LogApi, 'bind' | 'report'>;
 		readonly state: StateClientSource;
 		readonly windows: Pick<WindowLauncher, 'bind'>;
@@ -211,12 +212,26 @@ export class PluginRuntime {
 		const backend = () => this.#targets.value.byId.get(id)?.backend ?? null;
 
 		try {
-			const { log, state, windows } = this.#services;
+			const { lifecycle, log, state, windows } = this.#services;
 			const http = new PluginHttpClient(id, scope.signal);
 			const pluginLog = log.bind(id, scope);
 			scope.signal.throwIfAborted();
 			const app: PluginAppApi = {
 				http,
+				lifecycle: {
+					state: lifecycle.state,
+
+					onResume: (listener, signal) => {
+						const active = signal ? AbortSignal.any([scope.signal, signal]) : scope.signal;
+						return lifecycle.onResume(async () => {
+							try {
+								await listener();
+							} catch {
+								if (!active.aborted) this.#report('PLUGIN_LIFECYCLE_RESUME_FAILED', id);
+							}
+						}, active);
+					},
+				},
 				log: pluginLog,
 				state: new PluginStateClient(id, scope, state, log),
 				tasks: new PluginTasks(id, scope, log),

@@ -6,6 +6,8 @@
 
 本体提供 `nexus-terminal/browser`、`nexus-terminal/browser/ui` 和 `nexus-terminal/node` 三个 SDK 入口。SDK 压缩包与本体同版本发布，浏览器运行时由宿主提供 Vue、Vue I18n 和公共 UI。 [本体发布](https://github.com/0honus0/nexus-terminal/releases)
 
+公共 `UiCard` 支持用 `description` 属性显示文字。需要在描述中分别排布连接类型和地址等信息时，可使用 `description` 插槽。此时 `description` 属性可提供完整文本作为描述区域的悬停提示。
+
 ## 插件
 
 插件的清单声明浏览器和后端入口，以及所需的插件版本。应用可向桌面和窗口贡献界面，认证插件可登记登录方式，扩展可提供其他插件调用的服务。市场按清单规划依赖安装和更新。
@@ -19,3 +21,19 @@
 插件可为 HTTP 流路由声明 `body: 'multipart'`。宿主检查带 boundary 的 `multipart/form-data`，保留原始 `Content-Type` 和请求体流，并用请求取消信号管理传输。各插件负责表单字段、文件数量及大小校验。
 
 独立浏览器产物目录内与入口同层的 `*.wasm.worker.mjs` 可通过同源模块 Worker 编译 WebAssembly。Worker 的网络请求和动态脚本加载仍受限制，配套资源由插件浏览器入口从本包读取。
+
+## 主题插件
+
+浏览器插件在 `activate` 中通过 `ctx.contribute({ themes })` 注册主题。`nexus-terminal/browser/ui` 导出 `UiTheme` 和 `UiThemeTokens`。每项主题包含插件内唯一 `id`、名称、`light` 或 `dark` 模式，以及需要覆盖的 `--ui-*` 变量。名称也可由接收当前语言的函数返回，变量值沿用对应 CSS 属性的语法。
+
+| 外观     | 变量                                                                                                                                      |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| 全局配色 | `--ui-background`、`--ui-surface`、`--ui-text`、`--ui-muted`、`--ui-border`、`--ui-primary`、`--ui-primary-hover`、`--ui-primary-text`    |
+| 桌面壁纸 | `--ui-wallpaper-silk`、`--ui-wallpaper-grid`、`--ui-wallpaper-dunes`、`--ui-wallpaper-minimal`。逐个覆盖可保留用户的壁纸选择。            |
+| 窗口外观 | `--ui-window-header`、`--ui-window-radius`。圆角用于非全屏窗口。                                                                          |
+| 公共控件 | `--ui-control-radius`、`--ui-card-radius`、`--ui-section-radius`、`--ui-dialog-radius`、`--ui-dialog-overlay`。组件可按用途设定局部外观。 |
+| 按钮提示 | `--ui-tooltip-background`、`--ui-tooltip-border`、`--ui-tooltip-text`                                                                     |
+
+用户在「设置 → 外观 → 主题来源」选择预设。本体保存选择、应用覆盖，并在插件停用后回退到内置主题。窗口和弹窗标题栏高度、桌面壁纸选择及减少动态效果仍由本体设置管理。主题通过变量调整外观，焦点、窗口交互和弹层结构由宿主组件管理。
+
+需要实时编辑的主题可在覆盖值中使用 `var()` 引用插件自己的 CSS 变量。变量名使用插件专用前缀，相关样式随插件实例释放。浅色和深色可分别注册，用户在同一入口选择。

@@ -62,7 +62,11 @@ export function marketplacePackageName(pack: PluginManifest, locale: string): st
 	);
 }
 
-export function marketplaceInstalledName(item: MarketplacePlugin, locale: string, contribution?: string): string {
+export function marketplaceInstalledName(
+	item: Pick<MarketplacePlugin, 'pluginId' | 'displayName' | 'localizedNames'>,
+	locale: string,
+	contribution?: string,
+): string {
 	return (
 		localizedText(locale, Object.entries(item.localizedNames ?? {})) ??
 		item.displayName ??

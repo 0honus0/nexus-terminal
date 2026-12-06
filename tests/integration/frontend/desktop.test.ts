@@ -49,7 +49,7 @@ it('目标页满时保留全部格位，隐藏卡片和视口分档各自持久�
 	const { desktop, log } = openDesktop();
 	const settings = { key: 'settings', label: 'Settings', w: 2, h: 1 };
 	const fullPage = desktop.page('compact').id;
-	desktop.add('compact', { key: 'full', label: 'Full', w: 4, h: 5 });
+	desktop.add('compact', { key: 'full', label: 'Full', w: 4, h: 6 });
 	desktop.addPage('compact');
 	const secondPage = desktop.page('compact').id;
 	desktop.add('compact', settings);
@@ -68,16 +68,35 @@ it('目标页满时保留全部格位，隐藏卡片和视口分档各自持久�
 	const reloaded = openDesktop().desktop;
 	reloaded.ensure('compact', [settings]);
 	expect(reloaded.page('compact').tiles).toEqual([]);
+	expect(reloaded.get('compact').pages.find(({ id }) => id === fullPage)?.tiles[0]?.h).toBe(6);
 	expect(reloaded.page('wide').tiles[0]?.key).toBe(settings.key);
+});
+
+it('跨页移动能使用第六行，重新打开保留位置', async () => {
+	const { desktop } = openDesktop();
+	const destination = desktop.page('compact').id;
+	desktop.add('compact', { key: 'widget', label: 'Widget', w: 4, h: 5 });
+	desktop.addPage('compact');
+	const tile = { key: 'settings', label: 'Settings', w: 1, h: 1 };
+	desktop.add('compact', tile);
+	expect(desktop.moveTile('compact', tile.key, destination)).toBe(true);
+	await nextTick();
+	const page = openDesktop()
+		.desktop.get('compact')
+		.pages.find(({ id }) => id === destination);
+	expect(page?.tiles).toContainEqual({ ...tile, x: 0, y: 5 });
 });
 
 it('三档网格行高与列宽联动，短视口做无损溢出分页且保留原始布局', () => {
 	const compact = computeDesktopGridMetrics('compact', 350, 760);
 	const medium = computeDesktopGridMetrics('medium', 672, 760);
 	const wide = computeDesktopGridMetrics('wide', 1336, 760);
-	expect(compact).toEqual({ cellHeight: 97, margin: 7, visibleRows: 5 });
-	expect(medium).toEqual({ cellHeight: 110, margin: 8, visibleRows: 5 });
-	expect(wide).toEqual({ cellHeight: 110, margin: 8, visibleRows: 5 });
+	expect(compact).toEqual({ cellHeight: 97, margin: 7, visibleRows: 6 });
+	expect(medium).toEqual({ cellHeight: 113, margin: 8, visibleRows: 6 });
+	expect(wide).toEqual({ cellHeight: 111, margin: 8, visibleRows: 6 });
+	expect(computeDesktopGridMetrics('wide', 1376, 636)).toEqual({ cellHeight: 106, margin: 8, visibleRows: 6 });
+	expect(computeDesktopGridMetrics('medium', 792, 330)).toEqual({ cellHeight: 110, margin: 8, visibleRows: 3 });
+	expect(computeDesktopGridMetrics('compact', 288, 492)).toEqual({ cellHeight: 82, margin: 7, visibleRows: 6 });
 
 	const short = computeDesktopGridMetrics('compact', 350, 220);
 	expect(short).toEqual({ cellHeight: 97, margin: 7, visibleRows: 2 });
@@ -86,7 +105,7 @@ it('三档网格行高与列宽联动，短视口做无损溢出分页且保留�
 		{ key: 'a', label: 'A', x: 0, y: 0, w: 1, h: 1 },
 		{ key: 'tall', label: 'Tall', x: 1, y: 0, w: 1, h: 4 },
 		{ key: 'b', label: 'B', x: 0, y: 2, w: 2, h: 1 },
-		{ key: 'c', label: 'C', x: 0, y: 4, w: 1, h: 1 },
+		{ key: 'c', label: 'C', x: 0, y: 5, w: 1, h: 1 },
 	];
 	const pages = [{ id: 'home', tiles }];
 	const sliced = paginateDesktopPages(pages, 4, short.visibleRows);
@@ -100,9 +119,9 @@ it('三档网格行高与列宽联动，短视口做无损溢出分页且保留�
 		{ key: 'c', label: 'C', x: 2, y: 0, w: 1, h: 1 },
 	]);
 	expect(tiles[1]!.h).toBe(4);
-	expect(tiles[3]!.y).toBe(4);
+	expect(tiles[3]!.y).toBe(5);
 
-	const restored = paginateDesktopPages(pages, 4, 5);
+	const restored = paginateDesktopPages(pages, 4, 6);
 	expect(restored).toHaveLength(1);
 	expect(restored[0]!.page.tiles).toBe(tiles);
 });

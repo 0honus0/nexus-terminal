@@ -139,10 +139,10 @@
 		z-index: var(--ui-tooltip-z-index, 130);
 		max-inline-size: min(360px, calc(100vw - 20px));
 		padding: 4px 8px;
-		border: 1px solid #493d55;
+		border: 1px solid var(--ui-tooltip-border, #493d55);
 		border-radius: 7px;
-		background: #312a3c;
-		color: #f9f6fc;
+		background: var(--ui-tooltip-background, #312a3c);
+		color: var(--ui-tooltip-text, #f9f6fc);
 		box-shadow: 0 4px 12px #13101f30;
 		font-size: 12px;
 		font-weight: 500;
@@ -152,9 +152,9 @@
 		pointer-events: none;
 	}
 	:where([data-ui-mode='dark']:not([data-ui-theme-mode='light']), [data-ui-theme-mode='dark']) .ui-tooltip {
-		background: #42394e;
-		border-color: #63556f;
-		color: #fcf8ff;
+		background: var(--ui-tooltip-background, #42394e);
+		border-color: var(--ui-tooltip-border, #63556f);
+		color: var(--ui-tooltip-text, #fcf8ff);
 	}
 	@media (forced-colors: active) {
 		.ui-tooltip {

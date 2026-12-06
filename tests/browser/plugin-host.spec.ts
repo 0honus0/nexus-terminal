@@ -111,6 +111,90 @@ for (const failsAgain of [false, true]) {
 
 const installedPluginsPath = `**/api/plugins/${encodeURIComponent(MarketplacePluginId)}/manager/plugins`;
 
+test('再次进入时会话确认后先显示桌面，插件就绪后在原位打开', async ({ page, host: _host }) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	const { name: pluginId, version } = fixtureManifest;
+	const releaseAuth = Promise.withResolvers<void>();
+	const releaseInventory = Promise.withResolvers<void>();
+	const releaseEntry = Promise.withResolvers<void>();
+	let returning = false;
+	await page.route('**/api/auth/state', async (route) => {
+		if (returning) await releaseAuth.promise;
+		await route.fallback();
+	});
+	await page.route(installedPluginsPath, async (route) => {
+		if (returning) await releaseInventory.promise;
+		await route.fulfill({
+			json: {
+				items: [
+					{
+						pluginId,
+						version,
+						kind: 'application',
+						hasBackend: false,
+						dependsOn: {},
+						icon: 'folder-open',
+						source: { kind: 'local' },
+						enabled: true,
+						runtime: null,
+						issue: null,
+					},
+				],
+			},
+		});
+	});
+	await page.route(`**${marketplaceFrontendBase}/${encodeURIComponent(pluginId)}/*/index.js`, async (route) => {
+		if (returning) await releaseEntry.promise;
+		await route.fallback();
+	});
+	await page.addInitScript(() => {
+		window.addEventListener('nexus:test:lifecycle', (event) => {
+			if ((event as CustomEvent).detail === 'activated')
+				document.documentElement.dataset.counterActivated = 'true';
+		});
+	});
+	const desktop = page.locator('.desktop-shell');
+	const loading = page.getByRole('status', { name: 'Preparing your workspace' });
+	const tile = desktop.locator(`[data-tile="${pluginId}:applications:counter"]`);
+	const launcher = tile.getByRole('button', { name: 'Counter', exact: true });
+	const counter = page.getByRole('region', { name: 'Counter', exact: true });
+	try {
+		await page.goto('/');
+		await expect(launcher.locator('svg.lucide-folder-open')).toBeVisible();
+		await expect.poll(() => page.evaluate(() => !!localStorage.getItem('nexus.desktop.preview'))).toBe(true);
+		const position = await tile.boundingBox();
+		returning = true;
+		await page.reload({ waitUntil: 'commit' });
+		await expect(loading).toBeVisible();
+		await expect(desktop).toHaveCount(0);
+		releaseAuth.resolve();
+		await expect(loading).toHaveCount(0);
+		await expect(launcher.locator('svg.lucide-folder-open')).toBeVisible();
+		await expect(launcher).toHaveAttribute('aria-busy', 'true');
+		await expect.poll(() => tile.boundingBox()).toEqual(position);
+		await launcher.click();
+		await expect(page.getByText('The plugin is not ready yet.', { exact: true })).toBeVisible();
+		await expect(counter).toHaveCount(0);
+
+		releaseEntry.resolve();
+		await expect(page.locator('html')).toHaveAttribute('data-counter-activated', 'true');
+		await launcher.click();
+		await expect(counter).toHaveCount(0);
+
+		releaseInventory.resolve();
+		await expect(page.getByRole('region', { name: 'Counter Widget', exact: true })).toBeVisible();
+		await expect(launcher).not.toHaveAttribute('aria-busy');
+		await launcher.click();
+		await expect(counter).toBeVisible();
+		await expect.poll(() => tile.boundingBox()).toEqual(position);
+	} finally {
+		releaseAuth.resolve();
+		releaseEntry.resolve();
+		releaseInventory.resolve();
+	}
+});
+
 test('窗口按钮的全局提示响应悬停和键盘，并随操作关闭', async ({ page, host: _host }) => {
 	await page.goto('/');
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -444,13 +528,21 @@ test('联动更新先预览版本变更，确认后提交整个计划，遇到�
 });
 
 test('桌面首次渲染时市场卡片已有安装数量和正确尺寸', async ({ page, host: _host }) => {
-	const requested = Promise.withResolvers<void>();
+	let requested = false;
 	const release = Promise.withResolvers<void>();
+	const releaseDesktop = Promise.withResolvers<void>();
 	await page.route(installedPluginsPath, async (route) => {
-		requested.resolve();
+		requested = true;
 		await release.promise;
 		await route.fallback();
 	});
+	await page.route(
+		(url) => url.pathname.endsWith('/AppDesktop.vue') && !url.searchParams.has('vue'),
+		async (route) => {
+			await releaseDesktop.promise;
+			await route.continue();
+		},
+	);
 	await page.addInitScript(() => {
 		const layout = {
 			pages: [
@@ -477,10 +569,11 @@ test('桌面首次渲染时市场卡片已有安装数量和正确尺寸', async
 	const loading = page.getByRole('status', { name: 'Preparing your workspace' });
 	const desktop = page.locator('.desktop-shell');
 	try {
-		await requested.promise;
+		await expect.poll(() => requested).toBe(true);
 		await expect(loading).toBeVisible();
 		await expect(desktop).toHaveCount(0);
 	} finally {
+		releaseDesktop.resolve();
 		release.resolve();
 	}
 
@@ -1392,7 +1485,7 @@ test('已安装管理弹窗在桌面和窄屏使用对应的默认宽度', async
 	}
 });
 
-test('桌面随窗口高度无损溢出分页，第五行磁贴无需滚动即可访问', async ({ page, host: _host }) => {
+test('桌面第六行可编辑保存，旋转与缩窗保留原始格位', async ({ page, host: _host }) => {
 	const saved = Object.fromEntries(
 		LayoutProfileSchema.options.map((profile) => [
 			profile,
@@ -1402,36 +1495,75 @@ test('桌面随窗口高度无损溢出分页，第五行磁贴无需滚动即�
 						id: 'home',
 						tiles: [
 							{ key: 'builtin:settings', label: 'Settings', x: 0, y: 0, w: 1, h: 1 },
-							{ key: 'builtin:log', label: 'Logs', x: 0, y: 4, w: 1, h: 1 },
+							{ key: 'builtin:backup', label: 'Backup and Restore', x: 0, y: 2, w: 1, h: 1 },
+							{ key: 'builtin:log', label: 'Logs', x: 0, y: 5, w: 1, h: 1 },
 						],
 					},
 				],
-				hidden: ['builtin:marketplace', 'builtin:backup'],
+				hidden: ['builtin:marketplace'],
 				current: 'home',
 			},
 		]),
 	);
-	await page.addInitScript((value) => localStorage.setItem('nexus.desktop.pages', JSON.stringify(value)), saved);
+	await page.addInitScript((value) => {
+		if (!localStorage.getItem('nexus.desktop.pages'))
+			localStorage.setItem('nexus.desktop.pages', JSON.stringify(value));
+	}, saved);
 	await page.setViewportSize({ width: 390, height: 340 });
 	await page.goto('/');
-	const canvas = page.locator('.desktop-canvas');
-	const logTile = canvas.locator('[data-tile="builtin:log"] .log-tile');
+	const desktop = page.locator('.desktop-shell');
+	const canvas = page.locator('.desktop-canvas:not([inert])');
+	const logTile = canvas.locator('[data-tile="builtin:log"]');
 	await expect.poll(() => canvas.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
 	await expect(page.getByRole('status', { name: 'Page 1 of 2' })).toBeAttached();
 	await page.getByRole('button', { name: 'Page 2' }).click();
-	await expect(logTile).toBeInViewport({ ratio: 1 });
+	await expect(logTile.locator('.log-tile')).toBeInViewport({ ratio: 1 });
 
 	for (const [width, height] of [
+		[1366, 768],
 		[1440, 720],
 		[720, 760],
 		[2560, 900],
-		[390, 900],
+		[390, 844],
+		[320, 568],
 	]) {
 		await page.setViewportSize({ width, height });
 		await expect.poll(() => canvas.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
-		await expect(logTile).toBeInViewport({ ratio: 1 });
-		await expect(canvas.locator('[data-tile="builtin:log"]')).toHaveAttribute('gs-y', '4');
+		await expect(logTile.locator('.log-tile')).toBeInViewport({ ratio: 1 });
+		await expect(logTile).toHaveAttribute('gs-y', '5');
 	}
+
+	await page.setViewportSize({ width: 844, height: 390 });
+	const frame = desktop.locator('.desktop-grid-frame');
+	await expect.poll(async () => (await frame.boundingBox())!.width).toBeGreaterThan(780);
+	await expect(page.getByRole('status', { name: 'Page 1 of 2' })).toBeAttached();
+	await expect(canvas.locator('[data-tile="builtin:backup"] .grid-stack-item-content')).toBeInViewport({ ratio: 1 });
+	await expect(canvas.locator('[data-tile="builtin:backup"]')).toHaveAttribute('gs-y', '2');
+	await expect(logTile).toHaveCount(0);
+
+	await page.setViewportSize({ width: 844, height: 320 });
+	await desktop.locator('.dock-reveal').evaluate((button: HTMLElement) => button.click());
+	await desktop.getByRole('button', { name: 'Edit desktop', exact: true }).click();
+	const moveLogs = logTile.getByRole('button', { name: 'Move Logs', exact: true });
+	await expect(canvas).toHaveCSS('overflow-y', 'auto');
+	await moveLogs.scrollIntoViewIfNeeded();
+	await expect(moveLogs).toBeInViewport({ ratio: 1 });
+	await moveLogs.press('ArrowUp');
+	await expect(logTile).toHaveAttribute('gs-y', '4');
+	await moveLogs.press('ArrowDown');
+	await expect(logTile).toHaveAttribute('gs-y', '5');
+	await expect
+		.poll(() =>
+			page.evaluate(() => {
+				const layout = JSON.parse(localStorage.getItem('nexus.desktop.pages')!);
+				return layout.medium.pages[0].tiles.find((tile: { key: string }) => tile.key === 'builtin:log')?.y;
+			}),
+		)
+		.toBe(5);
+	await page.reload();
+	await page.setViewportSize({ width: 844, height: 760 });
+	await expect(logTile.locator('.log-tile')).toBeInViewport({ ratio: 1 });
+	await expect(logTile).toHaveAttribute('gs-y', '5');
 });
 
 test('全局标题栏高度同时调整系统窗口与插件标签栏', async ({ page, host: _host }) => {
@@ -1469,6 +1601,41 @@ test('全局标题栏高度同时调整系统窗口与插件标签栏', async ({
 	await expect(page.getByRole('option', { name: 'Comfortable', exact: true })).toHaveCSS('text-align', 'center');
 	await page.keyboard.press('Escape');
 	await expect(control).toBeFocused();
+});
+
+test('弹窗标题栏高度独立保存并在宽屏和手机布局生效', async ({ page, host: _host }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.setViewportSize({ width: 1440, height: 1000 });
+	await page.goto('/');
+	const settingsTile = page.getByRole('button', { name: 'Settings', exact: true });
+	await settingsTile.click();
+	const settings = page.getByRole('region', { name: 'Settings', exact: true });
+	const windowBar = page
+		.getByRole('region', { name: 'Settings', exact: true, includeHidden: true })
+		.locator('.application-window__titlebar');
+	const dialogSize = settings.getByRole('combobox', { name: 'Dialog title bar height' });
+	const changePassword = settings.getByRole('button', { name: 'Change password', exact: true });
+	const dialog = page.getByRole('dialog', { name: 'Change password', exact: true });
+	const dialogBar = dialog.locator('.ui-dialog__header');
+	for (const [size, height] of [
+		['Compact', '52px'],
+		['Comfortable', '76px'],
+	] as const) {
+		await dialogSize.click();
+		await page.getByRole('option', { name: size, exact: true }).click();
+		await changePassword.click();
+		await expect(dialogBar).toHaveCSS('height', height);
+		await expect(windowBar).toHaveCSS('height', '44px');
+		await page.keyboard.press('Escape');
+		await expect(dialog).toBeHidden();
+	}
+	await page.reload();
+	await settingsTile.click();
+	await expect(dialogSize).toContainText('Comfortable');
+	await page.setViewportSize({ width: 320, height: 800 });
+	await changePassword.click();
+	await expect(dialogBar).toHaveCSS('height', '54px');
+	await expect(windowBar).toHaveCSS('height', '36px');
 });
 
 test('窗口布局只读取当前分档的位置', async ({ page, host: _host }) => {
@@ -1542,7 +1709,7 @@ test('恢复归档桌面的分页、跨页移动和内置窗口布局', async ({
 	await desktop.getByRole('button', { name: 'Backup and Restore', exact: true }).click();
 	await expect(backup.locator('.nexus-backup__sections')).toBeVisible();
 	await expect(backup).toHaveCSS('width', '680px');
-	await expect(backup).toHaveCSS('height', '572px');
+	await expect(backup).toHaveCSS('height', '492px');
 	await expect
 		.poll(() =>
 			backup.evaluate((element) => {
@@ -1553,7 +1720,8 @@ test('恢复归档桌面的分页、跨页移动和内置窗口布局', async ({
 			}),
 		)
 		.toBe(true);
-	await expect(backup.locator('.nexus-backup__intro p, .ui-section__heading p, .ui-field p')).toHaveCount(0);
+	await expect(backup.locator('.nexus-backup').getByRole('heading', { name: 'Backup and Restore' })).toHaveCount(0);
+	await expect(backup.locator('.ui-section__heading p, .ui-field p')).toHaveCount(0);
 	await expect(desktop.locator('.backup-tile__caption')).toHaveCount(0);
 	await expect(backup.getByLabel('Choose a backup file')).toHaveAttribute('accept', '.json');
 	await backup.getByRole('button', { name: 'Close application' }).click();
@@ -1566,10 +1734,8 @@ test('恢复归档桌面的分页、跨页移动和内置窗口布局', async ({
 	await expect(desktop.getByRole('status', { name: 'Page 1 of 2' })).toBeAttached();
 	await desktop.getByRole('button', { name: 'Page 1', exact: true }).click();
 	const tile = desktop.locator('[data-tile="builtin:settings"]');
-	await tile.locator('.desktop-tile__size').click();
-	const dialog = page.getByRole('dialog', { name: 'Tile size' });
-	await dialog.getByRole('combobox').click();
-	await page.getByRole('option', { name: 'Page 2', exact: true }).click();
+	await tile.getByRole('button', { name: 'Move Settings to page', exact: true }).click();
+	await page.getByRole('menuitem', { name: 'Page 2', exact: true }).click();
 	await expect(tile).toHaveCount(0);
 	await desktop.getByRole('button', { name: 'Page 2', exact: true }).click();
 	await expect(tile).toHaveCount(1);
@@ -1599,9 +1765,7 @@ test('桌面编辑控件使用当前应用名称，语言切换不修改保存�
 	await desktop.locator('.dock-reveal').evaluate((button: HTMLElement) => button.click());
 	await desktop.getByRole('button', { name: '编辑桌面' }).click();
 	await expect(counter.getByRole('button', { name: '移动计数器', exact: true })).toBeVisible();
-	await expect(counter.getByRole('button', { name: '调整计数器大小', exact: true })).toBeVisible();
 	await expect(settings.getByRole('button', { name: '移动设置', exact: true })).toBeVisible();
-	await expect(settings.getByRole('button', { name: '调整设置大小', exact: true })).toBeVisible();
 	expect(await readLayout()).toEqual(layout);
 
 	// Reload still uses the saved English fallback labels, not a rewritten layout.
@@ -1611,6 +1775,51 @@ test('桌面编辑控件使用当前应用名称，语言切换不修改保存�
 	await desktop.getByRole('button', { name: '编辑桌面' }).click();
 	await expect(counter.getByRole('button', { name: '移动计数器', exact: true })).toBeVisible();
 	expect(await readLayout()).toEqual(layout);
+});
+
+test('桌面页面双向滑动，磁贴可直接拖到页码并保存', async ({ page, host: _host }) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.emulateMedia({ reducedMotion: 'no-preference' });
+	await page.goto('/');
+	const desktop = page.locator('.desktop-shell');
+	await desktop.locator('.dock-reveal').evaluate((button: HTMLElement) => button.click());
+	await desktop.getByRole('button', { name: 'Edit desktop' }).click();
+	await desktop.getByRole('button', { name: 'Add page' }).click();
+	await expect(desktop.getByRole('status', { name: 'Page 2 of 2' })).toBeAttached();
+
+	const first = desktop.getByRole('button', { name: 'Page 1', exact: true });
+	const motion = await first.evaluate(async (button: HTMLElement) => {
+		button.click();
+		await new Promise(requestAnimationFrame);
+		return [...document.querySelectorAll('.desktop-grid-page')].flatMap((element) =>
+			element
+				.getAnimations()
+				.flatMap(({ effect }) =>
+					effect instanceof KeyframeEffect ? effect.getKeyframes().map(({ transform }) => transform) : [],
+				),
+		);
+	});
+	expect(motion).toContain('translateX(100%)');
+	expect(motion).toContain('translateX(-100%)');
+	await expect(desktop.locator('.desktop-grid-page')).toHaveCount(1);
+
+	const tile = desktop.locator('[data-tile="builtin:settings"]');
+	const handle = (await tile.getByRole('button', { name: 'Move Settings', exact: true }).boundingBox())!;
+	const second = desktop.getByRole('button', { name: 'Page 2', exact: true });
+	const destination = (await second.boundingBox())!;
+	await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(destination.x + destination.width / 2, destination.y + destination.height / 2, { steps: 12 });
+	await expect(second).toHaveAttribute('data-drop-target', 'true');
+	await page.mouse.up();
+	await expect(desktop.getByRole('status', { name: 'Page 2 of 2' })).toBeAttached();
+	await expect(tile).toHaveCount(1);
+	await expect(desktop.locator('.desktop-grid-page')).toHaveCount(1);
+	await page.reload();
+	await expect(desktop.getByRole('status', { name: 'Page 2 of 2' })).toBeAttached();
+	await expect(tile.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
+	await first.click();
+	await expect(tile).toHaveCount(0);
 });
 
 test('窗口尺寸、最大化、最小化和分档恢复不丢失应用状态', async ({ page, host: _host }) => {
@@ -1814,6 +2023,7 @@ test('桌面卡片在编辑模式可以拖动并使用唯一的角落手柄缩�
 	await reveal();
 	await desktop.getByRole('button', { name: 'Edit desktop' }).click();
 	await expect(move).toBeVisible();
+	await expect(tile.getByRole('button', { name: 'Resize Settings', exact: true })).toHaveCount(0);
 	const initial = (await tile.boundingBox())!;
 	const row = Number(await tile.getAttribute('gs-y'));
 	const width = Number((await tile.getAttribute('gs-w')) ?? '1');
@@ -1826,7 +2036,6 @@ test('桌面卡片在编辑模式可以拖动并使用唯一的角落手柄缩�
 	await expect(resize).toHaveClass(/\bui-resizable-se\b/u);
 	await drag(resize, initial.width / width, 0);
 	await expect(tile).toHaveAttribute('gs-w', String(width + 1));
-	await expect(page.getByRole('dialog', { name: 'Tile size' })).toHaveCount(0);
 
 	await reveal();
 	await desktop.getByRole('button', { name: 'Finish editing' }).click();
@@ -2460,6 +2669,13 @@ test('刷新显示可更新版本，确认版本变更后开始更新', async ({
 	const widths = [viewport.width, 390, 320];
 
 	const manage = card.getByRole('button', { name: 'Manage Counter', exact: true });
+
+	const actionWidthsMatch = () =>
+		open.or(manage).evaluateAll((buttons) => {
+			const widths = buttons.map((button) => button.getBoundingClientRect().width);
+			return widths.length === 2 && widths[0] === widths[1];
+		});
+
 	await expect(card.getByRole('heading', { name: 'Counter', exact: true })).toBeVisible();
 	await expect(version).toHaveText('v' + installedVersion);
 	await expect(description).toHaveText(manifest.description);
@@ -2472,7 +2688,7 @@ test('刷新显示可更新版本，确认版本变更后开始更新', async ({
 		await page.setViewportSize({ width, height: viewport.height });
 		await expect(update).toBeVisible();
 		await expect.poll(() => version.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
-		await expect(open).toHaveCSS('width', await manage.evaluate((button) => getComputedStyle(button).width));
+		await expect.poll(actionWidthsMatch).toBe(true);
 	}
 	await page.setViewportSize(viewport);
 	await update.click();
@@ -2508,7 +2724,7 @@ test('刷新显示可更新版本，确认版本变更后开始更新', async ({
 	await expect(status).toHaveCount(0);
 	for (const width of widths) {
 		await page.setViewportSize({ width, height: viewport.height });
-		await expect(open).toHaveCSS('width', await manage.evaluate((button) => getComputedStyle(button).width));
+		await expect.poll(actionWidthsMatch).toBe(true);
 	}
 });
 
@@ -2526,6 +2742,7 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 			kind: 'extension',
 			icon: 'wrench',
 			entry: { backend: 'index.mjs' },
+			dependsOn: { '@test/ssh': '^2.0.0', '@test/file-transfer-helper-with-long-package-name': '~1.2.0' },
 			i18n: { zh: { description: '管理远程文件和进程。' } },
 		},
 	} as const;
@@ -2669,6 +2886,26 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 	expect(versionBounds.y).toBeGreaterThan(type.y + type.height);
 	await version.click();
 	await page.getByRole('option', { name: '1.1.0 · Second source' }).click();
+	const dependenciesButton = details.getByRole('button', { name: '依赖详情', exact: true });
+	await dependenciesButton.click();
+	const dependencies = page.getByRole('dialog', { name: '依赖详情', exact: true });
+	await expect(dependencies.getByText(manifest.version, { exact: true })).toBeVisible();
+	await expect(
+		dependencies.getByText('@test/file-transfer-helper-with-long-package-name', { exact: true }),
+	).toBeVisible();
+	await expect(dependencies.getByText('^2.0.0', { exact: true })).toBeVisible();
+	await expect(dependencies.getByRole('heading', { name: '共享包依赖' })).toBeVisible();
+	const viewport = page.viewportSize()!;
+	await page.setViewportSize({ width: 320, height: 360 });
+	const dependencyBody = dependencies.locator('.ui-dialog__body');
+	await expect.poll(() => dependencyBody.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+	await expect
+		.poll(() => dependencyBody.evaluate((element) => element.scrollHeight > element.clientHeight))
+		.toBe(true);
+	await dependencies.getByRole('button', { name: '关闭', exact: true }).click();
+	await expect(dependencies).toBeHidden();
+	await expect(dependenciesButton).toBeFocused();
+	await page.setViewportSize(viewport);
 	await details.getByRole('button', { name: '安装', exact: true }).click();
 	const installation = page.getByRole('dialog', { name: '插件安装' });
 	await installation.getByRole('button', { name: '完成', exact: true }).click();

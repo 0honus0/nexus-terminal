@@ -595,6 +595,7 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 			escapeAction: 'close',
 			wallpaper: 'silk',
 			windowTitlebarSize: 'standard',
+			dialogTitlebarSize: 'standard',
 			windowThemeColor: null,
 		});
 		const secondTab = await page.context().newPage();

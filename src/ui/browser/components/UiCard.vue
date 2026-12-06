@@ -24,7 +24,9 @@
 					<span class="ui-card__title-end"><slot name="title-end" /></span>
 				</span>
 				<strong v-else :title="title">{{ title }}</strong>
-				<span v-if="description" class="ui-card__description" :title="description">{{ description }}</span>
+				<span v-if="description || $slots.description" class="ui-card__description" :title="description">
+					<slot name="description">{{ description }}</slot>
+				</span>
 				<span v-if="$slots.tags" class="ui-card__tags"><slot name="tags" /></span>
 			</span>
 		</button>

@@ -2,11 +2,11 @@ import { useStorage } from '@vueuse/core';
 import { shallowRef } from 'vue';
 import { v4 as uuid } from 'uuid';
 import { z } from 'zod';
-import { LayoutProfiles, LayoutProfileSchema, type LayoutProfile } from '../../layout/layout-api.js';
+import { desktopRows, LayoutProfiles, LayoutProfileSchema, type LayoutProfile } from '../../layout/layout-api.js';
 import type { LogApi } from '../../log/browser/log-api.js';
 
 import type { WindowApplication } from '../../window/browser/window-api.js';
-import { desktopRows, findDesktopPosition } from './desktop-grid-layout.js';
+import { findDesktopPosition } from './desktop-grid-layout.js';
 
 export {
 	computeDesktopGridMetrics,
@@ -24,8 +24,8 @@ const TileSchema = z.strictObject({
 	label: z.string(),
 	x: z.int().nonnegative(),
 	y: z.int().nonnegative(),
-	w: z.int().min(1).max(12),
-	h: z.int().min(1).max(5),
+	w: z.int().min(1).max(LayoutProfiles.wide.columns),
+	h: z.int().min(1).max(desktopRows),
 });
 
 const PageSchema = z.strictObject({ id: z.string(), tiles: z.array(TileSchema) });
@@ -128,6 +128,10 @@ export class DesktopApi {
 
 			onError: () => this.#report('DESKTOP_STORAGE_UNAVAILABLE'),
 		});
+	}
+
+	get hasSavedLayout(): boolean {
+		return this.#saved.value !== null;
 	}
 
 	get(profile: LayoutProfile) {

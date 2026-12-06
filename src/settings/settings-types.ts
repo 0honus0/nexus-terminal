@@ -6,7 +6,9 @@ export const DesktopWallpaperSchema = z.enum(['silk', 'grid', 'dunes', 'minimal'
 
 export type DesktopWallpaper = z.infer<typeof DesktopWallpaperSchema>;
 
-export const WindowTitlebarSizeSchema = z.enum(['compact', 'standard', 'comfortable']);
+export const TitlebarSizeSchema = z.enum(['compact', 'standard', 'comfortable']);
+
+export const DefaultTitlebarSize = 'standard';
 
 export const WindowTitlebarHeights = { compact: 36, standard: 44, comfortable: 52 } as const;
 
@@ -22,7 +24,8 @@ export const SettingsPreferencesSchema = z.strictObject({
 	motionEffects: z.boolean(),
 	animationSpeed: AnimationSpeedSchema,
 	escapeAction: z.enum(['minimize', 'close']),
-	windowTitlebarSize: WindowTitlebarSizeSchema,
+	windowTitlebarSize: TitlebarSizeSchema,
+	dialogTitlebarSize: TitlebarSizeSchema.optional(),
 	windowThemeColor: z
 		.string()
 		.regex(/^#[0-9a-f]{6}$/iu)
@@ -48,7 +51,8 @@ export const defaultSettings: SettingsPreferences = Object.freeze({
 	motionEffects: true,
 	animationSpeed: 1.2,
 	escapeAction: 'minimize',
-	windowTitlebarSize: 'standard',
+	windowTitlebarSize: DefaultTitlebarSize,
+	dialogTitlebarSize: DefaultTitlebarSize,
 	windowThemeColor: null,
 });
 

@@ -66,6 +66,8 @@ body {
 	color: var(--ui-text);
 	background: var(--ui-background);
 	cursor: default;
+	/* 触控反馈由控件自身样式提供。 */
+	-webkit-tap-highlight-color: transparent;
 	/* 可聚焦的窗口/弹窗不是编辑区，不显示浏览器的文字插入光标。 */
 	caret-color: transparent;
 }
@@ -73,9 +75,6 @@ button,
 input,
 select {
 	font: inherit;
-}
-button {
-	-webkit-tap-highlight-color: transparent;
 }
 button:focus-visible,
 select:focus-visible,

@@ -1,9 +1,9 @@
 <script setup lang="ts">
 	import type { WindowLauncher } from '../../window/browser/window-plugin-api.js';
-	import { ChevronLeft, ChevronRight, MoveDiagonal2, Package, Plus, X } from '@lucide/vue';
-	import { useResizeObserver, useWindowSize } from '@vueuse/core';
+	import { ChevronLeft, ChevronRight, GalleryHorizontalEnd, MoveDiagonal2, Package, Plus, X } from '@lucide/vue';
+	import { useEventListener, useResizeObserver, useWindowSize } from '@vueuse/core';
 	import { PaginationList, PaginationListItem, PaginationRoot } from 'reka-ui';
-	import { computed, onMounted, onScopeDispose, ref, toValue, watch } from 'vue';
+	import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, toValue, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { LayoutProfiles, LayoutProfileSchema, resolveLayoutProfile } from '../../layout/layout-api.js';
 	import type { LogApi } from '../../log/browser/log-api.js';
@@ -19,14 +19,14 @@
 		UiButton,
 		UiContextMenu,
 		UiDialog,
+		UiDropdownMenu,
 		UiList,
 		UiListItem,
-		UiSelect,
 	} from '../../ui/browser/ui-components-api.js';
 	import { provideDismissLayers } from '../../ui/browser/ui-dismiss-layer-api.js';
 	import { useUiMotion } from '../../ui/browser/ui-motion-api.js';
 	import { WindowApi, WindowLayer, type DesktopWindow } from '../../window/browser/window-api.js';
-	import type { DesktopApi, DesktopApplication, DesktopTile } from './desktop-api.js';
+	import type { DesktopApi, DesktopApplication, DesktopPage, DesktopTile } from './desktop-api.js';
 	import { computeDesktopGridMetrics, paginateDesktopPages, type DesktopDisplayPage } from './desktop-grid-layout.js';
 	import DesktopGrid from './DesktopGrid.vue';
 	import DesktopTileCover from './DesktopTileCover.vue';
@@ -35,17 +35,29 @@
 	import { useDesktopNavigation } from './desktop-navigation.js';
 	import { useDesktopPreload } from './desktop-preload.js';
 
-	const { contributions, blockedPlugins, pluginIcons, log, builtins, desktop, escapeAction, windowLauncher } =
-		defineProps<{
-			contributions: PluginContributionList;
-			blockedPlugins: ReadonlySet<string>;
-			pluginIcons: ReadonlyMap<string, PluginIconAppearance>;
-			log: Pick<LogApi, 'report'>;
-			builtins: readonly DesktopApplication[];
-			desktop: DesktopApi;
-			escapeAction: 'minimize' | 'close';
-			windowLauncher: Pick<WindowLauncher, 'attach'>;
-		}>();
+	const {
+		contributions,
+		blockedPlugins,
+		pluginIcons,
+		pendingPluginNames,
+		inventorySettled,
+		log,
+		builtins,
+		desktop,
+		escapeAction,
+		windowLauncher,
+	} = defineProps<{
+		contributions: PluginContributionList;
+		blockedPlugins: ReadonlySet<string>;
+		pluginIcons: ReadonlyMap<string, PluginIconAppearance>;
+		pendingPluginNames: ReadonlyMap<string, string>;
+		inventorySettled: boolean;
+		log: Pick<LogApi, 'report'>;
+		builtins: readonly DesktopApplication[];
+		desktop: DesktopApi;
+		escapeAction: 'minimize' | 'close';
+		windowLauncher: Pick<WindowLauncher, 'attach'>;
+	}>();
 	const emit = defineEmits<{
 		blockedApplication: [pluginId: string, open: (key: string) => DesktopWindow | undefined];
 	}>();
@@ -69,10 +81,11 @@
 	const editing = ref(false);
 	const adding = ref(false);
 	const gridFrame = ref<HTMLElement>();
+	const pagination = ref<HTMLElement>();
+	const draggingTile = shallowRef<{ source: DesktopPage; key: string }>();
+	const dropPageId = ref<string>();
 	const frameSize = ref({ width: 0, height: 0 });
 	const activeSlice = ref(0);
-	const grid = ref<InstanceType<typeof DesktopGrid>>();
-	const sizingKey = ref<string>();
 	onMounted(() => {
 		if (!gridFrame.value) return;
 		frameSize.value = { width: gridFrame.value.clientWidth, height: gridFrame.value.clientHeight };
@@ -83,12 +96,13 @@
 		if (frameSize.value.width === nextWidth && frameSize.value.height === nextHeight) return;
 		frameSize.value = { width: nextWidth, height: nextHeight };
 	});
-	const plugins = computed(() =>
-		contributions.value.filter(
+	const plugins = computed(() => {
+		if (!inventorySettled) return [];
+		return contributions.value.filter(
 			(entry): entry is PluginComponentEntry =>
 				'component' in entry && !blockedPlugins.has(entry.context.self.id),
-		),
-	);
+		);
+	});
 	const applications = computed(
 		() =>
 			new Map<string, DesktopApplication>([
@@ -125,6 +139,31 @@
 	);
 	const page = computed(() => desktop.page(profile.value));
 	const pages = computed(() => desktop.get(profile.value).pages);
+	const launchers = computed(() => {
+		const live = applications.value;
+		if (!pendingPluginNames.size) return live;
+		const labels = new Map(
+			pages.value.flatMap(({ tiles }) => tiles.map(({ key, label }) => [key, label] as const)),
+		);
+		const result = new Map(live);
+		for (const key of new Set([...labels.keys(), ...desktop.pins.value])) {
+			if (result.has(key)) continue;
+			const pluginId = contributionPluginId(key);
+			if (!pluginId || !key.startsWith(`${pluginId}:applications:`)) continue;
+			const name = pendingPluginNames.get(pluginId);
+			if (!name) continue;
+			const appearance = pluginIcons.get(pluginId);
+			result.set(key, {
+				key,
+
+				label: () => labels.get(key) ?? name,
+
+				icon: appearance?.component ?? Package,
+				color: appearance?.color,
+			});
+		}
+		return result;
+	});
 	const availableWidth = computed(
 		() =>
 			frameSize.value.width ||
@@ -142,6 +181,9 @@
 		if (!editing.value || gridMetrics.value.visibleRows >= desktop.rows) return gridMetrics.value.margin;
 		return Math.min(gridMetrics.value.margin, Math.max(2, Math.floor(gridCellHeight.value / 14)));
 	});
+	const editingOverflows = computed(
+		() => editing.value && gridCellHeight.value * desktop.rows > availableHeight.value,
+	);
 	const displayPages = computed<readonly DesktopDisplayPage[]>(() =>
 		editing.value
 			? pages.value.map((item) => ({ key: item.id, pageId: item.id, sliceIndex: 0, page: item }))
@@ -152,33 +194,35 @@
 		return matches[Math.min(activeSlice.value, Math.max(0, matches.length - 1))] ?? displayPages.value[0]!;
 	});
 	const currentDisplayIndex = computed(() => Math.max(0, displayPages.value.indexOf(currentDisplay.value)));
+	const displayKey = computed(() => `${profile.value}:${currentDisplay.value.key}`);
 	const preloads = useDesktopPreload(
 		() => applications.value,
 		() => [...desktop.pins.value, ...currentDisplay.value.page.tiles.map(({ key }) => key)],
 	);
 	const numberedPages = computed(() => profile.value !== 'compact' || editing.value);
-	const sizingTile = computed(() => page.value.tiles.find((tile) => tile.key === sizingKey.value));
-	const sizeChoices = [
-		[1, 1],
-		[1, 2],
-		[2, 1],
-		[2, 2],
-		[2, 3],
-		[3, 2],
-		[3, 3],
-		[4, 2],
-		[4, 3],
-	] as const;
+	const pageDestinations = computed(() =>
+		pages.value.flatMap(({ id }, index) =>
+			id === page.value.id ? [] : [{ id, label: t('desktop.pageNumber', { page: index + 1 }) }],
+		),
+	);
 	let turningPageId: string | undefined;
+	let pageTurn: { from: string; to: string; direction: number } | undefined;
+	let finishPageExit: (() => void) | undefined;
 	useDesktopNavigation(gridFrame, () => editing.value || !!windows.active.value, stepPage);
+	useEventListener(
+		() => (draggingTile.value ? document : undefined),
+		'mousemove',
+		(event: MouseEvent) => (dropPageId.value = pageAt(event)),
+		{ capture: true, passive: true },
+	);
+	useEventListener(document, 'touchcancel', clearDrag, { capture: true });
 	watch([profile, editing], () => {
-		sizingKey.value = undefined;
 		activeSlice.value = 0;
+		clearDrag();
 	});
 	watch(
 		() => page.value.id,
 		(id) => {
-			sizingKey.value = undefined;
 			if (turningPageId === id) {
 				turningPageId = undefined;
 				return;
@@ -227,7 +271,10 @@
 
 	function toggleApplication(key: string, event?: MouseEvent): void {
 		const application = applicationForLaunch(key);
-		if (!application) return;
+		if (!application) {
+			if (launchers.value.has(key)) reportPluginNotReady();
+			return;
+		}
 		preloads.opened(key);
 		const launcher = event?.currentTarget ?? document.activeElement;
 		windows.toggle(application, launcher instanceof HTMLElement ? launcher : undefined);
@@ -249,8 +296,12 @@
 		return applications.value.get(key);
 	}
 
+	function reportPluginNotReady(): void {
+		log.report({ source: 'desktop', code: 'DESKTOP_PLUGIN_NOT_READY', level: 'warn', userVisible: true });
+	}
+
 	function tileLabel(tile: DesktopTile): string {
-		const application = applications.value.get(tile.key);
+		const application = launchers.value.get(tile.key);
 		if (application) return application.label();
 		const widget = widgets.value.get(tile.key);
 		return widget ? toValue(widget.label) : tile.label;
@@ -277,29 +328,89 @@
 		}
 	}
 
-	function turnDisplay(target: DesktopDisplayPage): void {
+	function saveLayout(source: DesktopPage, tiles: DesktopTile[]): void {
+		if (editing.value && source === page.value) desktop.setTiles(profile.value, source.id, tiles);
+	}
+
+	function clearDrag(): void {
+		draggingTile.value = undefined;
+		dropPageId.value = undefined;
+	}
+
+	function trackDrag(source: DesktopPage, key?: string): void {
+		if (key && editing.value && source === page.value) draggingTile.value = { source, key };
+		else if (draggingTile.value?.source === source) clearDrag();
+	}
+
+	function pageAt({ clientX, clientY }: Pick<MouseEvent, 'clientX' | 'clientY'>): string | undefined {
+		for (const button of pagination.value?.querySelectorAll<HTMLElement>('[data-page-drop]') ?? []) {
+			const { left, right, top, bottom } = button.getBoundingClientRect();
+			if (clientX >= left && clientX <= right && clientY >= top && clientY <= bottom)
+				return button.dataset.pageDrop;
+		}
+	}
+
+	function dropOnPage(source: DesktopPage, key: string, point: Pick<MouseEvent, 'clientX' | 'clientY'>): boolean {
+		const drag = draggingTile.value;
+		if (!editing.value || drag?.source !== source || drag.key !== key || source !== page.value) return false;
+		const destination = pageAt(point);
+		if (!destination) return false;
+		if (desktop.moveTile(profile.value, key, destination)) {
+			const target = displayPages.value.find(({ pageId }) => pageId === destination);
+			if (target) turnDisplay(target);
+		}
+		return true;
+	}
+
+	function turnDisplay(
+		target: DesktopDisplayPage,
+		offset = displayPages.value.indexOf(target) - currentDisplayIndex.value,
+	): void {
 		if (currentDisplay.value.key === target.key) return;
-		const direction = displayPages.value.indexOf(target) - currentDisplayIndex.value;
+		const turn = { from: displayKey.value, to: `${profile.value}:${target.key}`, direction: Math.sign(offset) };
+		pageTurn = turn;
 		if (page.value.id !== target.pageId) {
 			turningPageId = target.pageId;
 			desktop.selectPage(profile.value, target.pageId);
 		}
 		activeSlice.value = target.sliceIndex;
-		if (gridFrame.value)
-			play(
-				gridFrame.value,
-				[
-					{ opacity: 0.5, transform: `translateX(${Math.sign(direction) * 20}px)` },
-					{ opacity: 1, transform: 'translateX(0)' },
-				],
-				220,
-			);
+		void nextTick(() => {
+			if (pageTurn === turn) pageTurn = undefined;
+		});
+	}
+
+	function enterPage(element: Element, done: () => void): void {
+		const root = element as HTMLElement;
+		root.inert = false;
+		if (!pageTurn || root.dataset.pageKey !== pageTurn.to) return done();
+		play(
+			root,
+			[{ transform: `translateX(${pageTurn.direction * 100}%)` }, { transform: 'translateX(0)' }],
+			260,
+			done,
+		);
+	}
+
+	function leavePage(element: Element, done: () => void): void {
+		finishPageExit?.();
+		const root = element as HTMLElement;
+		if (!pageTurn || root.dataset.pageKey !== pageTurn.from) return done();
+		root.inert = true;
+		finishPageExit = play(
+			root,
+			[{ transform: 'translateX(0)' }, { transform: `translateX(${-pageTurn.direction * 100}%)` }],
+			260,
+			() => {
+				finishPageExit = undefined;
+				done();
+			},
+		);
 	}
 
 	function stepPage(offset: number): void {
 		const list = displayPages.value;
 		const target = list[(currentDisplayIndex.value + offset + list.length) % list.length];
-		if (target) turnDisplay(target);
+		if (target) turnDisplay(target, offset);
 	}
 </script>
 
@@ -313,125 +424,153 @@
 		}"
 	>
 		<main class="desktop-main" :aria-label="t('desktop.title')">
-			<div ref="gridFrame" class="desktop-grid-frame">
-				<DesktopGrid
-					ref="grid"
-					:key="profile + ':' + currentDisplay.key"
-					:page="currentDisplay.page"
-					:columns="profileConfig.columns"
-					:rows="editing ? desktop.rows : gridMetrics.visibleRows"
-					:cell-height="gridCellHeight"
-					:margin="gridMargin"
-					:editing="editing"
-					@layout="(tiles) => desktop.setTiles(profile, page.id, tiles)"
-				>
-					<template #default="{ tile, nudge }">
-						<div class="desktop-tile" :class="{ 'is-editing': editing }">
-							<UiContextMenu
-								v-if="applications.has(tile.key)"
-								:items="contextItems(tile)"
-								:disabled="editing"
-								@select="(action) => contextAction(tile, action)"
-							>
-								<div
-									class="desktop-tile__content"
+			<div
+				ref="gridFrame"
+				class="desktop-grid-frame"
+				:data-dragging="draggingTile ? '' : undefined"
+				:data-editing-overflow="editingOverflows ? '' : undefined"
+			>
+				<Transition :css="false" @enter="enterPage" @leave="leavePage">
+					<DesktopGrid
+						:key="displayKey"
+						class="desktop-grid-page"
+						:data-page-key="displayKey"
+						:page="currentDisplay.page"
+						:columns="profileConfig.columns"
+						:rows="editing ? desktop.rows : gridMetrics.visibleRows"
+						:cell-height="gridCellHeight"
+						:margin="gridMargin"
+						:editing="editing"
+						:drop-on-page="dropOnPage"
+						@layout="saveLayout"
+						@drag="trackDrag"
+					>
+						<template #default="{ tile, nudge }">
+							<div class="desktop-tile" :class="{ 'is-editing': editing }">
+								<UiContextMenu
+									v-if="launchers.has(tile.key)"
+									:items="contextItems(tile)"
+									:disabled="editing"
+									@select="(action) => contextAction(tile, action)"
+								>
+									<div
+										class="desktop-tile__content"
+										:inert="editing"
+										@pointerenter="
+											(event: PointerEvent) =>
+												!editing && event.pointerType !== 'touch' && preloads.prepare(tile.key)
+										"
+										@focusin="!editing && preloads.prepare(tile.key)"
+									>
+										<PluginView
+											v-if="tileEntry(tile)"
+											:key="tileEntry(tile)!.instance"
+											:entry="tileEntry(tile)!"
+											:log="log"
+										>
+											<template #default="{ context, view }">
+												<component
+													:is="tileEntry(tile)!.tile!.component"
+													:context="context"
+													:view="view"
+													:size="{ columns: tile.w, rows: tile.h }"
+													:open="
+														() => {
+															if (!view.signal.aborted) open(tile.key);
+														}
+													"
+												/>
+											</template>
+										</PluginView>
+										<slot
+											v-else
+											name="tile"
+											:application="launchers.get(tile.key)!"
+											:size="{ columns: tile.w, rows: tile.h }"
+											:open="(event?: MouseEvent) => open(tile.key, event)"
+										>
+											<DesktopTileCover
+												class="application-tile"
+												:size="{ columns: tile.w, rows: tile.h }"
+												:color="launchers.get(tile.key)?.color"
+												:icon="launchers.get(tile.key)?.icon"
+												:label="launchers.get(tile.key)!.label()"
+												:aria-busy="!applications.has(tile.key) || undefined"
+												@open="(event) => open(tile.key, event)"
+											/>
+										</slot>
+									</div>
+								</UiContextMenu>
+								<section
+									v-else-if="widgets.has(tile.key)"
+									class="desktop-widget"
+									:aria-label="toValue(widgets.get(tile.key)!.label)"
 									:inert="editing"
-									@pointerenter="
-										(event: PointerEvent) =>
-											!editing && event.pointerType !== 'touch' && preloads.prepare(tile.key)
-									"
-									@focusin="!editing && preloads.prepare(tile.key)"
 								>
 									<PluginView
-										v-if="tileEntry(tile)"
-										:key="tileEntry(tile)!.instance"
-										:entry="tileEntry(tile)!"
+										:key="widgets.get(tile.key)!.instance"
+										:entry="widgets.get(tile.key)!"
 										:log="log"
-									>
-										<template #default="{ context, view }">
-											<component
-												:is="tileEntry(tile)!.tile!.component"
-												:context="context"
-												:view="view"
-												:size="{ columns: tile.w, rows: tile.h }"
-												:open="
-													() => {
-														if (!view.signal.aborted) open(tile.key);
-													}
-												"
-											/>
-										</template>
-									</PluginView>
-									<slot
-										v-else
-										name="tile"
-										:application="applications.get(tile.key)!"
-										:size="{ columns: tile.w, rows: tile.h }"
-										:open="(event?: MouseEvent) => open(tile.key, event)"
-									>
-										<DesktopTileCover
-											class="application-tile"
-											:size="{ columns: tile.w, rows: tile.h }"
-											:color="applications.get(tile.key)?.color"
-											:icon="applications.get(tile.key)?.icon"
-											:label="applications.get(tile.key)!.label()"
-											@open="(event) => open(tile.key, event)"
-										/>
-									</slot>
-								</div>
-							</UiContextMenu>
-							<section
-								v-else-if="widgets.has(tile.key)"
-								class="desktop-widget"
-								:aria-label="toValue(widgets.get(tile.key)!.label)"
-								:inert="editing"
-							>
-								<PluginView
-									:key="widgets.get(tile.key)!.instance"
-									:entry="widgets.get(tile.key)!"
-									:log="log"
+									/>
+								</section>
+								<DesktopTileCover
+									v-else-if="pendingPluginNames.has(contributionPluginId(tile.key) ?? '')"
+									class="application-tile"
+									:inert="editing"
+									:size="{ columns: tile.w, rows: tile.h }"
+									:label="tile.label"
+									:color="pluginIcons.get(contributionPluginId(tile.key) ?? '')?.color"
+									:icon="pluginIcons.get(contributionPluginId(tile.key) ?? '')?.component ?? Package"
+									aria-busy="true"
+									@open="reportPluginNotReady"
 								/>
-							</section>
-							<div v-else class="desktop-tile__placeholder">
-								<Package :size="20" /><span>{{ tile.label }}</span>
+								<div v-else class="desktop-tile__placeholder">
+									<Package :size="20" /><span>{{ tile.label }}</span>
+								</div>
+								<button
+									v-show="editing"
+									class="desktop-tile__move"
+									type="button"
+									:aria-label="t('desktop.move', { title: tileLabel(tile) })"
+									:data-ui-tooltip="t('desktop.move', { title: tileLabel(tile) })"
+									@keydown="nudge"
+								/>
+								<span v-show="editing" class="desktop-tile__resize" aria-hidden="true">
+									<MoveDiagonal2 :size="18" />
+								</span>
+								<template v-if="editing">
+									<UiDropdownMenu
+										v-if="pageDestinations.length"
+										:items="pageDestinations"
+										align="start"
+										@select="(destination) => desktop.moveTile(profile, tile.key, destination)"
+									>
+										<button
+											class="desktop-tile__page"
+											type="button"
+											:aria-label="t('desktop.moveToPage', { title: tileLabel(tile) })"
+											:data-ui-tooltip="t('desktop.moveToPage', { title: tileLabel(tile) })"
+										>
+											<GalleryHorizontalEnd :size="16" aria-hidden="true" />
+										</button>
+									</UiDropdownMenu>
+									<button
+										v-if="!launchers.has(tile.key)"
+										class="desktop-tile__remove"
+										type="button"
+										:aria-label="t('desktop.removeTile', { title: tileLabel(tile) })"
+										:data-ui-tooltip="t('desktop.removeTile', { title: tileLabel(tile) })"
+										@click="desktop.remove(profile, tile.key)"
+									>
+										<X :size="16" />
+									</button>
+								</template>
 							</div>
-							<button
-								v-show="editing"
-								class="desktop-tile__move"
-								type="button"
-								:aria-label="t('desktop.move', { title: tileLabel(tile) })"
-								:data-ui-tooltip="t('desktop.move', { title: tileLabel(tile) })"
-								@keydown="nudge"
-							/>
-							<span v-show="editing" class="desktop-tile__resize" aria-hidden="true">
-								<MoveDiagonal2 :size="18" />
-							</span>
-							<template v-if="editing">
-								<button
-									class="desktop-tile__size"
-									type="button"
-									:aria-label="t('desktop.resize', { title: tileLabel(tile) })"
-									:data-ui-tooltip="t('desktop.resize', { title: tileLabel(tile) })"
-									@click="sizingKey = tile.key"
-								>
-									{{ tile.w }} × {{ tile.h }}
-								</button>
-								<button
-									v-if="!applications.has(tile.key)"
-									class="desktop-tile__remove"
-									type="button"
-									:aria-label="t('desktop.removeTile', { title: tileLabel(tile) })"
-									:data-ui-tooltip="t('desktop.removeTile', { title: tileLabel(tile) })"
-									@click="desktop.remove(profile, tile.key)"
-								>
-									<X :size="16" />
-								</button>
-							</template>
-						</div>
-					</template>
-				</DesktopGrid>
+						</template>
+					</DesktopGrid>
+				</Transition>
 			</div>
-			<footer class="desktop-pagination" data-ui-selection="none">
+			<footer ref="pagination" class="desktop-pagination" data-ui-selection="none">
 				<PaginationRoot
 					class="desktop-pages"
 					:class="{ 'desktop-pages--dots': !numberedPages }"
@@ -467,6 +606,12 @@
 									v-if="item.type === 'page'"
 									:value="item.value"
 									:aria-label="t('desktop.pageNumber', { page: item.value })"
+									:data-page-drop="
+										editing && displayPages[item.value - 1]!.pageId !== page.id
+											? displayPages[item.value - 1]!.pageId
+											: undefined
+									"
+									:data-drop-target="dropPageId === displayPages[item.value - 1]!.pageId || undefined"
 									:class="{
 										'desktop-pages__dot': !numberedPages,
 										'desktop-pages__dot--edge':
@@ -538,7 +683,7 @@
 			v-model:editing="editing"
 			:windows="windows"
 			:pins="desktop.pins.value"
-			:applications="applications"
+			:applications="launchers"
 			@add="adding = true"
 			@prepare="preloads.prepare"
 			@open="toggleApplication"
@@ -561,41 +706,6 @@
 				</UiListItem>
 			</UiList>
 		</UiDialog>
-		<UiDialog
-			:open="!!sizingTile && editing"
-			size="sm"
-			:title="t('desktop.resizeTitle')"
-			:description="t('desktop.resizeHint')"
-			:close-label="t('closeApplication')"
-			@update:open="(value) => !value && (sizingKey = undefined)"
-		>
-			<label v-if="pages.length > 1" class="desktop-page-select">
-				<span>{{ t('desktop.moveToPage') }}</span>
-				<UiSelect
-					:model-value="page.id"
-					:options="
-						pages.map((item, index) => ({
-							value: item.id,
-							label: t('desktop.pageNumber', { page: index + 1 }),
-						}))
-					"
-					@update:model-value="
-						(id) => id && sizingKey && desktop.moveTile(profile, sizingKey, id) && (sizingKey = undefined)
-					"
-				/>
-			</label>
-			<div class="desktop-size-choices">
-				<UiButton
-					v-for="[w, h] in sizeChoices"
-					:key="w + ':' + h"
-					density="touch"
-					:tone="sizingTile?.w === w && sizingTile?.h === h ? 'primary' : 'neutral'"
-					:aria-pressed="sizingTile?.w === w && sizingTile?.h === h"
-					@click="sizingKey && grid?.resize(sizingKey, w, h)"
-					>{{ w }} × {{ h }}</UiButton
-				>
-			</div>
-		</UiDialog>
 	</div>
 </template>
 
@@ -607,18 +717,19 @@
 		background: var(--ui-desktop-background, light-dark(#e9e3ee, #211a2c));
 	}
 	.desktop-main {
+		--desktop-top-inset: 28px;
 		display: flex;
 		flex-direction: column;
-		max-width: var(--desktop-max-width, 1400px);
+		max-width: var(--desktop-max-width);
 		height: 100%;
 		min-height: 0;
 		margin: auto;
-		padding: max(28px, env(safe-area-inset-top))
+		padding: max(var(--desktop-top-inset), env(safe-area-inset-top))
 			max(var(--desktop-padding-inline, 32px), env(safe-area-inset-right)) env(safe-area-inset-bottom)
 			max(var(--desktop-padding-inline, 32px), env(safe-area-inset-left));
 	}
-	.desktop-shell[data-profile='compact'] .desktop-main {
-		padding-block-start: max(20px, env(safe-area-inset-top));
+	:where(.desktop-shell[data-profile='compact']) .desktop-main {
+		--desktop-top-inset: 20px;
 	}
 	@media (max-width: 359px) {
 		.desktop-shell[data-profile='compact'] .desktop-main {
@@ -626,9 +737,28 @@
 		}
 	}
 	.desktop-grid-frame {
+		position: relative;
 		display: flex;
 		flex: 1;
 		min-height: 0;
+		overflow: clip;
+	}
+	.desktop-grid-frame > .desktop-grid-page {
+		position: absolute;
+		inset: 0;
+		min-width: 0;
+	}
+	.desktop-grid-frame[data-dragging],
+	.desktop-grid-frame[data-dragging] > .desktop-grid-page {
+		overflow: visible;
+	}
+	.desktop-grid-frame[data-dragging] + .desktop-pagination {
+		position: relative;
+		z-index: 1;
+	}
+	.desktop-grid-frame[data-editing-overflow] > .desktop-grid-page {
+		overflow-x: hidden;
+		overflow-y: auto;
 	}
 	.desktop-tile {
 		position: relative;
@@ -668,7 +798,7 @@
 	}
 	.desktop-tile__move,
 	.desktop-tile__remove,
-	.desktop-tile__size {
+	.desktop-tile__page {
 		position: absolute;
 		z-index: 2;
 		top: 7px;
@@ -707,22 +837,11 @@
 		cursor: pointer;
 		color: var(--ui-danger);
 	}
-	.desktop-tile__size {
+	.desktop-tile__page {
 		top: auto;
 		bottom: 7px;
 		left: 7px;
-		width: auto;
-		min-width: 44px;
-		padding-inline: 7px;
-		font-size: 11px;
-		font-variant-numeric: tabular-nums;
 		cursor: pointer;
-		color: var(--ui-primary);
-	}
-	.desktop-size-choices {
-		display: grid;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
-		gap: 10px;
 	}
 	.desktop-tile.is-editing {
 		outline: 1px dashed color-mix(in srgb, var(--ui-primary) 45%, transparent);
@@ -758,6 +877,14 @@
 		flex-shrink: 0;
 		min-width: 0;
 		height: 56px;
+	}
+	@media (orientation: landscape) and (max-height: 480px) {
+		.desktop-main {
+			--desktop-top-inset: 16px;
+		}
+		.desktop-pagination {
+			height: 44px;
+		}
 	}
 	.desktop-pages {
 		position: relative;
@@ -822,6 +949,11 @@
 		color: var(--ui-primary);
 		background: color-mix(in srgb, var(--ui-primary) 13%, transparent);
 		font-weight: 650;
+	}
+	.desktop-pages :deep([data-drop-target] span) {
+		color: var(--ui-primary);
+		background: color-mix(in srgb, var(--ui-primary) 16%, var(--ui-surface));
+		outline: 1px solid var(--ui-primary);
 	}
 	.desktop-pages--dots {
 		padding: 0 9px;

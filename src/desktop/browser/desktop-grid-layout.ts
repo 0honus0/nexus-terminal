@@ -1,8 +1,6 @@
 import { GridStackEngine, type GridStackNode } from 'gridstack';
-import { LayoutProfiles, type LayoutProfile } from '../../layout/layout-api.js';
+import { desktopRows, LayoutProfiles, type LayoutProfile } from '../../layout/layout-api.js';
 import type { DesktopPage, DesktopTile } from './desktop-api.js';
-
-export const desktopRows = 5;
 
 export interface DesktopGridMetrics {
 	readonly cellHeight: number;
@@ -35,7 +33,7 @@ export function findDesktopPosition(
 	if (candidate.y + size.h <= maxRows) return { x: candidate.x, y: candidate.y };
 }
 
-/** 按当前分档的列宽与可用高度计算桌面网格行高与单页可容纳行数，保证无滚动条且不压扁图标。 */
+/** 在可读高度范围内优先容纳更多整行，行高以当前分档的列宽为基准。 */
 export function computeDesktopGridMetrics(
 	profile: LayoutProfile,
 	availableWidth: number,
@@ -53,12 +51,13 @@ export function computeDesktopGridMetrics(
 	);
 	const targetCellHeight = targetContentHeight + config.margin * 2;
 	if (availableHeight <= 0) return { cellHeight: targetCellHeight, margin: config.margin, visibleRows: maxRows };
-	const fitRows = Math.floor(availableHeight / targetCellHeight);
-	if (fitRows >= 1) {
+	const minimumCellHeight = config.minContentHeight + config.margin * 2;
+	const visibleRows = Math.min(maxRows, Math.floor(availableHeight / minimumCellHeight));
+	if (visibleRows >= 1) {
 		return {
-			cellHeight: targetCellHeight,
+			cellHeight: Math.min(targetCellHeight, Math.floor(availableHeight / visibleRows)),
 			margin: config.margin,
-			visibleRows: Math.min(maxRows, fitRows),
+			visibleRows,
 		};
 	}
 	const cellHeight = Math.max(48, Math.floor(availableHeight));

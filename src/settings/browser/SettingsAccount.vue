@@ -325,9 +325,6 @@
 		--ui-dialog-radius: 19px;
 		--ui-dialog-title-font-size: 17px;
 	}
-	:global(.ui-dialog.account-password-dialog .ui-dialog__header) {
-		padding-block: 13px;
-	}
 	@media (max-width: 699px) {
 		:global(.ui-dialog.account-password-dialog[data-ui='dialog']) {
 			--ui-dialog-padding: 16px;

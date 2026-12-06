@@ -1,18 +1,22 @@
 <script setup lang="ts">
 	import { GridStack, type GridItemHTMLElement } from 'gridstack';
 	import 'gridstack/dist/gridstack.min.css';
-	import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+	import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 	import type { DesktopPage, DesktopTile } from './desktop-api.js';
 
-	const { page, columns, rows, cellHeight, margin, editing } = defineProps<{
+	const { page, columns, rows, cellHeight, margin, editing, dropOnPage } = defineProps<{
 		page: DesktopPage;
 		columns: number;
 		rows: number;
 		cellHeight: number;
 		margin: number;
 		editing: boolean;
+		dropOnPage: (source: DesktopPage, key: string, point: Pick<MouseEvent, 'clientX' | 'clientY'>) => boolean;
 	}>();
-	const emit = defineEmits<{ layout: [tiles: DesktopTile[]] }>();
+	const emit = defineEmits<{
+		layout: [source: DesktopPage, tiles: DesktopTile[]];
+		drag: [source: DesktopPage, key?: string];
+	}>();
 	const root = ref<HTMLElement>();
 	const pageRows = computed(() => (editing ? rows : Math.max(1, ...page.tiles.map((tile) => tile.y + tile.h))));
 	let grid: GridStack | undefined;
@@ -64,6 +68,7 @@
 		const nodes = new Map(grid.engine.nodes.map((node) => [node.id, node]));
 		emit(
 			'layout',
+			page,
 			page.tiles.map((tile) => {
 				const node = nodes.get(tile.key);
 				return node ? { ...tile, x: node.x!, y: node.y!, w: node.w!, h: node.h! } : tile;
@@ -91,15 +96,6 @@
 		commit();
 	}
 
-	function resize(key: string, width: number, height: number): void {
-		const element = grid?.engine.nodes.find((node) => node.id === key)?.el;
-		if (!editing || !grid || !element) return;
-		grid.update(element, { w: width, h: height });
-		commit();
-	}
-
-	defineExpose({ resize });
-
 	onMounted(() => {
 		if (!root.value) return;
 		grid =
@@ -119,7 +115,15 @@
 				},
 				root.value,
 			) ?? undefined;
-		grid?.on('dragstop resizestop', commit);
+		grid?.on('dragstart', (_, tile) => emit('drag', page, tile.dataset.tile));
+		grid?.on('dragstop', (event, tile) => {
+			const key = tile.dataset.tile;
+			const dropped = editing && key && dropOnPage(page, key, event as MouseEvent);
+			emit('drag', page);
+			if (dropped) void nextTick(sync);
+			else commit();
+		});
+		grid?.on('resizestop', commit);
 		sync();
 	});
 
@@ -131,8 +135,10 @@
 		{ flush: 'post' },
 	);
 	onBeforeUnmount(() => {
+		grid?.off('dragstart dragstop resizestop');
 		grid?.destroy(false);
 		grid = undefined;
+		emit('drag', page);
 	});
 </script>
 

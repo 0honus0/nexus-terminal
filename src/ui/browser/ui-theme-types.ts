@@ -1,4 +1,4 @@
-import type { MaybeRefOrGetter } from 'vue';
+import type { MaybeRef } from 'vue';
 
 export type UiThemeMode = 'light' | 'dark';
 
@@ -15,8 +15,8 @@ export type UiThemeTokens = Readonly<Record<`--ui-${string}`, string>>;
 export interface UiTheme {
 	/** 当前注册表内唯一标识；命名空间及提供方身份由上层装配，不在基础 UI 中推断。 */
 	readonly id: string;
-	/** 随本体语言响应式变化，不由主题维护第二套语言设置。 */
-	readonly label: MaybeRefOrGetter<string>;
+	/** 函数形式接收本体当前语言。未提供语言时返回默认名称。 */
+	readonly label: MaybeRef<string> | ((locale?: string) => string);
 	/** 决定未覆盖变量使用哪套内置默认值。 */
 	readonly mode: UiThemeMode;
 	/** 仅提供本主题需要改变的变量；内置组件 CSS 由 UI 自身统一维护和导出。 */

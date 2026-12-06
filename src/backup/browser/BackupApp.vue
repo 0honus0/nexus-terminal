@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { Archive, Database, Download, FileJson, Package, ShieldCheck, Upload } from '@lucide/vue';
+	import { Database, Download, FileJson, Package, ShieldCheck, Upload } from '@lucide/vue';
 	import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import type { z } from 'zod';
@@ -202,12 +202,6 @@
 
 <template>
 	<main class="nexus-backup">
-		<header class="nexus-backup__intro">
-			<span class="nexus-backup__symbol"><Archive :size="28" /></span>
-			<div>
-				<h1>{{ t('backup.title') }}</h1>
-			</div>
-		</header>
 		<div class="nexus-backup__sections">
 			<UiSection
 				class="nexus-backup__panel nexus-backup__panel--export"

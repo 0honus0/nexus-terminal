@@ -185,10 +185,12 @@
 					:aria-label="action.label"
 					:title="action.label"
 					:disabled="action.disabled || busy"
-					><component :is="action.icon" v-if="action.icon" :size="16" /><template v-else>{{
-						action.label
-					}}</template></UiButton
 				>
+					<span v-if="action.icon" class="window-actions__icon" aria-hidden="true">
+						<component :is="action.icon" :size="16" />
+					</span>
+					<template v-else>{{ action.label }}</template>
+				</UiButton>
 			</UiDropdownMenu>
 			<UiButton
 				v-else
@@ -200,9 +202,10 @@
 				:disabled="action.disabled || busy"
 				@click="chrome.action(registration, action.id)"
 			>
-				<component :is="action.icon" v-if="action.icon" :size="16" /><template v-else>{{
-					action.label
-				}}</template>
+				<span v-if="action.icon" class="window-actions__icon" aria-hidden="true">
+					<component :is="action.icon" :size="16" />
+				</span>
+				<template v-else>{{ action.label }}</template>
 			</UiButton>
 		</template>
 	</div>
@@ -222,7 +225,7 @@
 		--_tab-add-space: calc(var(--ui-button-height) + 2px);
 	}
 	.window-tabs__list {
-		--_tab-curve-size: 8px;
+		--_tab-curve-size: 10px;
 		display: flex;
 		align-items: stretch;
 		gap: 5px;
@@ -247,17 +250,15 @@
 		align-items: center;
 		flex: none;
 		max-width: clamp(76px, calc(100cqi - var(--_tab-add-space) - 2 * var(--_tab-curve-size)), 210px);
-		border-radius: 9px 9px 0 0;
+		border-radius: 9px;
+		background: color-mix(in srgb, var(--_window-tab-surface) 45%, transparent);
 		color: var(--ui-muted);
 		transition:
 			background var(--ui-motion-duration, 150ms) ease,
 			color var(--ui-motion-duration, 150ms) ease;
 	}
 	.window-tab:not(:has([data-state='active'])):hover {
-		background: light-dark(
-			color-mix(in srgb, var(--ui-text) 6.5%, transparent),
-			color-mix(in srgb, var(--ui-text) 9%, transparent)
-		);
+		background: color-mix(in srgb, var(--_window-tab-surface) 72%, transparent);
 		color: var(--ui-text);
 	}
 	.window-tab[data-tone='success'] {
@@ -286,32 +287,33 @@
 	}
 	.window-tab:has([data-state='active']) {
 		z-index: 1;
-		background: var(--ui-surface);
+		border-radius: 9px 9px 0 0;
+		background: var(--_window-tab-surface);
 		color: var(--ui-text);
 	}
 	.window-tab:has([data-state='active'])::before,
 	.window-tab:has([data-state='active'])::after {
 		position: absolute;
 		bottom: 0;
-		width: var(--_tab-curve-size);
+		width: calc(var(--_tab-curve-size) + 1px);
 		height: var(--_tab-curve-size);
 		pointer-events: none;
 		content: '';
 	}
 	.window-tab:has([data-state='active'])::before {
-		right: 100%;
+		right: calc(100% - 1px);
 		background: radial-gradient(
 			circle at top left,
 			transparent calc(var(--_tab-curve-size) - 0.5px),
-			var(--ui-surface) var(--_tab-curve-size)
+			var(--_window-tab-surface) var(--_tab-curve-size)
 		);
 	}
 	.window-tab:has([data-state='active'])::after {
-		left: 100%;
+		left: calc(100% - 1px);
 		background: radial-gradient(
 			circle at top right,
 			transparent calc(var(--_tab-curve-size) - 0.5px),
-			var(--ui-surface) var(--_tab-curve-size)
+			var(--_window-tab-surface) var(--_tab-curve-size)
 		);
 	}
 	.window-tab[data-tone='warning']:has([data-state='active']),
@@ -400,15 +402,83 @@
 		outline-offset: -2px;
 	}
 	.window-actions {
+		--_window-action-icon-size: clamp(16px, calc(var(--_titlebar-height) - 14px), 18px);
+		--_window-action-open-border: color-mix(in srgb, var(--ui-primary) 42%, transparent);
+		--ui-button-height: min(30px, calc(var(--_titlebar-height) - 6px));
+		--ui-button-radius: var(--ui-control-radius, 8px);
+		--ui-button-text: var(--ui-muted);
+		--ui-button-background: color-mix(in srgb, var(--ui-text) 5%, transparent);
+		--ui-button-hover-background: color-mix(in srgb, var(--ui-text) 10%, transparent);
+		--ui-button-active-background: color-mix(in srgb, var(--ui-text) 15%, transparent);
+		--ui-button-focus-shadow: none;
+		--ui-button-disabled-background: transparent;
+		--ui-button-disabled-border: transparent;
+		--ui-button-disabled-backdrop-filter: none;
+		--ui-button-disabled-text: var(--ui-muted);
+		--ui-button-disabled-opacity: 0.55;
+		position: relative;
+		inset-block-start: clamp(-1px, calc(30px - var(--_titlebar-height)), 0px);
 		display: flex;
 		align-items: center;
 		align-self: center;
-		gap: 3px;
+		gap: 4px;
 		margin-inline-start: auto;
 		flex: none;
 	}
+	.window-actions :deep(.ui-button--icon-only) {
+		--_window-action-diameter: min(26px, calc(var(--_titlebar-height) - 8px));
+		--_window-action-inset: calc((var(--ui-button-height) - var(--_window-action-diameter)) / 2);
+		--ui-button-radius: 50%;
+		--ui-button-border: transparent;
+		--ui-button-hover-border: transparent;
+		--ui-button-background-image: none;
+		--ui-button-shadow: none;
+		--ui-button-hover-shadow: none;
+		--ui-button-active-shadow: none;
+		--ui-button-backdrop-filter: none;
+		/* 透明边框保留点击范围，背景只绘制在内侧圆形区域。 */
+		border-width: var(--_window-action-inset);
+		background-clip: padding-box;
+	}
+	.window-actions__icon {
+		display: grid;
+		place-items: center;
+		width: var(--_window-action-icon-size);
+		height: var(--_window-action-icon-size);
+	}
+	.window-actions__icon :deep(svg) {
+		width: var(--_window-action-icon-size);
+		height: var(--_window-action-icon-size);
+		stroke-width: 1.75;
+	}
+	.window-actions :deep([data-ui='button']:not(:disabled):is(:hover, :focus-visible, [data-state='open'])) {
+		--ui-button-text: var(--ui-text);
+	}
+	.window-actions :deep([data-ui='button']:focus-visible) {
+		outline-offset: -2px;
+	}
 	.window-actions :deep([data-ui='button'][data-state='open']) {
-		background: var(--ui-surface);
-		box-shadow: inset 0 0 0 1px var(--ui-border);
+		--ui-button-background: color-mix(in srgb, var(--ui-primary) 16%, transparent);
+		--ui-button-hover-background: var(--ui-button-background);
+		--ui-button-active-background: var(--ui-button-background);
+	}
+	.window-actions :deep([data-ui='button']:not(.ui-button--icon-only)[data-state='open']) {
+		--ui-button-border: var(--_window-action-open-border);
+	}
+	.window-actions :deep(.ui-button--icon-only:is(:focus-visible, [data-state='open'])) {
+		outline-offset: calc(-1 * var(--_window-action-inset));
+	}
+	.window-actions :deep(.ui-button--icon-only[data-state='open']:not(:focus-visible)) {
+		outline: 1px solid var(--_window-action-open-border);
+	}
+	@media (pointer: coarse), (hover: none) {
+		.window-actions {
+			--ui-button-height: min(34px, calc(var(--_titlebar-height) - 6px));
+		}
+	}
+	@media (forced-colors: active) {
+		.window-actions :deep(.ui-button--icon-only) {
+			--_window-action-inset: 1px;
+		}
 	}
 </style>

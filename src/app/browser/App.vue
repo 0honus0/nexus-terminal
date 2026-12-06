@@ -6,14 +6,20 @@
 	import type { StateClient } from '../../state/browser/state-api.js';
 	import { AuthPage, type AuthApi } from '../../auth/browser/auth-api.js';
 	import { LogNotices, type LogApi } from '../../log/browser/log-api.js';
+	import type { MarketplacePlugin } from '../../marketplace/marketplace-types.js';
 	import { SettingsPreferencesApi } from '../../settings/browser/settings-preferences-api.js';
-	import { DefaultWindowThemeColor, type SettingsPreferences } from '../../settings/settings-types.js';
+	import {
+		DefaultTitlebarSize,
+		DefaultWindowThemeColor,
+		type SettingsPreferences,
+	} from '../../settings/settings-types.js';
 	import type { PluginContributionList, PluginThemeEntry } from '../../plugin/plugin-api.browser.js';
 	import type { PluginRuntimeInfo } from '../../plugin/plugin-state-types.js';
 	import { UiSelect, UiTooltipLayer, UiTransition } from '../../ui/browser/ui-base-api.js';
 	import { provideUiMotion } from '../../ui/browser/ui-motion-api.js';
 	import { provideUiThemes, UiThemes } from '../../ui/browser/ui-theme-api.js';
 	import AppStartup from './AppStartup.vue';
+	import { readDesktopPreview, type DesktopPreview } from './desktop-preview.js';
 
 	const props = defineProps<{
 		contributions: PluginContributionList;
@@ -21,7 +27,9 @@
 		auth: AuthApi;
 		getState: () => Pick<StateClient, 'subscribe'> | undefined;
 		getPluginRuntime: () => ReadonlyMap<string, PluginRuntimeInfo> | undefined;
+		getInitialInstalled: () => Promise<readonly MarketplacePlugin[] | undefined> | undefined;
 		desktopPluginsReady: () => boolean;
+		preloginPending: () => boolean;
 		resumingLogin: () => boolean;
 		preparePlugins: () => void;
 		windowLauncher: Pick<WindowLauncher, 'attach'>;
@@ -49,6 +57,7 @@
 	const checkingSession = computed(() => props.auth.state.value === undefined);
 
 	const desktop = shallowRef<Component>();
+	const desktopPreview = shallowRef<DesktopPreview>();
 	const desktopFailed = ref(false);
 	const desktopReady = ref(false);
 	let desktopLoad: Promise<void> | undefined;
@@ -115,6 +124,17 @@
 		props.preparePlugins();
 		void loadDesktop().catch(() => undefined);
 	}
+
+	// 会话请求发出后，并行准备上次使用过的桌面。
+	watch(
+		props.auth.checking,
+		(checking) => {
+			if (!checking) return;
+			desktopPreview.value = readDesktopPreview();
+			if (desktopPreview.value && location.pathname === '/') void loadDesktop().catch(() => undefined);
+		},
+		{ once: true },
+	);
 
 	async function recoverDesktop(signal: AbortSignal): Promise<boolean> {
 		const active = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
@@ -183,7 +203,7 @@
 
 		set: (themeId) => preferences.update({ themeId }),
 	});
-	const themes = new UiThemes(document.documentElement, selectedTheme);
+	const themes = new UiThemes(document.documentElement, selectedTheme, locale);
 	provideUiThemes(themes);
 	onScopeDispose(() => themes.close());
 	const registeredThemes = new Map<PluginThemeEntry, () => void>();
@@ -231,6 +251,13 @@
 		},
 		{ immediate: true },
 	);
+	watch(
+		() => displayedSettings.value.dialogTitlebarSize,
+		(size) => {
+			document.documentElement.dataset.uiDialogTitlebarSize = size ?? DefaultTitlebarSize;
+		},
+		{ immediate: true },
+	);
 
 	watch(
 		() => displayedSettings.value.locale,
@@ -265,11 +292,19 @@
 			@retry="reload"
 		/>
 	</UiTransition>
-	<AuthPage v-if="loginVisible" :auth="auth" :contributions="contributions" @sign-in="prepareHome">
+	<AuthPage
+		v-if="loginVisible"
+		:auth="auth"
+		:contributions="contributions"
+		:prelogin-pending="preloginPending()"
+		@sign-in="prepareHome"
+	>
 		<template #language>
 			<UiSelect
 				v-model="language"
-				class="app-language"
+				appearance="filled"
+				density="compact"
+				content-align="end"
 				:options="languageOptions"
 				:aria-label="t('language')"
 				:disabled="signedIn"
@@ -287,6 +322,8 @@
 		:log="log"
 		:state="getState()"
 		:plugin-runtime="getPluginRuntime()"
+		:initial-installed="getInitialInstalled()"
+		:startup-preview="loginVisible ? undefined : desktopPreview"
 		:signing-out="signingOut"
 		:window-launcher="windowLauncher"
 		@ready="markDesktopReady"

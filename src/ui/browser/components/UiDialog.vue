@@ -189,6 +189,8 @@
 	}
 	.ui-dialog {
 		--_dialog-section-padding: clamp(10px, calc(var(--ui-dialog-padding, 26px) - 10px), 16px);
+		--_dialog-titlebar-height: var(--_dialog-wide-titlebar-height, 68px);
+		--_dialog-close-height: 36px;
 		--_dialog-surface: var(--ui-dialog-background, var(--ui-surface));
 		--_dialog-divider: color-mix(in srgb, var(--ui-border) 76%, var(--_dialog-surface));
 		--_dialog-header: color-mix(in srgb, var(--ui-primary) 12%, var(--_dialog-surface));
@@ -209,6 +211,14 @@
 		background: var(--_dialog-surface);
 		color: var(--ui-dialog-text, var(--ui-text));
 		box-shadow: var(--ui-dialog-shadow, var(--_dialog-elevation, 0 8px 24px #18142f1a, 0 28px 72px #18142f33));
+	}
+	html[data-ui-dialog-titlebar-size='compact'] .ui-dialog {
+		--_dialog-wide-titlebar-height: 52px;
+		--_dialog-compact-titlebar-height: 38px;
+	}
+	html[data-ui-dialog-titlebar-size='comfortable'] .ui-dialog {
+		--_dialog-wide-titlebar-height: 76px;
+		--_dialog-compact-titlebar-height: 54px;
 	}
 	:where([data-ui-mode='dark']:not([data-ui-theme-mode='light']), [data-ui-theme-mode='dark']) .ui-dialog {
 		--_dialog-edge: color-mix(in srgb, var(--ui-text) 23%, var(--ui-border));
@@ -250,7 +260,8 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 18px;
-		padding: var(--_dialog-section-padding) var(--ui-dialog-padding, 26px);
+		min-block-size: var(--_dialog-titlebar-height);
+		padding: calc((var(--_dialog-titlebar-height) - var(--_dialog-close-height)) / 2) var(--ui-dialog-padding, 26px);
 		background: linear-gradient(
 			110deg,
 			var(--_dialog-header),
@@ -259,6 +270,7 @@
 		box-shadow: inset 0 -1px var(--_dialog-divider);
 	}
 	.ui-dialog__close {
+		--ui-button-height: var(--_dialog-close-height);
 		--ui-button-background: color-mix(in srgb, var(--_dialog-surface) 72%, transparent);
 		--ui-button-border: var(--_dialog-divider);
 		--ui-button-hover-background: var(--_dialog-surface);
@@ -334,17 +346,17 @@
 	}
 
 	@media (max-width: 699px) {
+		.ui-dialog {
+			--_dialog-titlebar-height: var(--_dialog-compact-titlebar-height, 46px);
+			--_dialog-close-height: clamp(28px, calc(var(--_dialog-titlebar-height) - 12px), 34px);
+		}
 		.ui-dialog__header {
 			gap: 12px;
-			padding-block: 6px;
 			padding-inline: min(var(--ui-dialog-padding, 26px), 16px);
 		}
 		.ui-dialog__title {
 			font-size: var(--ui-dialog-title-font-size, 17px);
 			line-height: 1.35;
-		}
-		.ui-dialog__close {
-			--ui-button-height: 34px;
 		}
 	}
 </style>

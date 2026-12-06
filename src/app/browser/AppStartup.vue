@@ -1,6 +1,6 @@
 <script setup lang="ts">
 	import { useI18n } from 'vue-i18n';
-	import { UiButton, UiLoadingTiles } from '../../ui/browser/ui-components-api.js';
+	import { UiButton, UiLoadingTiles } from '../../ui/browser/ui-base-api.js';
 
 	const { failed, motionEnabled } = defineProps<{ failed: boolean; motionEnabled: boolean }>();
 	defineEmits<{ retry: [] }>();

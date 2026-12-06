@@ -4,5 +4,13 @@ services:
     restart: unless-stopped
     ports:
       - '${NEXUS_HTTP_PORT:-18111}:8080'
+    environment:
+      NEXUS_GUACD_HOST: ${NEXUS_GUACD_HOST:-}
+      NEXUS_GUACD_PORT: ${NEXUS_GUACD_PORT:-4822}
     volumes:
       - ./data:/app/data
+
+  # 启用本例时，取消 Guacd 服务的注释，并在 .env 中设置 NEXUS_GUACD_HOST=guacd。
+  # guacd:
+  #     image: ${NEXUS_GUACD_IMAGE:-guacamole/guacd:1.6.0}
+  #     restart: unless-stopped

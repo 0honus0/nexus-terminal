@@ -1,6 +1,7 @@
 import { isRef, shallowReadonly, shallowRef, type ShallowRef } from 'vue';
 import { z } from 'zod';
 import type { AuthLoginContribution } from '../../auth/browser/auth-plugin-api.js';
+import { desktopRows, LayoutProfiles } from '../../layout/layout-api.js';
 import type { UiTheme } from '../../ui/browser/ui-theme-types.js';
 import { CodedError } from '../../utils/error.js';
 import type { PluginContextApi } from '../plugin-api.browser.js';
@@ -38,8 +39,8 @@ const labelFields = {
 };
 
 const TileSizeSchema = z.strictObject({
-	columns: z.int().min(1).max(12),
-	rows: z.int().min(1).max(5),
+	columns: z.int().min(1).max(LayoutProfiles.wide.columns),
+	rows: z.int().min(1).max(desktopRows),
 });
 
 const ComponentSchema = z.strictObject({

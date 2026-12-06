@@ -58,11 +58,6 @@
 		--ui-dialog-footer-gap: 8px;
 	}
 
-	:global(.marketplace-action-dialog--compact .ui-dialog__header) {
-		align-items: center;
-		padding-block: 12px;
-	}
-
 	:global(.marketplace-action-dialog--compact .ui-dialog__body) {
 		padding-block-end: 16px;
 	}

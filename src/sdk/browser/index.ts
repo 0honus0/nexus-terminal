@@ -15,6 +15,8 @@ export type { PluginBrowserLogApi, PluginBrowserLogInput, PluginLogMessages } fr
 
 export type { PluginScopeApi } from '../../plugin/plugin-api.js';
 
+export type { PluginLifecycleApi, PluginLifecycleState } from '../../app/browser/app-lifecycle-api.js';
+
 export type { PluginViewApi, PluginViewCloseEvent } from '../../plugin/browser/plugin-view-api.js';
 
 export type {

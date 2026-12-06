@@ -2,17 +2,7 @@
 	import pTimeout from 'p-timeout';
 	import { computed, onScopeDispose, ref, shallowRef, toValue, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import {
-		ArrowRight,
-		RefreshCw,
-		LockKeyhole,
-		UserRound,
-		Eye,
-		EyeOff,
-		PanelsTopLeft,
-		Puzzle,
-		Terminal,
-	} from '@lucide/vue';
+	import { RefreshCw, LockKeyhole, UserRound, Eye, EyeOff, PanelsTopLeft, Puzzle, Terminal } from '@lucide/vue';
 	import type { PluginContributionList, PluginLoginEntry } from '../../plugin/plugin-api.browser.js';
 	import { UiButton, UiInput, UiField } from '../../ui/browser/ui-base-api.js';
 	import type { AuthApi } from './auth-api.js';
@@ -22,7 +12,11 @@
 		readonly baseURL: string;
 	}
 
-	const { auth, contributions } = defineProps<{ auth: AuthApi; contributions: PluginContributionList }>();
+	const { auth, contributions, preloginPending } = defineProps<{
+		auth: AuthApi;
+		contributions: PluginContributionList;
+		preloginPending: boolean;
+	}>();
 	const emit = defineEmits<{ signIn: [] }>();
 	const { t } = useI18n({ useScope: 'global' });
 	const { state, checking } = auth;
@@ -37,24 +31,33 @@
 	const active = shallowRef<LoginButton & { controller: AbortController }>();
 	const pending = computed(() => loading.value || !!state.value?.account);
 	const pendingMethod = computed(() => (pending.value ? active.value?.entry : undefined));
-	const buttons = computed<LoginButton[]>(() => {
-		if (!state.value?.initialized) return [];
-		return contributions.value.flatMap((entry) => {
-			if (entry.kind !== 'login' || entry.lifetime.signal.aborted) return [];
-			const method = state.value?.methods.find(
-				({ pluginId, id }) => pluginId === entry.context.self.id && id === entry.id,
+	const methods = computed(() => {
+		const session = state.value;
+		if (!session?.initialized) return [];
+		return session.methods.flatMap(({ pluginId, id, baseURL }) => {
+			if (pluginId === null) return [];
+			const entry = contributions.value.find(
+				(entry): entry is PluginLoginEntry =>
+					entry.kind === 'login' &&
+					entry.id === id &&
+					entry.context.self.id === pluginId &&
+					!entry.lifetime.signal.aborted,
 			);
-			return method ? [{ entry, baseURL: method.baseURL }] : [];
+			if (!entry && (!preloginPending || session.account)) return [];
+			return [{ key: `${pluginId}:${id}`, button: entry ? { entry, baseURL } : undefined }];
 		});
 	});
 
 	onScopeDispose(() => page.abort());
 
 	watch(
-		buttons,
+		methods,
 		(current) => {
 			const action = active.value;
-			if (action && !current.some(({ entry, baseURL }) => entry === action.entry && baseURL === action.baseURL)) {
+			if (
+				action &&
+				!current.some(({ button }) => button?.entry === action.entry && button.baseURL === action.baseURL)
+			) {
 				active.value = undefined;
 				action.controller.abort();
 			}
@@ -91,7 +94,7 @@
 	}
 
 	async function startMethod(button: LoginButton): Promise<void> {
-		if (pending.value || !buttons.value.includes(button)) return;
+		if (pending.value || !methods.value.some(({ button: current }) => current === button)) return;
 		const { entry, baseURL } = button;
 		const controller = new AbortController();
 		const signal = AbortSignal.any([controller.signal, page.signal, entry.lifetime.signal]);
@@ -116,14 +119,11 @@
 <template>
 	<main class="auth-screen">
 		<section class="auth-layout">
-			<header class="auth-masthead">
+			<div class="auth-story">
 				<div class="auth-brand">
 					<span class="auth-brand__mark" aria-hidden="true">N</span
 					><span>NEXUS<span class="auth-brand__suffix">TERMINAL</span></span>
 				</div>
-				<slot name="language" />
-			</header>
-			<div class="auth-story">
 				<div class="auth-story__intro">
 					<h2>{{ t('auth.heroTitle') }}</h2>
 					<p>{{ t('auth.heroDescription') }}</p>
@@ -148,6 +148,9 @@
 				<form class="auth-card" :aria-busy="pending" @submit.prevent="submit">
 					<header class="auth-card__header">
 						<h1>{{ t(registering ? 'auth.initialize' : 'auth.loginLabel') }}</h1>
+						<div v-if="$slots.language" class="auth-card__language">
+							<slot name="language" />
+						</div>
 						<p v-if="registering">{{ t('auth.setupHint') }}</p>
 					</header>
 					<UiField id="auth-username" :label="t('auth.username')" v-slot="field">
@@ -179,16 +182,20 @@
 							:disabled="!state || pending"
 						>
 							<template #leading><LockKeyhole :size="18" aria-hidden="true" /></template>
-							<template #trailing
-								><UiButton
+							<template #trailing>
+								<UiButton
+									class="auth-password-toggle"
 									type="button"
+									appearance="ghost"
 									density="compact"
 									:aria-label="t(showPassword ? 'auth.hidePassword' : 'auth.showPassword')"
 									:aria-pressed="showPassword"
 									:disabled="!state || pending"
 									@click="showPassword = !showPassword"
-									><component :is="showPassword ? EyeOff : Eye" :size="18" /></UiButton
-							></template>
+								>
+									<component :is="showPassword ? EyeOff : Eye" :size="18" aria-hidden="true" />
+								</UiButton>
+							</template>
 						</UiInput>
 					</UiField>
 					<UiButton
@@ -201,9 +208,9 @@
 						:loading="pending && !pendingMethod"
 						:disabled="!!pendingMethod"
 						loading-animation="spinner"
-						><template #trailing><ArrowRight :size="18" /></template
-						>{{ t(registering ? 'auth.initialize' : 'auth.login') }}</UiButton
 					>
+						{{ t(registering ? 'auth.initialize' : 'auth.login') }}
+					</UiButton>
 					<UiButton
 						v-else
 						class="auth-submit"
@@ -215,34 +222,41 @@
 						><template #leading><RefreshCw :size="18" /></template
 						>{{ t(checking ? 'auth.connect' : 'auth.retry') }}</UiButton
 					>
-					<div v-if="buttons.length" class="auth-alternatives">
-						<div class="auth-divider">
+					<div
+						v-if="methods.length"
+						class="auth-alternatives"
+						role="group"
+						:aria-label="t('auth.otherMethods')"
+						:aria-busy="methods.some(({ button }) => !button)"
+					>
+						<div class="auth-divider" aria-hidden="true">
 							<span>{{ t('auth.otherMethods') }}</span>
 						</div>
-						<div class="auth-methods" :class="{ 'auth-methods--single': buttons.length === 1 }">
-							<UiButton
-								v-for="(button, index) in buttons"
-								:key="button.entry.key"
-								class="auth-method"
-								:class="{
-									'auth-method--span':
-										buttons.length > 1 && buttons.length % 2 === 1 && index === buttons.length - 1,
-								}"
-								type="button"
-								appearance="soft"
-								block
-								:disabled="pending && pendingMethod !== button.entry"
-								:loading="pendingMethod === button.entry"
-								loading-animation="spinner"
-								@click="startMethod(button)"
-								><template v-if="button.entry.icon" #leading
-									><component
-										:is="button.entry.icon"
-										:size="18"
-										class="auth-method__icon"
-										aria-hidden="true" /></template
-								><span class="auth-method__label">{{ toValue(button.entry.label) }}</span></UiButton
-							>
+						<div class="auth-methods">
+							<template v-for="{ key, button } in methods" :key="key">
+								<UiButton
+									v-if="button"
+									class="auth-method"
+									type="button"
+									appearance="soft"
+									block
+									:disabled="pending && pendingMethod !== button.entry"
+									:loading="pendingMethod === button.entry"
+									loading-animation="spinner"
+									@click="startMethod(button)"
+								>
+									<template v-if="button.entry.icon" #leading>
+										<component
+											:is="button.entry.icon"
+											:size="18"
+											class="auth-method__icon"
+											aria-hidden="true"
+										/>
+									</template>
+									<span class="auth-method__label">{{ toValue(button.entry.label) }}</span>
+								</UiButton>
+								<span v-else class="auth-method auth-method--placeholder" aria-hidden="true" />
+							</template>
 						</div>
 					</div>
 				</form>
@@ -262,35 +276,27 @@
 			var(--ui-background);
 	}
 	.auth-layout {
+		--auth-surface-tint: 13%;
 		width: min(100%, 1040px);
 		display: grid;
 		grid-template-columns: 1fr 1fr;
 		overflow: hidden;
 		border: 1px solid color-mix(in srgb, var(--ui-border) 70%, transparent);
 		border-radius: 28px;
-		background: var(--ui-surface);
+		background:
+			radial-gradient(
+				ellipse at 6% 0%,
+				color-mix(in srgb, var(--ui-primary) var(--auth-surface-tint), transparent),
+				transparent 64%
+			),
+			var(--ui-surface);
 		box-shadow: 0 24px 80px color-mix(in srgb, var(--ui-text) 8%, transparent);
-	}
-	.auth-masthead {
-		grid-column: 1 / -1;
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 16px;
-		padding: 16px clamp(24px, 3vw, 40px);
-		border-bottom: 1px solid var(--ui-border);
 	}
 	.auth-story {
 		display: flex;
 		flex-direction: column;
 		gap: 36px;
 		padding: 40px;
-		background: linear-gradient(
-			145deg,
-			color-mix(in srgb, var(--ui-primary) 15%, var(--ui-surface)),
-			color-mix(in srgb, var(--ui-primary) 5%, var(--ui-surface))
-		);
-		border-right: 1px solid color-mix(in srgb, var(--ui-border) 65%, transparent);
 	}
 	.auth-brand {
 		display: flex;
@@ -403,13 +409,27 @@
 		min-width: 0;
 	}
 	.auth-card {
+		--ui-input-height: 48px;
 		display: grid;
 		gap: 22px;
 		width: 100%;
 		margin: 0;
 	}
 	.auth-card__header {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 9px 10px;
 		margin-bottom: 8px;
+	}
+	.auth-card__language {
+		--ui-select-height: 36px;
+		--ui-select-radius: 10px;
+		--ui-select-font-size: 12px;
+		--ui-select-border: transparent;
+		--ui-select-background: color-mix(in srgb, var(--ui-text) 5%, var(--ui-surface));
+		--ui-control-padding-inline: 9px;
+		--ui-control-gap: 5px;
 	}
 	.auth-card h1 {
 		margin: 0;
@@ -418,10 +438,16 @@
 		letter-spacing: -0.025em;
 	}
 	.auth-card__header p {
-		margin: 9px 0 0;
+		grid-column: 1 / -1;
+		margin: 0;
 		color: var(--ui-muted);
 		font-size: 13px;
 		line-height: 1.8;
+	}
+	.auth-password-toggle {
+		--ui-button-disabled-border: transparent;
+		--ui-button-disabled-background: transparent;
+		--ui-button-disabled-backdrop-filter: none;
 	}
 	.auth-submit {
 		min-height: 48px;
@@ -451,8 +477,8 @@
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: 10px;
 	}
-	.auth-methods--single {
-		grid-template-columns: minmax(0, 1fr);
+	.auth-methods > :last-child:nth-child(odd) {
+		grid-column: 1 / -1;
 	}
 	.auth-method {
 		--auth-method-icon-size: 32px;
@@ -480,50 +506,79 @@
 		width: 100%;
 		min-width: 0;
 	}
-	.auth-method :deep(.ui-button__leading) {
+	.auth-method :deep(.ui-button__leading),
+	.auth-method--placeholder::before {
 		inline-size: var(--auth-method-icon-size);
 		block-size: var(--auth-method-icon-size);
 		border-radius: 9px;
 		background: color-mix(in srgb, var(--ui-primary) 13%, transparent);
 		color: var(--ui-primary);
 	}
-	.auth-method--span {
-		grid-column: 1 / -1;
+	.auth-method--placeholder {
+		box-sizing: border-box;
+		display: flex;
+		align-items: center;
+		gap: var(--ui-button-gap);
+		block-size: var(--ui-button-height);
+		padding-inline: var(--ui-button-padding-inline);
+		border: 1px solid var(--ui-button-border);
+		border-radius: var(--ui-button-radius);
+		background: var(--ui-button-background);
+	}
+	.auth-method--placeholder::before,
+	.auth-method--placeholder::after {
+		content: '';
+		flex: none;
+	}
+	.auth-method--placeholder::after {
+		inline-size: min(42%, 90px);
+		block-size: 8px;
+		border-radius: 4px;
+		background: color-mix(in srgb, var(--ui-primary) 13%, transparent);
 	}
 	.auth-method__icon {
 		flex: none;
+		inline-size: min(18px, var(--auth-method-icon-size));
+		block-size: min(18px, var(--auth-method-icon-size));
 	}
 	.auth-method__label {
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
+		line-height: 1.5;
 		white-space: nowrap;
 	}
-	@container (max-width: 340px) {
+	@container (max-width: 370px) {
 		.auth-methods {
 			gap: 8px;
 		}
 		.auth-method {
-			--auth-method-icon-size: 28px;
+			--auth-method-icon-size: 16px;
 			--ui-button-height: 48px;
-			--ui-button-padding-inline: 8px;
-			--ui-button-gap: 7px;
-			--ui-button-font-size: 12.5px;
+			--ui-button-padding-inline: 5px;
+			--ui-button-gap: 5px;
+			--ui-button-font-size: 12px;
 		}
-		.auth-method__icon {
-			width: 16px;
-			height: 16px;
+		.auth-method :deep(.ui-button__leading) {
+			background: none;
 		}
 	}
-	@container (max-width: 310px) {
-		.auth-methods {
-			grid-template-columns: minmax(0, 1fr);
+	@container (max-width: 290px) {
+		.auth-method {
+			--auth-method-icon-size: 14px;
+			--ui-button-padding-inline: 4px;
+			--ui-button-gap: 3px;
+			--ui-button-font-size: 11px;
+		}
+		.auth-method__label {
+			letter-spacing: -0.02em;
 		}
 	}
 	@media (max-width: 760px) {
 		.auth-screen {
-			padding: max(28px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right))
-				max(28px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+			--auth-mobile-gutter: clamp(13px, 4vw, 16px);
+			padding: max(28px, env(safe-area-inset-top)) max(var(--auth-mobile-gutter), env(safe-area-inset-right))
+				max(28px, env(safe-area-inset-bottom)) max(var(--auth-mobile-gutter), env(safe-area-inset-left));
 			background:
 				radial-gradient(
 					ellipse at 50% 12%,
@@ -533,17 +588,18 @@
 				var(--ui-background);
 		}
 		.auth-layout {
+			--auth-surface-tint: 8%;
 			max-width: 420px;
 			grid-template-columns: minmax(0, 1fr);
 			border-radius: 28px;
 			box-shadow: 0 20px 64px color-mix(in srgb, var(--ui-primary) 7%, transparent);
 		}
 		.auth-story {
-			display: none;
+			padding: 22px clamp(16px, 5vw, 26px) 0;
 		}
-		.auth-masthead {
-			padding: 14px clamp(18px, 5vw, 26px);
-			background: color-mix(in srgb, var(--ui-primary) 4%, var(--ui-surface));
+		.auth-story__intro,
+		.auth-preview {
+			display: none;
 		}
 		.auth-brand {
 			gap: 9px;
@@ -556,7 +612,7 @@
 			font-size: 18px;
 		}
 		.auth-panel {
-			padding: 24px clamp(18px, 5vw, 26px);
+			padding: 24px clamp(16px, 5vw, 26px);
 		}
 		.auth-card {
 			gap: 18px;
@@ -565,13 +621,17 @@
 			margin-bottom: 2px;
 		}
 		.auth-card h1 {
-			font-size: 25px;
+			font-size: clamp(22px, 6.4vw, 25px);
 			line-height: 1.3;
 		}
 		.auth-submit {
 			--ui-button-height: 46px;
 			min-height: 46px;
 			margin-top: 2px;
+		}
+		.auth-method :deep(.ui-button__content),
+		.auth-method--placeholder {
+			justify-content: center;
 		}
 	}
 	@media (max-height: 480px) {

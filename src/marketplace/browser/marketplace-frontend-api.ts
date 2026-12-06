@@ -9,6 +9,7 @@ import {
 import type { StateClient } from '../../state/browser/state-api.js';
 import {
 	MarketplacePreloginSchema,
+	MarketplacePluginListSchema,
 	marketplaceFrontendBase,
 	marketplacePreloginPath,
 } from '../marketplace-http-types.js';
@@ -16,8 +17,20 @@ import { CodedError } from '../../utils/error.js';
 import {
 	MarketplaceFrontendsSchema,
 	MarketplaceFrontendsTopic,
+	MarketplacePluginId,
 	type MarketplaceFrontend,
 } from '../marketplace-types.js';
+
+export async function readMarketplaceInstalled(signal: AbortSignal) {
+	const response = await fetch(`/api/plugins/${encodeURIComponent(MarketplacePluginId)}/manager/plugins`, { signal });
+	if (!response.ok) {
+		await response.body?.cancel();
+		throw new CodedError('MARKETPLACE_PLUGINS_READ_FAILED');
+	}
+	const { items } = MarketplacePluginListSchema.parse(await response.json());
+	signal.throwIfAborted();
+	return items;
+}
 
 interface FrontendSourceOptions {
 	readonly log: Pick<LogApi, 'report'>;

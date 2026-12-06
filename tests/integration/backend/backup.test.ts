@@ -140,7 +140,13 @@ test('备份已停用插件，跨宿主重加密密文，恢复完成后重新�
 
 	const updated = await from.call(
 		settingsBase,
-		{ animationSpeed: 1.9, motionEffects: false, theme: 'dark', windowTitlebarSize: 'compact' },
+		{
+			animationSpeed: 1.9,
+			motionEffects: false,
+			theme: 'dark',
+			windowTitlebarSize: 'compact',
+			dialogTitlebarSize: 'comfortable',
+		},
 		'PATCH',
 	);
 	assert.equal(updated.status, 200);
@@ -235,6 +241,7 @@ test('备份已停用插件，跨宿主重加密密文，恢复完成后重新�
 	assert.equal(settingsAfter.preferences.theme, 'dark');
 	assert.equal(settingsAfter.preferences.locale, 'zh');
 	assert.equal(settingsAfter.preferences.windowTitlebarSize, 'compact');
+	assert.equal(settingsAfter.preferences.dialogTitlebarSize, 'comfortable');
 	const late = SettingsSnapshotSchema.parse(await (await to.call(settingsBase, { locale: 'en' })).json());
 	assert.deepEqual(late, settingsAfter);
 });

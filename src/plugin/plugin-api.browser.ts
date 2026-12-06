@@ -1,4 +1,5 @@
 import type { PluginWindowLauncherApi } from '../window/browser/window-plugin-api.js';
+import type { PluginLifecycleApi } from '../app/browser/app-lifecycle-api.js';
 import type { PluginHttpClientApi } from '../http/browser/http-plugin-client-api.js';
 import type { PluginStateClientApi } from '../state/browser/state-plugin-client-api.js';
 import type { PluginTasksApi } from '../task/browser/task-plugin-api.js';
@@ -31,6 +32,7 @@ export type {
 /** 浏览器宿主为插件实例装配的能力。 */
 export interface PluginAppApi {
 	readonly http: PluginHttpClientApi;
+	readonly lifecycle: PluginLifecycleApi;
 	readonly log: PluginBrowserLogApi;
 	readonly state: PluginStateClientApi;
 	readonly tasks: PluginTasksApi;

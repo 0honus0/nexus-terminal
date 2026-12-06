@@ -6,6 +6,7 @@
 		Keyboard,
 		Monitor,
 		Moon,
+		PanelTop,
 		Palette,
 		SlidersHorizontal,
 		Sparkles,
@@ -28,8 +29,9 @@
 	import { useUiThemes } from '../../ui/browser/ui-theme-api.js';
 	import {
 		AnimationSpeedSchema,
+		DefaultTitlebarSize,
 		DefaultWindowThemeColor,
-		WindowTitlebarSizeSchema,
+		TitlebarSizeSchema,
 		type DesktopWallpaper,
 	} from '../settings-types.js';
 	import type { SettingsPreferencesApi } from './settings-preferences-api.js';
@@ -48,6 +50,13 @@
 	const reducedMotion = usePreferredReducedMotion();
 	const motionEnabled = computed(() => state.value.motionEffects && reducedMotion.value !== 'reduce');
 	const { t, n } = useI18n({ useScope: 'global' });
+	const titlebarControls = [
+		{ field: 'windowTitlebarSize', label: 'desktop.windowTitlebarLabel', icon: Monitor },
+		{ field: 'dialogTitlebarSize', label: 'desktop.dialogTitlebarLabel', icon: PanelTop },
+	] as const;
+	const titlebarSizes = computed(() =>
+		TitlebarSizeSchema.options.map((value) => ({ value, label: t('desktop.titlebarSizes.' + value) })),
+	);
 	const windowThemeColorParts = computed(() => ({
 		application: t('desktop.chromeApp'),
 		color: t('desktop.titlebarColor'),
@@ -205,34 +214,31 @@
 
 		<UiSection class="settings-card" :title="t('desktop.general')" :icon="SlidersHorizontal">
 			<div class="settings-rows">
-				<UiFormRow
-					class="settings-compact-control"
-					:label="t('desktop.windowTitlebarLabel')"
-					:icon="Monitor"
-					v-slot="field"
-				>
-					<UiSelect
-						:id="field.id"
-						:aria-describedby="field.describedby"
-						:aria-label="t('desktop.windowTitlebarSize')"
-						text-align="center"
-						appearance="filled"
-						:model-value="state.windowTitlebarSize"
-						:options="
-							WindowTitlebarSizeSchema.options.map((value) => ({
-								value,
-								label: t('desktop.windowTitlebarSizes.' + value),
-							}))
-						"
-						@update:model-value="
-							(value) => {
-								const size = WindowTitlebarSizeSchema.safeParse(value);
-								if (size.success) preferences.update({ windowTitlebarSize: size.data });
-							}
-						"
-					/>
-				</UiFormRow>
-				<div class="settings-row-divider" aria-hidden="true" />
+				<template v-for="control in titlebarControls" :key="control.field">
+					<UiFormRow
+						class="settings-compact-control"
+						:label="t(control.label)"
+						:icon="control.icon"
+						v-slot="field"
+					>
+						<UiSelect
+							:id="field.id"
+							:aria-describedby="field.describedby"
+							:aria-label="t('desktop.' + control.field)"
+							text-align="center"
+							appearance="filled"
+							:model-value="state[control.field] ?? DefaultTitlebarSize"
+							:options="titlebarSizes"
+							@update:model-value="
+								(value) => {
+									const size = TitlebarSizeSchema.safeParse(value);
+									if (size.success) preferences.update({ [control.field]: size.data });
+								}
+							"
+						/>
+					</UiFormRow>
+					<div class="settings-row-divider" aria-hidden="true" />
+				</template>
 				<UiFormRow
 					class="settings-compact-control"
 					:label="t('desktop.windowThemeColor', windowThemeColorParts)"
