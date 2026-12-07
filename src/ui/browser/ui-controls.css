@@ -4,9 +4,16 @@
 	--ui-control-height-default: 36px;
 	--ui-control-height-comfortable: 40px;
 	--ui-control-height-touch: 44px;
+	--ui-dialog-action-height: 36px;
 	--ui-layout-gap: 16px;
 	--ui-section-padding: 22px;
 	--ui-form-control-width: 180px;
+}
+
+@media (pointer: coarse) {
+	:root {
+		--ui-dialog-action-height: var(--ui-control-height-touch);
+	}
 }
 
 :where([data-ui='button'], [data-ui='input'], [data-ui='select']) {
@@ -14,6 +21,15 @@
 	--_ui-control-font-size: 13px;
 	--_ui-control-padding-inline: 11px;
 	--_ui-control-gap: 8px;
+}
+:where([data-ui='button']) {
+	--_ui-control-height: 32px;
+	--_ui-control-padding-inline: 10px;
+}
+@media (pointer: coarse) {
+	:where([data-ui='button']) {
+		--_ui-control-height: var(--ui-control-height-touch, 44px);
+	}
 }
 :where([data-density='compact']) {
 	--_ui-control-height: var(--ui-control-height-compact, 28px);

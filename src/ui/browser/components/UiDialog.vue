@@ -329,7 +329,7 @@
 		min-width: 0;
 	}
 	.ui-dialog__footer :deep([data-ui='button']) {
-		--ui-button-height: var(--ui-dialog-action-height, 40px);
+		--ui-button-height: var(--ui-dialog-action-height, 36px);
 		--ui-button-border: color-mix(in srgb, currentColor 28%, var(--ui-border));
 		--ui-button-hover-border: color-mix(in srgb, currentColor 44%, var(--ui-border));
 	}

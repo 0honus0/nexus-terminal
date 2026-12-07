@@ -43,15 +43,20 @@
 <style scoped>
 	.ui-card {
 		--_card-accent: var(--ui-primary);
+		--_card-surface: light-dark(color-mix(in srgb, var(--ui-surface) 30%, white), var(--ui-surface));
+		--_card-shadow-color: light-dark(rgb(21 28 40 / 9%), transparent);
 		position: relative;
 		min-width: 0;
 		display: flex;
 		gap: 8px;
 		border: 1px solid var(--ui-card-border, var(--ui-border));
 		border-radius: var(--ui-card-radius, 16px);
-		background: var(--ui-card-background, var(--ui-surface));
+		background: var(--ui-card-background, var(--_card-surface));
 		color: var(--ui-text);
-		transition: border-color var(--ui-motion-duration, 140ms);
+		box-shadow: 0 1px 2px var(--_card-shadow-color);
+		transition:
+			border-color var(--ui-motion-duration, 140ms),
+			box-shadow var(--ui-motion-duration, 140ms);
 	}
 	.ui-card[data-tone='success'] {
 		--_card-accent: var(--ui-success, #469885);
@@ -80,6 +85,10 @@
 	}
 	.ui-card:has(.ui-card__main:not(:disabled)):hover {
 		border-color: color-mix(in srgb, var(--_card-accent) 45%, var(--ui-border));
+		box-shadow: 0 3px 9px var(--_card-shadow-color);
+	}
+	.ui-card:has(> .ui-card__main:not(:disabled):active) {
+		box-shadow: 0 1px 2px var(--_card-shadow-color);
 	}
 	/* 主操作聚焦时标识整张卡片；独立操作按钮保留自己的焦点范围。 */
 	.ui-card:has(> .ui-card__main:focus-visible) {

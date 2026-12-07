@@ -92,6 +92,7 @@
 	 * 保持与全局主题相同的优先级，显式主题模式覆盖系统模式。
 	 */
 	.ui-button {
+		--_ui-button-height: var(--ui-button-height, var(--ui-control-height, var(--_ui-control-height, 32px)));
 		--_ui-button-page: var(--ui-background, #ffffff);
 		--_ui-button-surface: var(--ui-surface, rgb(246 247 249 / 92%));
 		--_ui-button-text: var(--ui-text, #333333);
@@ -122,9 +123,9 @@
 		box-sizing: border-box;
 		position: relative;
 		display: inline-flex;
-		min-width: var(--ui-button-height, var(--ui-control-height, var(--_ui-control-height, 36px)));
-		min-height: var(--ui-button-height, var(--ui-control-height, var(--_ui-control-height, 36px)));
-		height: var(--ui-button-height, var(--ui-control-height, var(--_ui-control-height, 36px)));
+		min-width: var(--_ui-button-height);
+		min-height: var(--_ui-button-height);
+		height: var(--_ui-button-height);
 		align-items: center;
 		justify-content: center;
 		gap: var(--ui-button-gap, var(--ui-control-gap, var(--_ui-control-gap, 8px)));
@@ -132,7 +133,7 @@
 		padding-block: 0;
 		padding-inline: var(
 			--ui-button-padding-inline,
-			var(--ui-control-padding-inline, var(--_ui-control-padding-inline, 11px))
+			var(--ui-control-padding-inline, var(--_ui-control-padding-inline, 10px))
 		);
 		border: 1px solid var(--ui-button-border, var(--_ui-button-edge));
 		border-radius: var(--ui-button-radius, var(--ui-control-radius, var(--ui-radius, 10px)));
@@ -174,7 +175,7 @@
 	}
 
 	.ui-button--icon-only {
-		width: var(--ui-button-height, var(--ui-control-height, var(--_ui-control-height, 36px)));
+		width: var(--_ui-button-height);
 		padding-inline: 0;
 	}
 
@@ -222,6 +223,20 @@
 	.ui-button[data-tone='primary'] {
 		--_ui-button-highlight: 0 0 0 transparent;
 		--_ui-button-shadow-hover: 0 2px 4px rgb(0 0 0 / 7%), 0 12px 22px -14px rgb(0 0 0 / 28%);
+	}
+
+	:where(:root:not([data-ui-mode='dark'], [data-ui-theme-mode='dark']), :root[data-ui-theme-mode='light'])
+		.ui-button[data-appearance='soft']:is([data-tone='neutral'], [data-tone='primary']) {
+		--_ui-button-fill: color-mix(in srgb, var(--_ui-button-surface) 96%, var(--_ui-button-text));
+		--_ui-button-fill-hover: color-mix(in srgb, var(--_ui-button-surface) 92%, var(--_ui-button-text));
+		--_ui-button-fill-active: color-mix(in srgb, var(--_ui-button-surface) 88%, var(--_ui-button-text));
+		--_ui-button-edge: color-mix(in srgb, var(--_ui-button-border) 67%, var(--_ui-button-surface));
+		--_ui-button-edge-hover: var(--_ui-button-border);
+		--_ui-button-sheen: none;
+		--_ui-button-filter: none;
+		--_ui-button-shadow: inset 0 1px 0 rgb(255 255 255 / 65%), 0 1px 2px rgb(21 28 40 / 8%);
+		--_ui-button-shadow-hover: inset 0 1px 0 rgb(255 255 255 / 65%), 0 2px 4px rgb(21 28 40 / 10%);
+		--_ui-button-shadow-active: inset 0 1px 2px rgb(21 28 40 / 10%);
 	}
 
 	/* 与旧版一致：primary 的 soft/glass 保持安静外观，solid 使用主题主色。 */
