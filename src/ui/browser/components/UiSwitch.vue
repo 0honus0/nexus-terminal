@@ -1,8 +1,27 @@
 <script setup lang="ts">
 	import type { UiSwitchProps } from '../ui-component-types.js';
 	import { SwitchRoot, SwitchThumb } from 'reka-ui';
+	import { useTemplateRef, watch } from 'vue';
+	import { useUiMotion } from '../ui-motion-api.js';
 	defineProps<UiSwitchProps>();
 	const model = defineModel<boolean>({ default: false });
+	const thumb = useTemplateRef<InstanceType<typeof SwitchThumb>>('thumb');
+	const { play } = useUiMotion();
+
+	watch(
+		model,
+		(checked) => {
+			const element = thumb.value?.$el as HTMLElement | undefined;
+			if (!element) return;
+			const off = { transform: 'none', backgroundColor: 'var(--ui-muted)' };
+			const on = {
+				transform: 'translateX(var(--_ui-switch-travel))',
+				backgroundColor: 'var(--ui-primary-text)',
+			};
+			play(element, checked ? [off, on] : [on, off], 140);
+		},
+		{ flush: 'post' },
+	);
 </script>
 <template>
 	<SwitchRoot
@@ -12,11 +31,12 @@
 		:disabled="disabled"
 		:name="name"
 		:required="required"
-		><SwitchThumb class="ui-switch__thumb"
+		><SwitchThumb ref="thumb" class="ui-switch__thumb"
 	/></SwitchRoot>
 </template>
 <style scoped>
 	.ui-switch {
+		--_ui-switch-travel: 18px;
 		display: flex;
 		align-items: center;
 		flex-shrink: 0;
@@ -39,7 +59,7 @@
 		background: var(--ui-muted);
 	}
 	.ui-switch[data-state='checked'] .ui-switch__thumb {
-		transform: translateX(18px);
+		transform: translateX(var(--_ui-switch-travel));
 		background: var(--ui-primary-text);
 	}
 	.ui-switch:focus-visible {

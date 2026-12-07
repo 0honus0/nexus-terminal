@@ -94,6 +94,10 @@ export function useUiMotion() {
 		return finish;
 	}
 
+	function fadeIn(element: HTMLElement): void {
+		play(element, [{ opacity: 0.55 }, { opacity: 1 }], 140);
+	}
+
 	watch(
 		settings.enabled,
 		(enabled) => {
@@ -111,5 +115,5 @@ export function useUiMotion() {
 	onScopeDispose(() => {
 		for (const finish of [...active.values()]) finish();
 	});
-	return { play, enabled: settings.enabled };
+	return { play, fadeIn, enabled: settings.enabled };
 }

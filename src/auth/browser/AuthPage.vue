@@ -502,7 +502,6 @@
 		min-width: 0;
 	}
 	.auth-method :deep(.ui-button__content) {
-		justify-content: flex-start;
 		width: 100%;
 		min-width: 0;
 	}
@@ -518,6 +517,7 @@
 		box-sizing: border-box;
 		display: flex;
 		align-items: center;
+		justify-content: center;
 		gap: var(--ui-button-gap);
 		block-size: var(--ui-button-height);
 		padding-inline: var(--ui-button-padding-inline);
@@ -628,10 +628,6 @@
 			--ui-button-height: 46px;
 			min-height: 46px;
 			margin-top: 2px;
-		}
-		.auth-method :deep(.ui-button__content),
-		.auth-method--placeholder {
-			justify-content: center;
 		}
 	}
 	@media (max-height: 480px) {

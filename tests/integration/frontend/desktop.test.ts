@@ -87,6 +87,23 @@ it('跨页移动能使用第六行，重新打开保留位置', async () => {
 	expect(page?.tiles).toContainEqual({ ...tile, x: 0, y: 5 });
 });
 
+it('跨页拖动使用目标格位附近的空位并保留目标页的既有卡片', () => {
+	const { desktop } = openDesktop();
+	const destination = desktop.page('compact').id;
+	const occupied = { key: 'widget', label: 'Widget', x: 2, y: 2, w: 1, h: 1 };
+	desktop.setTiles('compact', destination, [occupied]);
+	desktop.addPage('compact');
+	const tile = { key: 'settings', label: 'Settings', w: 2, h: 1 };
+	desktop.add('compact', tile);
+
+	expect(desktop.moveTile('compact', tile.key, destination, { x: 2, y: 2 })).toBe(true);
+	expect(desktop.page('compact').tiles).toEqual([]);
+	expect(desktop.get('compact').pages.find(({ id }) => id === destination)?.tiles).toEqual([
+		occupied,
+		{ ...tile, x: 2, y: 1 },
+	]);
+});
+
 it('三档网格行高与列宽联动，短视口做无损溢出分页且保留原始布局', () => {
 	const compact = computeDesktopGridMetrics('compact', 350, 760);
 	const medium = computeDesktopGridMetrics('medium', 672, 760);

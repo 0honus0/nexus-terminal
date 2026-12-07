@@ -86,6 +86,22 @@ button svg {
 	flex-shrink: 0;
 }
 
+.ui-count {
+	box-sizing: border-box;
+	display: inline-block;
+	flex: none;
+	min-inline-size: 26px;
+	padding: 3px 7px;
+	border-radius: 6px;
+	font-size: 12px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	color: var(--ui-muted);
+	background: color-mix(in srgb, var(--ui-text) 6%, transparent);
+	text-align: center;
+	white-space: nowrap;
+}
+
 /* 只禁选操作控件与拖动区域，不用禁选来隐藏文字鼠标或插入光标。 */
 :where(
 	button,

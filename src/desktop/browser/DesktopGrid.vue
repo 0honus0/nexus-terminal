@@ -15,7 +15,7 @@
 	}>();
 	const emit = defineEmits<{
 		layout: [source: DesktopPage, tiles: DesktopTile[]];
-		drag: [source: DesktopPage, key?: string];
+		drag: [source: DesktopPage, start?: { tile: HTMLElement; point: Pick<MouseEvent, 'clientX' | 'clientY'> }];
 	}>();
 	const root = ref<HTMLElement>();
 	const pageRows = computed(() => (editing ? rows : Math.max(1, ...page.tiles.map((tile) => tile.y + tile.h))));
@@ -115,7 +115,7 @@
 				},
 				root.value,
 			) ?? undefined;
-		grid?.on('dragstart', (_, tile) => emit('drag', page, tile.dataset.tile));
+		grid?.on('dragstart', (event, tile) => emit('drag', page, { tile, point: event as MouseEvent }));
 		grid?.on('dragstop', (event, tile) => {
 			const key = tile.dataset.tile;
 			const dropped = editing && key && dropOnPage(page, key, event as MouseEvent);

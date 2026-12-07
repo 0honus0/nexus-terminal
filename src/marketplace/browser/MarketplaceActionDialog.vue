@@ -67,8 +67,6 @@
 	}
 	:global(.marketplace-action-dialog--compact .ui-dialog__footer) {
 		padding-block: 12px;
-		border-block-start: 1px solid var(--ui-border);
-		background: color-mix(in srgb, var(--ui-text) 2%, var(--ui-surface));
 	}
 
 	:global(.marketplace-action-dialog--compact .ui-dialog__footer > [data-ui='button']) {

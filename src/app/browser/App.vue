@@ -305,6 +305,7 @@
 				appearance="filled"
 				density="compact"
 				content-align="end"
+				match-trigger-width
 				:options="languageOptions"
 				:aria-label="t('language')"
 				:disabled="signedIn"

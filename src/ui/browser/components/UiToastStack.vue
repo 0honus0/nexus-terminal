@@ -2,14 +2,23 @@
 	import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue';
 	import { useEventListener, useMediaQuery, usePointerSwipe, useResizeObserver } from '@vueuse/core';
 	import { CircleCheck, CircleAlert, Info, X, ChevronUp, ChevronDown } from '@lucide/vue';
-	import { ToastProvider, ToastRoot, ToastDescription, ToastClose, ToastViewport, VisuallyHidden } from 'reka-ui';
+	import {
+		ToastProvider,
+		ToastRoot,
+		ToastAction,
+		ToastDescription,
+		ToastClose,
+		ToastViewport,
+		VisuallyHidden,
+	} from 'reka-ui';
+	import UiButton from './UiButton.vue';
 	import type { UiToastStackProps } from '../ui-component-types.js';
 	import { useUiMotion } from '../ui-motion-api.js';
 	import { LayoutProfiles } from '../../../layout/layout-api.js';
 
 	defineOptions({ inheritAttrs: false });
 	const props = withDefaults(defineProps<UiToastStackProps>(), { duration: 5000 });
-	const emit = defineEmits<{ dismiss: [id: string | number] }>();
+	const emit = defineEmits<{ dismiss: [id: string | number]; action: [id: string | number] }>();
 	const compact = useMediaQuery(`(width < ${LayoutProfiles.medium.minWidth}px)`);
 	const activeId = ref<string | number>();
 	const expanded = ref(false);
@@ -296,6 +305,7 @@
 				:key="shown.item.id"
 				as-child
 				:open="true"
+				:duration="shown.item.actionLabel ? Infinity : undefined"
 				@update:open="
 					(open) => {
 						if (!open && !leaving) dismiss();
@@ -333,6 +343,16 @@
 						</div>
 					</div>
 					<div class="ui-toast__controls">
+						<ToastAction
+							v-if="shown.item.actionLabel"
+							as-child
+							:alt-text="shown.item.actionLabel"
+							:close-on-click="false"
+						>
+							<UiButton density="compact" @click="emit('action', shown.item.id)">
+								{{ shown.item.actionLabel }}
+							</UiButton>
+						</ToastAction>
 						<ToastClose class="ui-toast__close" :aria-label="closeLabel"
 							><X :size="14" aria-hidden="true"
 						/></ToastClose>
@@ -546,8 +566,10 @@
 		outline-offset: 2px;
 	}
 	.ui-toast__controls {
-		display: grid;
-		place-items: center;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
 		min-width: 26px;
 	}
 	.ui-toast-stack[data-compact] {

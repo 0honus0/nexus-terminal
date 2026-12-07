@@ -1,7 +1,8 @@
 <script setup lang="ts">
 	import { Copy, Minus, Square, X } from '@lucide/vue';
+	import { useTimeoutFn } from '@vueuse/core';
 	import interact from 'interactjs';
-	import { computed, nextTick, ref, watch } from 'vue';
+	import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import type { LogApi } from '../../log/browser/log-api.js';
 	import { PluginView } from '../../plugin/browser/plugin-view-api.js';
@@ -18,8 +19,9 @@
 		blocked: boolean;
 	}>();
 	const { t } = useI18n({ useScope: 'global' });
-	const { play } = useUiMotion();
+	const { play, fadeIn, enabled: motionEnabled } = useUiMotion();
 	const element = ref<HTMLElement>();
+	const body = useTemplateRef<InstanceType<typeof UiScrollArea>>('body');
 	const title = computed(item.application.label);
 	const scrollMode = computed(() =>
 		blocked ? 'window' : (item.application.scrollMode ?? (item.application.plugin ? 'content' : 'window')),
@@ -27,11 +29,72 @@
 	const compact = computed(() => windows.profile.value === 'compact');
 	const resizable = computed(() => !compact.value && !item.maximized && !item.closing);
 	const focused = computed(() => windows.active.value === item);
+	const closePending = computed(() => !item.closing && !!item.pluginView?.scope.closePending.value);
+	const {
+		isPending: waitingToShowCloseSpinner,
+		start: delayCloseSpinner,
+		stop: cancelCloseSpinner,
+	} = useTimeoutFn(() => {}, 250, { immediate: false });
+	const showCloseSpinner = computed(() => closePending.value && !waitingToShowCloseSpinner.value);
+	const bounds = computed(() => windows.visibleBounds(item));
 	const geometry = computed(() => {
-		const { x, y, width, height } = windows.visibleBounds(item);
+		const { x, y, width, height } = bounds.value;
 		return { left: x + 'px', top: y + 'px', width: width + 'px', height: height + 'px', zIndex: item.stack };
 	});
 	let scroll: { node: HTMLElement; top: number; left: number }[] = [];
+	let finishVisibilityMotion: (() => void) | undefined;
+	let finishBoundsMotion: (() => void) | undefined;
+
+	watch(closePending, (pending) => (pending ? delayCloseSpinner() : cancelCloseSpinner()), {
+		immediate: true,
+		flush: 'sync',
+	});
+
+	watch(
+		() => item.pluginView?.chrome.tabs.value?.activeId,
+		(activeId, previousId) => {
+			if (activeId === undefined || previousId === undefined || blocked || item.minimized || item.closing) return;
+			const content = body.value?.$el as HTMLElement | undefined;
+			if (content) fadeIn(content);
+		},
+		{ flush: 'post' },
+	);
+
+	watch(
+		[() => item.maximized, bounds, () => item.minimized || item.closing],
+		async ([maximized, , hidden], [wasMaximized, , wasHidden], onCleanup) => {
+			const root = element.value;
+			const animate =
+				maximized !== wasMaximized && !hidden && !wasHidden && !compact.value && motionEnabled.value;
+			const from = animate ? root?.getBoundingClientRect() : undefined;
+			finishBoundsMotion?.();
+			finishBoundsMotion = undefined;
+			if (!root || !from?.width || !from.height) return;
+			finishVisibilityMotion?.();
+
+			let stale = false;
+			onCleanup(() => {
+				stale = true;
+			});
+			await nextTick();
+			if (stale || element.value !== root || !motionEnabled.value) return;
+
+			// 内容先按目标尺寸布局，再从窗口当前可见的位置和尺寸播放过渡。
+			const to = root.getBoundingClientRect();
+			if (!to.width || !to.height) return;
+			const scaleX = from.width / to.width;
+			const scaleY = from.height / to.height;
+			const x = from.left - to.left + (from.width - to.width) / 2;
+			const y = from.top - to.top + (from.height - to.height) / 2;
+			if (!x && !y && scaleX === 1 && scaleY === 1) return;
+
+			finishBoundsMotion = play(
+				root,
+				[{ transform: `translate(${x}px, ${y}px) scale(${scaleX}, ${scaleY})` }, { transform: 'none' }],
+				240,
+			);
+		},
+	);
 
 	watch(
 		() => item.minimized,
@@ -134,7 +197,7 @@
 	}
 
 	function enter(target: Element, done: () => void): void {
-		play(
+		finishVisibilityMotion = play(
 			target as HTMLElement,
 			[
 				{ opacity: 0, scale: '.98' },
@@ -146,7 +209,7 @@
 	}
 
 	function leave(target: Element, done: () => void): void {
-		play(
+		finishVisibilityMotion = play(
 			target as HTMLElement,
 			[
 				{ opacity: 1, scale: '1' },
@@ -203,7 +266,7 @@
 						/>
 						<span>{{ title }}</span>
 					</div>
-					<div class="application-window__controls">
+					<div class="application-window__controls window-titlebar-actions">
 						<UiButton
 							appearance="ghost"
 							tone="warning"
@@ -211,7 +274,7 @@
 							:title="t('desktop.minimize')"
 							:aria-label="t('desktop.minimize')"
 							@click="item.minimized = true"
-							><Minus :stroke-width="2.4" aria-hidden="true"
+							><Minus aria-hidden="true"
 						/></UiButton>
 						<UiButton
 							v-if="!compact"
@@ -221,22 +284,26 @@
 							:title="t(item.maximized ? 'desktop.restore' : 'desktop.maximize')"
 							:aria-label="t(item.maximized ? 'desktop.restore' : 'desktop.maximize')"
 							@click="item.maximized = !item.maximized"
-							><component :is="item.maximized ? Copy : Square" :stroke-width="2.4" aria-hidden="true"
+							><component :is="item.maximized ? Copy : Square" aria-hidden="true"
 						/></UiButton>
 						<UiButton
 							appearance="ghost"
 							tone="danger"
 							icon-only
-							:loading="item.pluginView?.scope.closePending.value"
+							:loading="showCloseSpinner"
 							loading-animation="spinner"
+							loading-focusable
+							:aria-disabled="closePending || undefined"
+							:aria-busy="closePending || undefined"
 							:title="t('closeApplication')"
 							:aria-label="t('closeApplication')"
 							@click="windows.requestClose(item)"
-							><X :stroke-width="2.4" aria-hidden="true"
+							><X aria-hidden="true"
 						/></UiButton>
 					</div>
 				</header>
 				<UiScrollArea
+					ref="body"
 					class="application-window__body"
 					:data-scroll-mode="scrollMode"
 					:overflow="scrollMode === 'window' ? 'auto' : 'hidden'"
@@ -302,6 +369,10 @@
 	.application-window__titlebar {
 		--_titlebar-height: var(--ui-window-titlebar-height, 44px);
 		--_titlebar-safe-top: 0px;
+		--_titlebar-tab-inset: 0px;
+		--_titlebar-action-size: 26px;
+		--_titlebar-action-circle: 20px;
+		--_titlebar-action-icon: 13px;
 		--ui-button-height: min(36px, calc(var(--_titlebar-height) - 6px));
 		display: flex;
 		flex-shrink: 0;
@@ -309,7 +380,7 @@
 		justify-content: space-between;
 		gap: 12px;
 		height: calc(var(--_titlebar-height) + var(--_titlebar-safe-top));
-		padding: 0 8px 0 14px;
+		padding: var(--_titlebar-safe-top) 8px 0 14px;
 		background: var(--ui-window-header, light-dark(#eeebf2ee, #282431));
 		border-bottom: 1px solid var(--ui-border);
 		user-select: none;
@@ -317,22 +388,15 @@
 	}
 	.application-window__titlebar:has(.window-tabs) {
 		--_window-tab-surface: var(--ui-surface);
-		--_window-tab-join-height: 3px;
+		--_window-tab-top-inset: 6px;
+		--_titlebar-tab-inset: max(var(--_window-tab-top-inset), var(--_titlebar-height) - 36px);
 		--ui-button-height: min(36px, calc(var(--_titlebar-height) - 7px));
 		align-items: stretch;
 		gap: 6px;
-		padding: calc(3px + var(--_titlebar-safe-top)) 6px var(--_window-tab-join-height) 0;
+		/* 标题栏增高时把空间留在标签上方，标签行保持贴合内容区。 */
+		padding: calc(var(--_titlebar-safe-top) + var(--_titlebar-tab-inset)) 6px 0 0;
 		border-bottom: 0;
-		background:
-			linear-gradient(
-				to top,
-				var(--_window-tab-surface) var(--_window-tab-join-height),
-				transparent var(--_window-tab-join-height)
-			),
-			color-mix(in srgb, var(--ui-window-header, var(--ui-surface)) 88%, var(--ui-text));
-	}
-	.application-window__titlebar:has(.window-tabs) .application-window__controls {
-		align-self: center;
+		background: color-mix(in srgb, var(--ui-window-header, var(--ui-surface)) 88%, var(--ui-text));
 	}
 	.application-window__identity {
 		display: flex;
@@ -354,74 +418,94 @@
 		white-space: nowrap;
 		text-overflow: ellipsis;
 	}
-	.application-window__controls {
-		--_window-control-dot-size: 14px;
-		--ui-button-height: 26px;
-		--ui-button-radius: 50%;
-		--ui-button-font-size: 11px;
-		--ui-button-text: #261a1e;
-		--ui-button-background: transparent;
+	.application-window__titlebar :deep(.window-titlebar-actions) {
+		position: relative;
+		/* 标签靠下贴合内容区，操作按钮对齐标题栏中线。 */
+		inset-block-start: calc(var(--_titlebar-tab-inset) / -2);
+		display: flex;
+		align-items: center;
+		align-self: center;
+		flex: none;
+		gap: 2px;
+	}
+	.application-window__titlebar :deep(.window-titlebar-actions > .ui-button) {
+		--ui-button-height: var(--_titlebar-action-size);
+		--ui-button-font-size: 12px;
+		--ui-button-radius: var(--ui-control-radius, 8px);
+		--ui-button-text: color-mix(in srgb, var(--ui-text) 76%, var(--ui-muted));
+		--ui-button-background: color-mix(in srgb, var(--ui-text) 7%, transparent);
 		--ui-button-background-image: none;
-		--ui-button-hover-background: transparent;
-		--ui-button-active-background: transparent;
+		--ui-button-hover-background: color-mix(
+			in srgb,
+			var(--_titlebar-action-accent, var(--ui-text)) 15%,
+			transparent
+		);
+		--ui-button-active-background: color-mix(
+			in srgb,
+			var(--_titlebar-action-accent, var(--ui-text)) 22%,
+			transparent
+		);
 		--ui-button-border: transparent;
 		--ui-button-hover-border: transparent;
 		--ui-button-shadow: none;
 		--ui-button-focus-shadow: none;
 		--ui-button-backdrop-filter: none;
-		display: flex;
-		align-items: center;
-		flex-shrink: 0;
+		--ui-button-disabled-background: transparent;
+		--ui-button-disabled-border: transparent;
+		--ui-button-disabled-backdrop-filter: none;
+		--ui-button-disabled-text: var(--ui-muted);
+		--ui-button-disabled-opacity: 0.55;
 	}
-	.application-window__controls > .ui-button {
-		isolation: isolate;
+	.application-window__titlebar :deep(.window-titlebar-actions > .ui-button--icon-only) {
+		--_titlebar-action-inset: calc((var(--ui-button-height) - var(--_titlebar-action-circle)) / 2);
+		--ui-button-font-size: var(--_titlebar-action-icon);
+		--ui-button-radius: 50%;
+		/* 透明边缘保留完整的点击区域。 */
+		border-width: var(--_titlebar-action-inset);
+		background-clip: padding-box;
+	}
+	.application-window__titlebar :deep(.window-titlebar-actions > .ui-button--icon-only svg) {
+		inline-size: var(--_titlebar-action-icon);
+		block-size: var(--_titlebar-action-icon);
+		stroke-width: 1.9;
 	}
 	.application-window__controls > .ui-button[data-tone='warning'] {
-		--_window-control-color: var(--ui-window-minimize-color, #f6bc42);
+		--_titlebar-action-accent: var(--ui-window-minimize-color, var(--ui-warning));
 	}
 	.application-window__controls > .ui-button[data-tone='success'] {
-		--_window-control-color: var(--ui-window-maximize-color, #37c764);
+		--_titlebar-action-accent: var(--ui-window-maximize-color, var(--ui-success));
 	}
 	.application-window__controls > .ui-button[data-tone='danger'] {
-		--_window-control-color: var(--ui-window-close-color, #f56861);
+		--_titlebar-action-accent: var(--ui-window-close-color, var(--ui-danger));
 	}
-	.application-window__controls > .ui-button::before {
-		position: absolute;
-		inset: 0;
-		z-index: -1;
-		box-sizing: border-box;
-		width: var(--_window-control-dot-size);
-		height: var(--_window-control-dot-size);
-		margin: auto;
-		border: 1px solid rgb(0 0 0 / 12%);
-		border-radius: 50%;
-		background: var(--_window-control-color);
-		pointer-events: none;
-		content: '';
+	.application-window__titlebar
+		:deep(.window-titlebar-actions > .ui-button:not(:disabled, [aria-disabled='true']):is(:hover, :focus-visible)) {
+		--ui-button-text: var(--_titlebar-action-accent, var(--ui-text));
 	}
-	.application-window__controls > .ui-button:not(:disabled):hover::before {
-		filter: brightness(1.07);
+	.application-window__titlebar :deep(.window-titlebar-actions > .ui-button[data-state='open']) {
+		--ui-button-background: color-mix(in srgb, var(--ui-primary) 17%, transparent);
+		--ui-button-hover-background: var(--ui-button-background);
+		--ui-button-active-background: var(--ui-button-background);
 	}
-	.application-window__controls > .ui-button:not(:disabled):active::before {
-		filter: brightness(0.85);
+	.application-window__titlebar :deep(.window-titlebar-actions > .ui-button[data-state='open']:not(:focus-visible)) {
+		outline: 1px solid color-mix(in srgb, var(--ui-primary) 45%, transparent);
+		outline-offset: -1px;
 	}
-	.application-window__controls > .ui-button :deep(svg) {
-		width: 1em;
-		height: 1em;
-	}
-	.application-window__controls > .ui-button:focus-visible {
+	.application-window__titlebar :deep(.window-titlebar-actions > .ui-button:focus-visible) {
 		outline-offset: -2px;
 	}
+	.application-window__titlebar
+		:deep(.window-titlebar-actions > .ui-button--icon-only:is(:focus-visible, [data-state='open'])) {
+		outline-offset: calc(-1 * var(--_titlebar-action-inset));
+	}
 	@media (pointer: coarse), (hover: none) {
-		.application-window__controls {
-			--_window-control-dot-size: 18px;
-			--ui-button-height: min(36px, calc(var(--_titlebar-height) - 6px));
-			--ui-button-font-size: 12px;
+		.application-window__titlebar {
+			--_titlebar-action-size: min(34px, calc(var(--_titlebar-height) - 4px));
 		}
 	}
 	@media (forced-colors: active) {
-		.application-window__controls > .ui-button::before {
-			display: none;
+		.application-window__titlebar :deep(.window-titlebar-actions > .ui-button--icon-only) {
+			--_titlebar-action-inset: 1px;
 		}
 	}
 	.application-window__body {
@@ -442,15 +526,13 @@
 		--_titlebar-height: var(--ui-compact-window-titlebar-height, 36px);
 		--_titlebar-safe-top: env(safe-area-inset-top);
 		--ui-button-height: min(34px, calc(var(--_titlebar-height) - 4px));
-		padding-top: env(safe-area-inset-top);
 		padding-left: max(14px, env(safe-area-inset-left));
 		padding-right: max(10px, env(safe-area-inset-right));
 	}
 	.is-compact .application-window__titlebar:has(.window-tabs) {
 		--_window-tab-close-height: min(28px, calc(var(--_titlebar-height) - 6px));
-		--_window-tab-join-height: 2px;
+		--_window-tab-top-inset: 3px;
 		gap: 3px;
-		padding-block-start: calc(1px + var(--_titlebar-safe-top));
 		padding-inline: max(3px, env(safe-area-inset-left)) max(3px, env(safe-area-inset-right));
 	}
 	.is-compact .application-window__body {

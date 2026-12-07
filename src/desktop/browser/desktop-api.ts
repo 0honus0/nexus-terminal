@@ -238,13 +238,18 @@ export class DesktopApi {
 		this.#set(profile, { ...layout, current: id, pages: [...layout.pages, { id, tiles: [] }] });
 	}
 
-	moveTile(profile: LayoutProfile, key: string, destination: string): boolean {
+	moveTile(
+		profile: LayoutProfile,
+		key: string,
+		destination: string,
+		preferred?: Pick<DesktopTile, 'x' | 'y'>,
+	): boolean {
 		const layout = this.get(profile);
 		const source = layout.pages.find((page) => page.tiles.some((tile) => tile.key === key));
 		const target = layout.pages.find((page) => page.id === destination);
 		const tile = source?.tiles.find((item) => item.key === key);
 		if (!tile || !target || source === target) return false;
-		const position = findDesktopPosition(target.tiles, tile, LayoutProfiles[profile].columns);
+		const position = findDesktopPosition(target.tiles, tile, LayoutProfiles[profile].columns, this.rows, preferred);
 		if (!position) {
 			this.#report('DESKTOP_PAGE_FULL', true);
 			return false;

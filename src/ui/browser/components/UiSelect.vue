@@ -123,8 +123,9 @@
 					data-ui="select-content"
 					:data-appearance="props.appearance"
 					:data-text-align="props.textAlign"
+					:data-match-trigger-width="props.matchTriggerWidth || undefined"
 					class="ui-select-content"
-					:style="{ minWidth: popupMinWidth }"
+					:style="{ minWidth: popupMinWidth, width: props.matchTriggerWidth ? popupMinWidth : undefined }"
 					position="popper"
 					:body-lock="false"
 					:disable-outside-pointer-events="false"
@@ -298,6 +299,9 @@
 	}
 	:global(.ui-select-content[data-appearance='filled'] .ui-select-option) {
 		padding-inline: 19px;
+	}
+	:global(.ui-select-content[data-appearance='filled'][data-match-trigger-width] .ui-select-option) {
+		padding-inline: 4px 20px;
 	}
 	:global(.ui-select-content[data-appearance='filled'] .ui-select-option[data-state='checked']) {
 		background: color-mix(in srgb, var(--ui-primary, #8b63d3) 10%, transparent);

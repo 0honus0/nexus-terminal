@@ -17,9 +17,11 @@
 		gap: 9px;
 		min-width: 0;
 	}
-	.ui-field label {
+	.ui-field > label {
+		font-family: var(--ui-font-family, inherit);
 		font-size: 13px;
-		font-weight: 450;
+		font-weight: 400;
+		line-height: 1.4;
 		color: var(--ui-text);
 	}
 	.ui-field p {

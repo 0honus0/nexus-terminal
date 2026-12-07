@@ -1,8 +1,21 @@
 <script setup lang="ts">
 	import { TabsRoot, TabsList, TabsTrigger, TabsContent } from 'reka-ui';
+	import { useTemplateRef, watch } from 'vue';
 	import type { UiTabsProps } from '../ui-component-types.js';
+	import { useUiMotion } from '../ui-motion-api.js';
 	defineProps<UiTabsProps>();
 	const model = defineModel<string>();
+	const panels = useTemplateRef<HTMLElement>('panels');
+	const { fadeIn } = useUiMotion();
+
+	watch(
+		model,
+		() => {
+			const active = panels.value?.querySelector<HTMLElement>(':scope > .ui-tabs__panel[data-state="active"]');
+			if (active) fadeIn(active);
+		},
+		{ flush: 'post' },
+	);
 </script>
 <template>
 	<TabsRoot v-model="model" :default-value="defaultValue" class="ui-tabs" data-ui="tabs">
@@ -16,7 +29,7 @@
 				><component :is="option.icon" v-if="option.icon" :size="16" />{{ option.label }}</TabsTrigger
 			>
 		</TabsList>
-		<div class="ui-tabs__panels" :data-stable="stableHeight || undefined">
+		<div ref="panels" class="ui-tabs__panels" :data-stable="stableHeight || undefined">
 			<TabsContent
 				v-for="option in options"
 				:key="option.value"

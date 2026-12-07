@@ -19,6 +19,52 @@ async function assertProblem(response: Response, status: number, code: string): 
 	assert.deepEqual(await response.json(), { type: 'about:blank', status, code });
 }
 
+test('HTTPS 代理转发内部来源时可读取资源并保留会话协议', async (t) => {
+	const protocols: string[] = [];
+	const http = new HttpApi({
+		port: 0,
+		trustLoopbackProxy: true,
+		services: {
+			log: { report() {} },
+			auth: {
+				async authenticate(request) {
+					protocols.push(request.protocol);
+					return true;
+				},
+			},
+		},
+	});
+	t.after(() => http.close());
+	const schema = z.strictObject({});
+	http.register([
+		{
+			method: 'get',
+			path: '/proxy-resource',
+			input: schema,
+			output: schema,
+
+			handler: () => ({}),
+		},
+	]);
+	await http.initialize(new AbortController().signal);
+	const url = `${http.origin}/api/proxy-resource`;
+	const headers = { Origin: http.origin, 'X-Forwarded-Proto': 'https', 'Sec-Fetch-Site': 'same-origin' };
+	const allowed = await fetch(url, { headers });
+	assert.equal(allowed.status, 200);
+	assert.deepEqual(await allowed.json(), {});
+	await assertProblem(
+		await fetch(url, { headers: { ...headers, Origin: 'https://other.example' } }),
+		403,
+		'HTTP_ORIGIN_DENIED',
+	);
+	await assertProblem(
+		await fetch(url, { headers: { ...headers, 'Sec-Fetch-Site': 'cross-site' } }),
+		403,
+		'HTTP_ORIGIN_DENIED',
+	);
+	assert.deepEqual(protocols, ['https']);
+});
+
 test('鉴权同步撤销路由时，关闭等待当前请求收尾', { timeout: 5000 }, async () => {
 	const scope = new PluginScope(() => {});
 	const entered = Promise.withResolvers<{ closing: Promise<void> }>();

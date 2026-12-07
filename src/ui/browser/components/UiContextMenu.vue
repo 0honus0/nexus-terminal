@@ -84,7 +84,7 @@
 					@interact-outside="overlay.interactOutside"
 					@pointerup.capture="(event: PointerEvent) => event.button !== 0 && event.preventDefault()"
 					@close-auto-focus="overlay.closeAutoFocus"
-					:side-offset="8"
+					:side-offset="5"
 					:collision-padding="12"
 				>
 					<template v-for="item in items" :key="item.id">
@@ -95,7 +95,8 @@
 							:disabled="item.disabled"
 							@select="select(item.id)"
 						>
-							<component :is="item.icon" v-if="item.icon" :size="16" /><span>{{ item.label }}</span>
+							<component :is="item.icon" v-if="item.icon" :size="16" aria-hidden="true" />
+							<span>{{ item.label }}</span>
 						</ContextMenuItem>
 					</template>
 				</ContextMenuContent></UiTransition

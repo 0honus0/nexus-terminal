@@ -435,16 +435,15 @@ export class HttpRouter {
 		try {
 			signal.throwIfAborted();
 			const origin = request.get('origin');
+			// 代理将同源请求转换为内部 HTTP 地址，转发协议用于会话等业务逻辑。
+			const validOrigin = origin === undefined || origin === `http://${request.get('host')}`;
 			const site = request.get('sec-fetch-site');
 			const crossSite =
 				site === 'cross-site' ||
 				(site === 'same-site' && request.method !== 'GET' && request.method !== 'HEAD');
 			const callback =
 				access === 'callback' && request.method === 'GET' && request.get('sec-fetch-mode') === 'navigate';
-			if (
-				!callback &&
-				(crossSite || (origin !== undefined && origin !== `${request.protocol}://${request.get('host')}`))
-			) {
+			if (!callback && (crossSite || !validOrigin)) {
 				sendHttpProblem(response, 'HTTP_ORIGIN_DENIED');
 				return;
 			}

@@ -46,7 +46,7 @@
 			<dl class="log-details" data-ui-selection="text">
 				<div>
 					<dt>{{ labels.event }}</dt>
-					<dd>{{ entry.code }}</dd>
+					<dd class="log-details__event">{{ entry.code }}</dd>
 				</div>
 				<div>
 					<dt>{{ labels.source }}</dt>
@@ -130,8 +130,7 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		color: var(--ui-muted);
-		font-size: 11px;
-		font-family: var(--ui-font-mono, ui-monospace, monospace);
+		font-size: 12px;
 	}
 	time {
 		flex: none;
@@ -179,6 +178,7 @@
 	.log-details > div {
 		display: grid;
 		grid-template-columns: 90px minmax(0, 1fr);
+		align-items: baseline;
 		gap: 10px;
 	}
 	dt {
@@ -187,12 +187,17 @@
 	dd {
 		margin: 0;
 		overflow-wrap: anywhere;
-		font-family: var(--ui-font-mono, ui-monospace, monospace);
+		font-size: 13px;
+	}
+	.log-details__event {
+		font-weight: 450;
 	}
 	pre {
 		margin: 0;
 		white-space: pre-wrap;
 		font: inherit;
+		font-family: var(--ui-font-mono, ui-monospace, monospace);
+		font-size: 12px;
 	}
 	@container (max-width: 480px) {
 		.log-details > div {

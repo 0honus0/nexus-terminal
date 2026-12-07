@@ -1,11 +1,16 @@
 <script setup lang="ts">
 	import type { WindowLauncher } from '../../window/browser/window-plugin-api.js';
-	import { ChevronLeft, ChevronRight, GalleryHorizontalEnd, MoveDiagonal2, Package, Plus, X } from '@lucide/vue';
-	import { useEventListener, useResizeObserver, useWindowSize } from '@vueuse/core';
+	import { ChevronLeft, ChevronRight, MoveDiagonal2, Package, Plus, X } from '@lucide/vue';
+	import { useEventListener, useResizeObserver, useTimeoutFn, useWindowSize } from '@vueuse/core';
 	import { PaginationList, PaginationListItem, PaginationRoot } from 'reka-ui';
 	import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, toValue, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { LayoutProfiles, LayoutProfileSchema, resolveLayoutProfile } from '../../layout/layout-api.js';
+	import {
+		LayoutProfiles,
+		LayoutProfileSchema,
+		resolveLayoutProfile,
+		type LayoutProfile,
+	} from '../../layout/layout-api.js';
 	import type { LogApi } from '../../log/browser/log-api.js';
 	import { PluginView } from '../../plugin/browser/plugin-view-api.js';
 	import {
@@ -15,14 +20,7 @@
 		type PluginContributionList,
 		type PluginIconAppearance,
 	} from '../../plugin/plugin-api.browser.js';
-	import {
-		UiButton,
-		UiContextMenu,
-		UiDialog,
-		UiDropdownMenu,
-		UiList,
-		UiListItem,
-	} from '../../ui/browser/ui-components-api.js';
+	import { UiButton, UiContextMenu, UiDialog, UiList, UiListItem } from '../../ui/browser/ui-components-api.js';
 	import { provideDismissLayers } from '../../ui/browser/ui-dismiss-layer-api.js';
 	import { useUiMotion } from '../../ui/browser/ui-motion-api.js';
 	import {
@@ -87,8 +85,20 @@
 	const adding = ref(false);
 	const gridFrame = ref<HTMLElement>();
 	const pagination = ref<HTMLElement>();
-	const draggingTile = shallowRef<{ source: DesktopPage; key: string }>();
+	type DragPoint = Pick<MouseEvent, 'clientX' | 'clientY'>;
+	const draggingTile = shallowRef<{
+		source: string;
+		profile: LayoutProfile;
+		key: string;
+		offsetX: number;
+		offsetY: number;
+	}>();
+	const dragPageId = ref<string>();
 	const dropPageId = ref<string>();
+	let dragPoint: DragPoint | undefined;
+	let dragCancelled = false;
+	let nextDragPageId: string | undefined;
+	const { start: scheduleDragTurn, stop: stopDragTurn } = useTimeoutFn(advanceDragPage, 520, { immediate: false });
 	const frameSize = ref({ width: 0, height: 0 });
 	const activeSlice = ref(0);
 	onMounted(() => {
@@ -191,32 +201,33 @@
 			: paginateDesktopPages(pages.value, profileConfig.value.columns, gridMetrics.value.visibleRows),
 	);
 	const currentDisplay = computed(() => {
-		const matches = displayPages.value.filter((item) => item.pageId === page.value.id);
+		const matches = displayPages.value.filter((item) => item.pageId === (dragPageId.value ?? page.value.id));
 		return matches[Math.min(activeSlice.value, Math.max(0, matches.length - 1))] ?? displayPages.value[0]!;
 	});
 	const currentDisplayIndex = computed(() => Math.max(0, displayPages.value.indexOf(currentDisplay.value)));
 	const displayKey = computed(() => `${profile.value}:${currentDisplay.value.key}`);
+	const renderedPages = computed(() => {
+		const current = currentDisplay.value;
+		// GridStack keeps the drag and touch listeners on the original card until release.
+		const dragSource = displayPages.value.find(({ pageId }) => pageId === draggingTile.value?.source);
+		return dragSource && dragSource.key !== current.key ? [dragSource, current] : [current];
+	});
 	const preloads = useDesktopPreload(
 		() => applications.value,
 		() => [...desktop.pins.value, ...currentDisplay.value.page.tiles.map(({ key }) => key)],
 	);
 	const numberedPages = computed(() => profile.value !== 'compact' || editing.value);
-	const pageDestinations = computed(() =>
-		pages.value.flatMap(({ id }, index) =>
-			id === page.value.id ? [] : [{ id, label: t('desktop.pageNumber', { page: index + 1 }) }],
-		),
-	);
 	let turningPageId: string | undefined;
 	let pageTurn: { from: string; to: string; direction: number } | undefined;
 	let finishPageExit: (() => void) | undefined;
 	useDesktopNavigation(gridFrame, () => editing.value || !!windows.active.value, stepPage);
-	useEventListener(
-		() => (draggingTile.value ? document : undefined),
-		'mousemove',
-		(event: MouseEvent) => (dropPageId.value = pageAt(event)),
-		{ capture: true, passive: true },
-	);
-	useEventListener(document, 'touchcancel', clearDrag, { capture: true });
+	useEventListener(() => (draggingTile.value ? document : undefined), 'mousemove', updateDrag, {
+		capture: true,
+		passive: true,
+	});
+	useEventListener(document, 'touchcancel', cancelDrag, { capture: true });
+	useEventListener(document, 'keydown', (event) => event.key === 'Escape' && cancelDrag(), { capture: true });
+	useEventListener(window, 'blur', cancelDrag);
 	watch([profile, editing], () => {
 		activeSlice.value = 0;
 		clearDrag();
@@ -334,16 +345,72 @@
 	}
 
 	function clearDrag(): void {
+		stopDragTurn();
 		draggingTile.value = undefined;
+		dragPageId.value = undefined;
+		dropPageId.value = undefined;
+		dragPoint = undefined;
+		nextDragPageId = undefined;
+		dragCancelled = false;
+	}
+
+	function cancelDrag(): void {
+		if (!draggingTile.value) return;
+		dragCancelled = true;
+		stopDragTurn();
+		dragPageId.value = undefined;
 		dropPageId.value = undefined;
 	}
 
-	function trackDrag(source: DesktopPage, key?: string): void {
-		if (key && editing.value && source === page.value) draggingTile.value = { source, key };
-		else if (draggingTile.value?.source === source) clearDrag();
+	function trackDrag(source: DesktopPage, start?: { tile: HTMLElement; point: DragPoint }): void {
+		if (!start) {
+			if (draggingTile.value?.source === source.id) clearDrag();
+			return;
+		}
+		const { tile, point } = start;
+		const key = tile.dataset.tile;
+		if (!editing.value || source !== page.value || !key) return;
+		clearDrag();
+		const { left, top } = tile.getBoundingClientRect();
+		draggingTile.value = {
+			source: source.id,
+			profile: profile.value,
+			key,
+			offsetX: point.clientX - left,
+			offsetY: point.clientY - top,
+		};
+		updateDrag(point);
 	}
 
-	function pageAt({ clientX, clientY }: Pick<MouseEvent, 'clientX' | 'clientY'>): string | undefined {
+	function edgePage({ clientX, clientY }: DragPoint): string | undefined {
+		const rect = gridFrame.value?.getBoundingClientRect();
+		if (!rect || clientY < rect.top || clientY > rect.bottom) return;
+		const edge = Math.min(36, rect.width / 6);
+		const index = currentDisplayIndex.value;
+		if (clientX <= rect.left + edge) return displayPages.value[index - 1]?.pageId;
+		if (clientX >= rect.right - edge) return displayPages.value[index + 1]?.pageId;
+	}
+
+	function updateDrag(point: DragPoint): void {
+		if (!draggingTile.value || dragCancelled) return;
+		dragPoint = point;
+		dropPageId.value = pageAt(point);
+		const destination = dropPageId.value ? undefined : edgePage(point);
+		if (destination === nextDragPageId) return;
+		stopDragTurn();
+		nextDragPageId = destination;
+		if (destination) scheduleDragTurn();
+	}
+
+	function advanceDragPage(): void {
+		const destination = nextDragPageId;
+		nextDragPageId = undefined;
+		if (!dragPoint || !draggingTile.value || dragCancelled) return;
+		if (destination && destination === edgePage(dragPoint)) dragPageId.value = destination;
+		updateDrag(dragPoint);
+	}
+
+	function pageAt({ clientX, clientY }: DragPoint): string | undefined {
 		for (const button of pagination.value?.querySelectorAll<HTMLElement>('[data-page-drop]') ?? []) {
 			const { left, right, top, bottom } = button.getBoundingClientRect();
 			if (clientX >= left && clientX <= right && clientY >= top && clientY <= bottom)
@@ -351,16 +418,55 @@
 		}
 	}
 
-	function dropOnPage(source: DesktopPage, key: string, point: Pick<MouseEvent, 'clientX' | 'clientY'>): boolean {
+	function activeGrid(): HTMLElement | undefined {
+		return Array.from(gridFrame.value?.children ?? []).find(
+			(element): element is HTMLElement =>
+				element instanceof HTMLElement && element.dataset.pageKey === displayKey.value,
+		);
+	}
+
+	function dropOnPage(source: DesktopPage, key: string, point: DragPoint): boolean {
 		const drag = draggingTile.value;
-		if (!editing.value || drag?.source !== source || drag.key !== key || source !== page.value) return false;
-		const destination = pageAt(point);
-		if (!destination) return false;
-		if (desktop.moveTile(profile.value, key, destination)) {
-			const target = displayPages.value.find(({ pageId }) => pageId === destination);
-			if (target) turnDisplay(target);
+		if (!editing.value || drag?.source !== source.id || drag.key !== key) return false;
+		if (dragCancelled || drag.profile !== profile.value) return true;
+		const pager = pageAt(point);
+		const destination = pager ?? dragPageId.value;
+		if (!destination || destination === source.id) return false;
+		if (!source.tiles.some((tile) => tile.key === key)) return true;
+		if (pager) moveTileToPage(key, destination);
+		else {
+			const frame = gridFrame.value?.getBoundingClientRect();
+			if (!frame || point.clientY < frame.top || point.clientY > frame.bottom) return true;
+			const cellWidth = (frame.width + gridMargin.value * 2) / profileConfig.value.columns;
+			moveTileToPage(key, destination, {
+				x: Math.round((point.clientX - drag.offsetX - frame.left + gridMargin.value) / cellWidth),
+				y: Math.round(
+					(point.clientY - drag.offsetY - frame.top + (activeGrid()?.scrollTop ?? 0)) / gridCellHeight.value,
+				),
+			});
 		}
 		return true;
+	}
+
+	function moveTileToPage(key: string, destination: string, preferred?: Pick<DesktopTile, 'x' | 'y'>): boolean {
+		if (!desktop.moveTile(profile.value, key, destination, preferred)) return false;
+		const target = displayPages.value.find(({ pageId }) => pageId === destination);
+		if (target?.key === currentDisplay.value.key) desktop.selectPage(profile.value, destination);
+		else if (target) turnDisplay(target);
+		return true;
+	}
+
+	function moveByKeyboard(event: KeyboardEvent, tile: DesktopTile, nudge: (event: KeyboardEvent) => void): void {
+		if (event.key !== 'PageUp' && event.key !== 'PageDown') return nudge(event);
+		if (!editing.value || pages.value.length < 2 || draggingTile.value) return;
+		event.preventDefault();
+		const target = displayPages.value[currentDisplayIndex.value + (event.key === 'PageUp' ? -1 : 1)];
+		if (!target || !moveTileToPage(tile.key, target.pageId, tile)) return;
+		void nextTick(() => {
+			activeGrid()
+				?.querySelector<HTMLElement>(`[data-tile="${CSS.escape(tile.key)}"] .desktop-tile__move`)
+				?.focus();
+		});
 	}
 
 	function turnDisplay(
@@ -431,12 +537,15 @@
 				:data-dragging="draggingTile ? '' : undefined"
 				:data-editing-overflow="editingOverflows ? '' : undefined"
 			>
-				<Transition :css="false" @enter="enterPage" @leave="leavePage">
+				<TransitionGroup :css="false" @enter="enterPage" @leave="leavePage">
 					<DesktopGrid
-						:key="displayKey"
+						v-for="display in renderedPages"
+						:key="`${profile}:${display.key}`"
 						class="desktop-grid-page"
-						:data-page-key="displayKey"
-						:page="currentDisplay.page"
+						:data-page-key="`${profile}:${display.key}`"
+						:data-drag-source="display.key !== currentDisplay.key ? '' : undefined"
+						:aria-hidden="display.key !== currentDisplay.key || undefined"
+						:page="display.page"
 						:columns="profileConfig.columns"
 						:rows="editing ? desktop.rows : gridMetrics.visibleRows"
 						:cell-height="gridCellHeight"
@@ -533,43 +642,27 @@
 									class="desktop-tile__move"
 									type="button"
 									:aria-label="t('desktop.move', { title: tileLabel(tile) })"
+									:aria-keyshortcuts="pages.length > 1 ? 'PageUp PageDown' : undefined"
 									:data-ui-tooltip="t('desktop.move', { title: tileLabel(tile) })"
-									@keydown="nudge"
+									@keydown="(event) => moveByKeyboard(event, tile, nudge)"
 								/>
 								<span v-show="editing" class="desktop-tile__resize" aria-hidden="true">
 									<MoveDiagonal2 :size="18" />
 								</span>
-								<template v-if="editing">
-									<UiDropdownMenu
-										v-if="pageDestinations.length"
-										:items="pageDestinations"
-										align="start"
-										@select="(destination) => desktop.moveTile(profile, tile.key, destination)"
-									>
-										<button
-											class="desktop-tile__page"
-											type="button"
-											:aria-label="t('desktop.moveToPage', { title: tileLabel(tile) })"
-											:data-ui-tooltip="t('desktop.moveToPage', { title: tileLabel(tile) })"
-										>
-											<GalleryHorizontalEnd :size="16" aria-hidden="true" />
-										</button>
-									</UiDropdownMenu>
-									<button
-										v-if="!launchers.has(tile.key)"
-										class="desktop-tile__remove"
-										type="button"
-										:aria-label="t('desktop.removeTile', { title: tileLabel(tile) })"
-										:data-ui-tooltip="t('desktop.removeTile', { title: tileLabel(tile) })"
-										@click="desktop.remove(profile, tile.key)"
-									>
-										<X :size="16" />
-									</button>
-								</template>
+								<button
+									v-if="editing && !launchers.has(tile.key)"
+									class="desktop-tile__remove"
+									type="button"
+									:aria-label="t('desktop.removeTile', { title: tileLabel(tile) })"
+									:data-ui-tooltip="t('desktop.removeTile', { title: tileLabel(tile) })"
+									@click="desktop.remove(profile, tile.key)"
+								>
+									<X :size="16" />
+								</button>
 							</div>
 						</template>
 					</DesktopGrid>
-				</Transition>
+				</TransitionGroup>
 			</div>
 			<footer ref="pagination" class="desktop-pagination" data-ui-selection="none">
 				<PaginationRoot
@@ -761,6 +854,14 @@
 		overflow-x: hidden;
 		overflow-y: auto;
 	}
+	.desktop-grid-frame > .desktop-grid-page[data-drag-source] {
+		z-index: 1;
+		visibility: hidden;
+		pointer-events: none;
+	}
+	.desktop-grid-page[data-drag-source] :deep(.ui-draggable-dragging) {
+		visibility: visible;
+	}
 	.desktop-tile {
 		position: relative;
 		flex: 1;
@@ -798,8 +899,7 @@
 		pointer-events: none;
 	}
 	.desktop-tile__move,
-	.desktop-tile__remove,
-	.desktop-tile__page {
+	.desktop-tile__remove {
 		position: absolute;
 		z-index: 2;
 		top: 7px;
@@ -834,12 +934,6 @@
 		right: 7px;
 		cursor: pointer;
 		color: var(--ui-danger);
-	}
-	.desktop-tile__page {
-		top: auto;
-		bottom: 7px;
-		left: 7px;
-		cursor: pointer;
 	}
 	.desktop-tile.is-editing {
 		outline: 1px dashed color-mix(in srgb, var(--ui-primary) 45%, transparent);

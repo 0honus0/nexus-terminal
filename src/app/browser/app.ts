@@ -38,9 +38,23 @@ export class App {
 		sync: (targets) => this.#plugins.sync(targets),
 
 		loadEntry: async (href, signal) => {
-			await this.#prepareImports();
-			signal.throwIfAborted();
-			return import(/* @vite-ignore */ href);
+			const retryDelays = [300, 1200];
+			for (let attempt = 0; ; attempt++) {
+				try {
+					await this.#prepareImports();
+					signal.throwIfAborted();
+					return await import(/* @vite-ignore */ href);
+				} catch (cause) {
+					signal.throwIfAborted();
+					const delay = retryDelays[attempt];
+					if (!(cause instanceof TypeError) || delay === undefined) throw cause;
+					const waiting = AbortSignal.any([signal, AbortSignal.timeout(delay)]);
+					await new Promise<void>((resolve) =>
+						waiting.addEventListener('abort', () => resolve(), { once: true }),
+					);
+					signal.throwIfAborted();
+				}
+			}
 		},
 	});
 	#imports: Promise<void> | undefined;
@@ -98,7 +112,10 @@ export class App {
 				},
 				{ immediate: true, flush: 'sync' },
 			);
-			this.#lifecycle.onResume(() => this.#checkSession());
+			this.#lifecycle.onResume(() => {
+				if (!this.#recoveringState) this.#state.value?.open();
+				return this.#checkSession();
+			});
 		}
 		return this.#checkSession();
 	}

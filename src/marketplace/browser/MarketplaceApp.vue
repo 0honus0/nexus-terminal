@@ -1,6 +1,16 @@
 <script setup lang="ts">
 	import { AppWindow, Blocks, CircleHelp, Database, Package, Puzzle, RotateCw, Search, Trash2 } from '@lucide/vue';
-	import { computed, nextTick, onScopeDispose, ref, shallowRef, useId, watch, type Component } from 'vue';
+	import {
+		computed,
+		nextTick,
+		onScopeDispose,
+		ref,
+		shallowRef,
+		useId,
+		useTemplateRef,
+		watch,
+		type Component,
+	} from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import type { LogApi } from '../../log/browser/log-api.js';
 	import type { z } from 'zod';
@@ -31,6 +41,7 @@
 		UiToolbar,
 		UiSwitch,
 	} from '../../ui/browser/ui-components-api.js';
+	import { useUiMotion } from '../../ui/browser/ui-motion-api.js';
 
 	import MarketplaceActionDialog from './MarketplaceActionDialog.vue';
 	import MarketplaceDependencyResult from './MarketplaceDependencyResult.vue';
@@ -98,6 +109,8 @@
 	}>();
 	const { t, n, locale } = useI18n({ useScope: 'global' });
 	const root = ref<HTMLElement>();
+	const content = useTemplateRef<HTMLElement>('content');
+	const { fadeIn } = useUiMotion();
 	const { catalog, repositories } = api;
 	const catalogById = computed(() => new Map(catalog.value?.map((plugin) => [plugin.id, plugin])));
 	const installedById = computed(() => new Map(installed?.map((plugin) => [plugin.pluginId, plugin])));
@@ -844,6 +857,14 @@
 		if (managing.value) refreshManagement();
 		root.value?.closest('.application-window__body')?.scrollTo(0, 0);
 	}
+
+	watch(
+		managing,
+		() => {
+			if (content.value && !minimized) fadeIn(content.value);
+		},
+		{ flush: 'post' },
+	);
 </script>
 
 <template>
@@ -891,7 +912,7 @@
 				</template>
 			</UiInput>
 		</UiToolbar>
-		<div class="marketplace-content">
+		<div ref="content" class="marketplace-content">
 			<MarketplaceDiscover
 				v-if="!managing"
 				:plugins="catalog"
@@ -918,7 +939,7 @@
 							collapsible
 						>
 							<template #badge>
-								<span class="marketplace-installed-count">{{ n(group.items.length) }}</span>
+								<span class="ui-count">{{ n(group.items.length) }}</span>
 							</template>
 							<ul class="marketplace-installed-cards">
 								<MarketplaceInstalledCard
@@ -952,7 +973,7 @@
 						collapsible
 					>
 						<template #badge>
-							<span class="marketplace-installed-count">{{ n(builtinResults.length) }}</span>
+							<span class="ui-count">{{ n(builtinResults.length) }}</span>
 						</template>
 						<ul class="marketplace-installed-cards">
 							<MarketplaceInstalledCard
@@ -1455,18 +1476,6 @@
 	}
 	.marketplace-installed-group :deep(.ui-section__trigger:hover) {
 		background: transparent;
-	}
-	.marketplace-installed-count {
-		box-sizing: border-box;
-		min-inline-size: 26px;
-		padding: 3px 7px;
-		border-radius: 6px;
-		font-size: 12px;
-		font-weight: 600;
-		font-variant-numeric: tabular-nums;
-		color: var(--ui-muted);
-		background: color-mix(in srgb, var(--ui-text) 6%, transparent);
-		text-align: center;
 	}
 	.marketplace-installed-cards {
 		display: grid;

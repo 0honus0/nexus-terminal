@@ -79,7 +79,6 @@
 				<UiButton
 					class="installed-card__action installed-card__manage"
 					appearance="soft"
-					tone="primary"
 					density="compact"
 					:aria-label="t('marketplace.manageBuiltin', { name })"
 					@click="$emit('manage')"
@@ -90,7 +89,6 @@
 					v-if="openable || recovery"
 					class="installed-card__action"
 					appearance="soft"
-					tone="primary"
 					density="compact"
 					:loading="recovery?.pending"
 					loading-focusable
@@ -112,12 +110,11 @@
 	}
 	.installed-card {
 		--_action-height: 32px;
-		--_card-accent: light-dark(#626266, #b3b3b9);
-		--_card-surface: light-dark(#f1f1f1, #29292d);
-		--_card-tint: var(--_card-surface);
-		--_card-border: light-dark(#d6d6d9, #47474c);
-		--_card-title: light-dark(#262628, #ededf0);
-		--_card-summary: light-dark(#5e5e62, #b8b8be);
+		--_card-accent: light-dark(#626772, #b3b8c1);
+		--_card-surface: light-dark(#fafafb, #292a2e);
+		--_card-border: light-dark(#d8dae0, #44464d);
+		--_card-title: light-dark(#25262b, #eceef1);
+		--_card-summary: light-dark(#575a62, #b4b7c0);
 		position: relative;
 		isolation: isolate;
 		display: grid;
@@ -129,24 +126,19 @@
 		padding: 8px 11px;
 		border: 1px solid var(--_card-border);
 		border-radius: var(--marketplace-card-radius);
-		background: linear-gradient(
-			130deg,
-			color-mix(in srgb, var(--_card-tint) 24%, var(--_card-surface)),
-			color-mix(in srgb, var(--_card-tint) 11%, var(--_card-surface)) 55%,
-			var(--_card-surface)
-		);
+		background: var(--_card-surface);
 		color: var(--_card-title);
 		overflow: clip;
 	}
 	.installed-card[data-tone='success'] {
-		--_card-accent: var(--ui-primary);
-		--_card-surface: light-dark(#f5effa, #2b2436);
-		--_card-tint: var(--ui-primary);
+		--_card-accent: var(--ui-app-violet);
+		--_card-surface: light-dark(#f5f0fa, #302a3a);
+		--_card-border: light-dark(#ddcfea, #4d405e);
 	}
 	.installed-card[data-tone='warning'] {
 		--_card-accent: var(--ui-warning);
-		--_card-surface: light-dark(#fbf5e7, #2f2820);
-		--_card-tint: light-dark(#efb32e, #d5a65a);
+		--_card-surface: light-dark(#faf5e6, #332d23);
+		--_card-border: light-dark(#e6d8b7, #554832);
 	}
 	.installed-card[data-status='disabled'] {
 		--_card-surface: light-dark(#e9e9e9, #232326);
@@ -240,7 +232,7 @@
 	.installed-card__update {
 		--ui-button-height: 24px;
 		--ui-button-radius: 999px;
-		--ui-button-text: var(--_card-title);
+		--ui-button-text: var(--ui-primary);
 		--ui-button-shadow: none;
 		--ui-button-disabled-background: transparent;
 		--ui-button-disabled-border: transparent;
@@ -259,15 +251,23 @@
 		--ui-button-padding-inline: 8px;
 		--ui-button-font-size: 12px;
 		--ui-button-font-weight: 650;
-		--ui-button-text: light-dark(#171717, var(--ui-text));
-		--ui-button-border: color-mix(in srgb, var(--_card-accent) 16%, var(--_card-border));
-		--ui-button-hover-border: color-mix(in srgb, var(--_card-accent) 35%, var(--_card-border));
-		--ui-button-background: color-mix(in srgb, var(--ui-surface) 60%, transparent);
-		--ui-button-hover-background: color-mix(in srgb, var(--_card-tint) 12%, var(--ui-surface));
-		--ui-button-active-background: color-mix(in srgb, var(--_card-tint) 19%, var(--ui-surface));
+		--ui-button-text: var(--_card-title);
+		--ui-button-border: var(--_card-border);
+		--ui-button-hover-border: color-mix(in srgb, var(--_card-accent) 32%, var(--_card-border));
+		--ui-button-background: color-mix(in srgb, var(--_card-title) 5%, transparent);
+		--ui-button-hover-background: color-mix(in srgb, var(--_card-title) 9%, transparent);
+		--ui-button-active-background: color-mix(in srgb, var(--_card-title) 13%, transparent);
 		--ui-button-background-image: none;
 		--ui-button-shadow: none;
 		--ui-button-backdrop-filter: none;
+	}
+	.installed-card__manage {
+		--ui-button-background: transparent;
+		--ui-button-text: var(--_card-summary);
+		--ui-button-font-weight: 600;
+	}
+	.installed-card[data-tone='warning'] .installed-card__action:not(.installed-card__manage) {
+		--ui-button-text: var(--_card-accent);
 	}
 	@media (any-pointer: coarse) {
 		.installed-card {

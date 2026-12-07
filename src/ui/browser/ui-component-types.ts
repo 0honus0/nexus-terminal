@@ -7,6 +7,7 @@ export interface UiToastItem {
 	readonly id: string | number;
 	readonly message: string;
 	readonly tone: 'info' | 'success' | 'warning' | 'error';
+	readonly actionLabel?: string;
 }
 
 export interface UiToastStackProps {
@@ -75,6 +76,8 @@ export interface UiSelectProps {
 	textAlign?: 'start' | 'center';
 	/** 弹层比选择框宽时默认向两侧等量展开；start / end 按阅读方向与边缘对齐。 */
 	contentAlign?: 'start' | 'center' | 'end';
+	/** 弹层宽度与触发器宽度一致。 */
+	matchTriggerWidth?: boolean;
 }
 
 export type UiDialogSize = 'sm' | 'md' | 'lg' | 'xl' | 'fullscreen';

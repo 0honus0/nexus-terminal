@@ -234,7 +234,6 @@ export const appMessages = {
 			addPage: 'Add page',
 			removePage: 'Remove page {page}',
 			pageStatus: 'Page {page} of {total}',
-			moveToPage: 'Move {title} to page',
 			move: 'Move {title}',
 			removeTile: 'Remove {title}',
 			resize: 'Resize {title}',
@@ -327,6 +326,7 @@ export const appMessages = {
 		toast: {
 			label: 'Notifications',
 			close: 'Dismiss',
+			retry: 'Retry',
 			expand: 'Show more',
 			collapse: 'Show less',
 			position: '{position} of {total}',
@@ -565,7 +565,6 @@ export const appMessages = {
 			addPage: '添加页面',
 			removePage: '删除第 {page} 页',
 			pageStatus: '第 {page} 页，共 {total} 页',
-			moveToPage: '将{title}移到页面',
 			move: '移动{title}',
 			removeTile: '移除{title}',
 			resize: '调整{title}大小',
@@ -656,6 +655,7 @@ export const appMessages = {
 		toast: {
 			label: '通知',
 			close: '关闭通知',
+			retry: '重试',
 			expand: '展开',
 			collapse: '收起',
 			position: '第 {position} 条，共 {total} 条',

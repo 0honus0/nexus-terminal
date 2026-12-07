@@ -4,19 +4,24 @@
 	import { useI18n } from 'vue-i18n';
 	import { computed, nextTick, onScopeDispose, ref, watch } from 'vue';
 	import { UiButton, UiContextMenu, UiDropdownMenu } from '../../ui/browser/ui-components-api.js';
+	import { useUiMotion } from '../../ui/browser/ui-motion-api.js';
 	import type { WindowChrome } from './window-chrome.js';
 
 	const { chrome, title } = defineProps<{ chrome: WindowChrome; title: string }>();
 	const { t } = useI18n({ useScope: 'global' });
+	const { fadeIn } = useUiMotion();
 	const tabs = computed(() => chrome.tabs.value);
 	const tabsList = ref<{ $el?: HTMLElement }>();
 
 	watch(
 		() => [chrome.tabs.value?.activeId, chrome.tabs.value?.items.length] as const,
-		async () => {
+		async ([activeId], [previousId]) => {
 			await nextTick();
+			if (activeId !== tabs.value?.activeId) return;
 			const activeTab = tabsList.value?.$el?.querySelector<HTMLElement>(".window-tab:has([data-state='active'])");
 			activeTab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+			const label = activeTab?.querySelector<HTMLElement>('.window-tab__label');
+			if (label && previousId !== undefined && activeId !== previousId) fadeIn(label);
 		},
 	);
 
@@ -170,7 +175,7 @@
 		/></UiButton>
 	</TabsRoot>
 	<slot v-else />
-	<div v-if="chrome.actions.value.length" class="window-actions">
+	<div v-if="chrome.actions.value.length" class="window-actions window-titlebar-actions">
 		<template v-for="{ registration, action, key, busy } in chrome.actions.value" :key="key">
 			<UiDropdownMenu
 				v-if="action.items"
@@ -187,7 +192,7 @@
 					:disabled="action.disabled || busy"
 				>
 					<span v-if="action.icon" class="window-actions__icon" aria-hidden="true">
-						<component :is="action.icon" :size="16" />
+						<component :is="action.icon" :size="13" />
 					</span>
 					<template v-else>{{ action.label }}</template>
 				</UiButton>
@@ -198,12 +203,14 @@
 				density="compact"
 				:icon-only="!!action.icon"
 				:aria-label="action.label"
-				:title="action.label"
+				:title="action.tooltip?.text ?? action.label"
+				:data-ui-tooltip-toggle="action.tooltip ? '' : undefined"
 				:disabled="action.disabled || busy"
-				@click="chrome.action(registration, action.id)"
+				@ui-tooltip-open-change="action.tooltip?.onOpenChange?.(($event as CustomEvent<boolean>).detail)"
+				@click="!action.tooltip && chrome.action(registration, action.id)"
 			>
 				<span v-if="action.icon" class="window-actions__icon" aria-hidden="true">
-					<component :is="action.icon" :size="16" />
+					<component :is="action.icon" :size="13" />
 				</span>
 				<template v-else>{{ action.label }}</template>
 			</UiButton>
@@ -225,15 +232,18 @@
 		--_tab-add-space: calc(var(--ui-button-height) + 2px);
 	}
 	.window-tabs__list {
-		--_tab-curve-size: 10px;
+		--_tab-top-radius: 10px;
+		--_tab-bottom-radius: 8px;
+		--_tab-gap: 5px;
+		--_tab-hover-inset: 0px;
 		display: flex;
 		align-items: stretch;
-		gap: 5px;
+		gap: var(--_tab-gap);
 		min-width: 0;
 		flex-wrap: nowrap;
 		overflow: auto hidden;
-		padding-inline: var(--_tab-curve-size);
-		scroll-padding-inline: var(--_tab-curve-size);
+		padding-inline: var(--_tab-bottom-radius);
+		scroll-padding-inline: var(--_tab-bottom-radius);
 		scrollbar-width: none;
 		overscroll-behavior-x: contain;
 		touch-action: none;
@@ -246,20 +256,52 @@
 
 	.window-tab {
 		position: relative;
+		isolation: isolate;
 		display: flex;
 		align-items: center;
 		flex: none;
-		max-width: clamp(76px, calc(100cqi - var(--_tab-add-space) - 2 * var(--_tab-curve-size)), 210px);
-		border-radius: 9px;
-		background: color-mix(in srgb, var(--_window-tab-surface) 45%, transparent);
-		color: var(--ui-muted);
-		transition:
-			background var(--ui-motion-duration, 150ms) ease,
-			color var(--ui-motion-duration, 150ms) ease;
+		max-width: clamp(76px, calc(100cqi - var(--_tab-add-space) - 2 * var(--_tab-bottom-radius)), 210px);
+		color: color-mix(in srgb, var(--ui-text) 25%, var(--ui-muted));
+		transition: color var(--ui-motion-duration, 150ms) ease;
 	}
-	.window-tab:not(:has([data-state='active'])):hover {
-		background: color-mix(in srgb, var(--_window-tab-surface) 72%, transparent);
-		color: var(--ui-text);
+	.window-tab:has([data-state='inactive']) + .window-tab:has([data-state='inactive'])::before {
+		position: absolute;
+		inset-block: 0;
+		inset-inline-start: calc((var(--_tab-gap) + 1px) / -2);
+		inline-size: 1px;
+		block-size: min(16px, 50%);
+		margin-block: auto;
+		border-radius: 1px;
+		background: color-mix(in srgb, var(--ui-text) 24%, transparent);
+		pointer-events: none;
+		content: '';
+		transition: opacity var(--ui-motion-duration, 150ms) ease;
+	}
+	@media (hover: hover) {
+		.window-tabs__list {
+			--_tab-hover-inset: clamp(3px, calc(var(--_titlebar-height) - 30px), 6px);
+		}
+		.window-tab:has([data-state='inactive'])::after {
+			position: absolute;
+			inset: 0 0 var(--_tab-hover-inset);
+			z-index: -1;
+			border-radius: var(--_tab-top-radius);
+			background: color-mix(in srgb, var(--ui-text) 10%, transparent);
+			pointer-events: none;
+			opacity: 0;
+			content: '';
+			transition: opacity var(--ui-motion-duration, 150ms) ease;
+		}
+		.window-tab:has([data-state='inactive']):hover {
+			color: var(--ui-text);
+		}
+		.window-tab:has([data-state='inactive']):hover::after {
+			opacity: 1;
+		}
+		.window-tab:has([data-state='inactive']):hover::before,
+		.window-tab:hover + .window-tab:has([data-state='inactive'])::before {
+			opacity: 0;
+		}
 	}
 	.window-tab[data-tone='success'] {
 		--_tab-tone: var(--ui-success);
@@ -276,18 +318,12 @@
 	.window-tab[data-tone='neutral'] {
 		--_tab-tone: var(--ui-muted);
 	}
-	.window-tab[data-tone='warning']:not(:has([data-state='active'])),
-	.window-tab[data-tone='danger']:not(:has([data-state='active'])) {
-		background: color-mix(in srgb, var(--_tab-tone) 12%, transparent);
+	.window-tab:is([data-tone='warning'], [data-tone='danger']) {
 		color: var(--ui-text);
-	}
-	.window-tab[data-tone='warning']:not(:has([data-state='active'])):hover,
-	.window-tab[data-tone='danger']:not(:has([data-state='active'])):hover {
-		background: color-mix(in srgb, var(--_tab-tone) 18%, transparent);
 	}
 	.window-tab:has([data-state='active']) {
 		z-index: 1;
-		border-radius: 9px 9px 0 0;
+		border-radius: var(--_tab-top-radius) var(--_tab-top-radius) 0 0;
 		background: var(--_window-tab-surface);
 		color: var(--ui-text);
 	}
@@ -295,8 +331,8 @@
 	.window-tab:has([data-state='active'])::after {
 		position: absolute;
 		bottom: 0;
-		width: calc(var(--_tab-curve-size) + 1px);
-		height: var(--_tab-curve-size);
+		width: calc(var(--_tab-bottom-radius) + 1px);
+		height: var(--_tab-bottom-radius);
 		pointer-events: none;
 		content: '';
 	}
@@ -304,16 +340,16 @@
 		right: calc(100% - 1px);
 		background: radial-gradient(
 			circle at top left,
-			transparent calc(var(--_tab-curve-size) - 0.5px),
-			var(--_window-tab-surface) var(--_tab-curve-size)
+			transparent calc(var(--_tab-bottom-radius) - 0.5px),
+			var(--_window-tab-surface) var(--_tab-bottom-radius)
 		);
 	}
 	.window-tab:has([data-state='active'])::after {
 		left: calc(100% - 1px);
 		background: radial-gradient(
 			circle at top right,
-			transparent calc(var(--_tab-curve-size) - 0.5px),
-			var(--_window-tab-surface) var(--_tab-curve-size)
+			transparent calc(var(--_tab-bottom-radius) - 0.5px),
+			var(--_window-tab-surface) var(--_tab-bottom-radius)
 		);
 	}
 	.window-tab[data-tone='warning']:has([data-state='active']),
@@ -329,7 +365,8 @@
 		flex: none;
 		transition: box-shadow var(--ui-motion-duration, 150ms) ease;
 	}
-	.window-tab:has([data-state='active']) .window-tab__dot {
+	.window-tab:has([data-state='active']) .window-tab__dot,
+	.window-tab:is([data-tone='warning'], [data-tone='danger']) .window-tab__dot {
 		box-shadow: 0 0 0 3px color-mix(in srgb, var(--_tab-tone) 18%, transparent);
 	}
 	.window-tab__spinner {
@@ -355,17 +392,15 @@
 		border: 0;
 		color: inherit;
 		height: 100%;
-		padding: 0 9px;
+		padding: 0 9px var(--_tab-hover-inset);
 		font: inherit;
 		font-size: 13px;
+		font-weight: 460;
 		line-height: 18px;
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		cursor: pointer;
-	}
-	.window-tab:has([data-state='active']) .window-tab__trigger {
-		font-weight: 560;
 	}
 	.window-tab:has(> [data-ui='button']) .window-tab__trigger {
 		padding-inline-end: 6px;
@@ -379,6 +414,7 @@
 	.window-tab > :deep([data-ui='button']) {
 		flex: none;
 		--ui-button-height: var(--_window-tab-close-height, min(28px, calc(var(--_titlebar-height) - 12px)));
+		margin-block-end: var(--_tab-hover-inset);
 		margin-inline-end: 1px;
 		border-radius: 999px;
 		opacity: 0.56;
@@ -402,83 +438,12 @@
 		outline-offset: -2px;
 	}
 	.window-actions {
-		--_window-action-icon-size: clamp(16px, calc(var(--_titlebar-height) - 14px), 18px);
-		--_window-action-open-border: color-mix(in srgb, var(--ui-primary) 42%, transparent);
-		--ui-button-height: min(30px, calc(var(--_titlebar-height) - 6px));
-		--ui-button-radius: var(--ui-control-radius, 8px);
-		--ui-button-text: var(--ui-muted);
-		--ui-button-background: color-mix(in srgb, var(--ui-text) 5%, transparent);
-		--ui-button-hover-background: color-mix(in srgb, var(--ui-text) 10%, transparent);
-		--ui-button-active-background: color-mix(in srgb, var(--ui-text) 15%, transparent);
-		--ui-button-focus-shadow: none;
-		--ui-button-disabled-background: transparent;
-		--ui-button-disabled-border: transparent;
-		--ui-button-disabled-backdrop-filter: none;
-		--ui-button-disabled-text: var(--ui-muted);
-		--ui-button-disabled-opacity: 0.55;
-		position: relative;
-		inset-block-start: clamp(-1px, calc(30px - var(--_titlebar-height)), 0px);
-		display: flex;
-		align-items: center;
-		align-self: center;
-		gap: 4px;
 		margin-inline-start: auto;
-		flex: none;
-	}
-	.window-actions :deep(.ui-button--icon-only) {
-		--_window-action-diameter: min(26px, calc(var(--_titlebar-height) - 8px));
-		--_window-action-inset: calc((var(--ui-button-height) - var(--_window-action-diameter)) / 2);
-		--ui-button-radius: 50%;
-		--ui-button-border: transparent;
-		--ui-button-hover-border: transparent;
-		--ui-button-background-image: none;
-		--ui-button-shadow: none;
-		--ui-button-hover-shadow: none;
-		--ui-button-active-shadow: none;
-		--ui-button-backdrop-filter: none;
-		/* 透明边框保留点击范围，背景只绘制在内侧圆形区域。 */
-		border-width: var(--_window-action-inset);
-		background-clip: padding-box;
 	}
 	.window-actions__icon {
 		display: grid;
 		place-items: center;
-		width: var(--_window-action-icon-size);
-		height: var(--_window-action-icon-size);
-	}
-	.window-actions__icon :deep(svg) {
-		width: var(--_window-action-icon-size);
-		height: var(--_window-action-icon-size);
-		stroke-width: 1.75;
-	}
-	.window-actions :deep([data-ui='button']:not(:disabled):is(:hover, :focus-visible, [data-state='open'])) {
-		--ui-button-text: var(--ui-text);
-	}
-	.window-actions :deep([data-ui='button']:focus-visible) {
-		outline-offset: -2px;
-	}
-	.window-actions :deep([data-ui='button'][data-state='open']) {
-		--ui-button-background: color-mix(in srgb, var(--ui-primary) 16%, transparent);
-		--ui-button-hover-background: var(--ui-button-background);
-		--ui-button-active-background: var(--ui-button-background);
-	}
-	.window-actions :deep([data-ui='button']:not(.ui-button--icon-only)[data-state='open']) {
-		--ui-button-border: var(--_window-action-open-border);
-	}
-	.window-actions :deep(.ui-button--icon-only:is(:focus-visible, [data-state='open'])) {
-		outline-offset: calc(-1 * var(--_window-action-inset));
-	}
-	.window-actions :deep(.ui-button--icon-only[data-state='open']:not(:focus-visible)) {
-		outline: 1px solid var(--_window-action-open-border);
-	}
-	@media (pointer: coarse), (hover: none) {
-		.window-actions {
-			--ui-button-height: min(34px, calc(var(--_titlebar-height) - 6px));
-		}
-	}
-	@media (forced-colors: active) {
-		.window-actions :deep(.ui-button--icon-only) {
-			--_window-action-inset: 1px;
-		}
+		inline-size: var(--_titlebar-action-icon);
+		block-size: var(--_titlebar-action-icon);
 	}
 </style>

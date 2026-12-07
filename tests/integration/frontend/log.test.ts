@@ -81,4 +81,51 @@ describe('浏览器日志', () => {
 		await current.close();
 		expect(log.notices.value).toEqual([]);
 	});
+
+	it('每条通知只执行一次重试，读取仍失败时提供新的重试', async () => {
+		const write = vi.fn();
+		const log = new LogApi({ write });
+		const scope = new PluginScope(() => {});
+		const plugin = log.bind('@test/log', scope);
+		const run = vi.fn().mockRejectedValueOnce(new Error('failed again')).mockResolvedValue(undefined);
+		plugin.report({
+			level: 'error',
+			code: 'READ_FAILED',
+			userVisible: true,
+			retry: { signal: scope.signal, run },
+		});
+		const id = log.notices.value[0]!.id;
+		await Promise.all([log.retryNotice(id), log.retryNotice(id)]);
+		expect(run).toHaveBeenCalledTimes(1);
+		expect(log.notices.value).toHaveLength(1);
+		expect(log.notices.value[0]?.id).not.toBe(id);
+		await log.retryNotice(log.notices.value[0]!.id);
+		expect(run).toHaveBeenCalledTimes(2);
+		expect(log.notices.value).toEqual([]);
+		expect(log.history.entries.value.map(({ code }) => code)).toEqual(['READ_FAILED', 'READ_FAILED']);
+		expect(log.history.entries.value[0]).not.toHaveProperty('retry');
+		expect(write.mock.calls[0]?.[1]).not.toHaveProperty('retry');
+		await scope.close();
+	});
+
+	it('随视图关闭撤下重试，并忽略关闭后到达的读取失败', async () => {
+		const log = new LogApi({ write: vi.fn() });
+		const scope = new PluginScope(() => {});
+		const plugin = log.bind('@test/log', scope);
+		const view = new AbortController();
+		const result = Promise.withResolvers<void>();
+		const run = vi.fn(() => result.promise);
+		const retry = { signal: view.signal, run };
+		plugin.report({ level: 'error', code: 'READ_A_FAILED', userVisible: true, retry });
+		plugin.report({ level: 'error', code: 'READ_B_FAILED', userVisible: true, retry });
+		const [running, pending] = log.notices.value;
+		const reading = log.retryNotice(running!.id);
+		view.abort();
+		result.reject(new Error('late failure'));
+		await reading;
+		await log.retryNotice(pending!.id);
+		expect(run).toHaveBeenCalledTimes(1);
+		expect(log.notices.value).toEqual([]);
+		await scope.close();
+	});
 });

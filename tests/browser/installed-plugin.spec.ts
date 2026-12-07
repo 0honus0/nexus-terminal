@@ -769,6 +769,7 @@ test('匿名阶段只加载就绪的登录插件和依赖，登录复用实例�
 		await page.goto(origin);
 		const login = page.getByRole('button', { name: 'Fixture sign-in' });
 		await expect(login).toBeVisible();
+		await expect(login.locator('.ui-button__content')).toHaveCSS('justify-content', 'center');
 		const originalViewport = page.viewportSize();
 		await page.setViewportSize({ width: 390, height: 310 });
 		const language = page.getByRole('combobox', { name: 'Language' });
@@ -780,7 +781,17 @@ test('匿名阶段只加载就绪的登录插件和依赖，登录复用实例�
 			return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
 		});
 		expect(visibleAtCenter).toBe(true);
+		const trigger = (await language.boundingBox())!;
 		await language.click();
+		const options = page.getByRole('listbox');
+		await expect
+			.poll(async () => {
+				const popup = await options.boundingBox();
+				return popup
+					? Math.max(Math.abs(popup.x - trigger.x), Math.abs(popup.width - trigger.width))
+					: Infinity;
+			})
+			.toBeLessThan(1);
 		await page.keyboard.press('Escape');
 		await expect(language).toBeFocused();
 		if (originalViewport) await page.setViewportSize(originalViewport);

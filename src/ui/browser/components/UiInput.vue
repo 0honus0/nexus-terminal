@@ -41,6 +41,8 @@
 </template>
 <style scoped>
 	.ui-input {
+		--_ui-input-font-size: 14px;
+
 		display: flex;
 		align-items: center;
 		gap: var(--ui-control-gap, var(--_ui-control-gap, 8px));
@@ -72,7 +74,9 @@
 		background: transparent;
 		color: var(--ui-text);
 		font: inherit;
-		font-size: var(--ui-input-font-size, 16px);
+		font-family: var(--ui-font-family, inherit);
+		font-size: var(--ui-input-font-size, var(--ui-control-font-size, var(--_ui-input-font-size)));
+		line-height: 1.4;
 		user-select: text;
 	}
 	.ui-input input:not(:focus) {
@@ -95,11 +99,19 @@
 	}
 	.ui-input input::placeholder {
 		color: var(--ui-muted);
-		font-size: 13px;
+		font: inherit;
+		font-family: var(--ui-font-family, inherit);
+		opacity: 1;
 	}
 	.ui-input__accessory {
 		display: flex;
 		align-items: center;
 		flex: none;
+	}
+	@media (any-pointer: coarse) {
+		.ui-input {
+			/* A 16px input prevents the browser from zooming when it receives touch focus. */
+			--_ui-input-font-size: 16px;
+		}
 	}
 </style>

@@ -79,7 +79,7 @@
 				<header class="catalog-heading">
 					<h2>
 						{{ t(group.kind === 'application' ? 'applications' : 'marketplace.extensions')
-						}}<span>{{ n(group.plugins.length) }}</span>
+						}}<span class="ui-count">{{ n(group.plugins.length) }}</span>
 					</h2>
 				</header>
 				<div v-if="group.plugins.length" class="catalog-grid">
@@ -200,17 +200,11 @@
 	h2 {
 		display: flex;
 		align-items: center;
+		justify-content: space-between;
 		gap: 9px;
 		margin: 0;
 		font-size: 17px;
 		font-weight: 600;
-	}
-	h2 span {
-		font-size: 10px;
-		color: var(--ui-muted);
-		background: color-mix(in srgb, var(--ui-text) 6%, transparent);
-		border-radius: 6px;
-		padding: 3px 6px;
 	}
 	.catalog-grid {
 		display: grid;

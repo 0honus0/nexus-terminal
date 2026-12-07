@@ -190,11 +190,10 @@
 	.ui-dialog {
 		--_dialog-section-padding: clamp(10px, calc(var(--ui-dialog-padding, 26px) - 10px), 16px);
 		--_dialog-titlebar-height: var(--_dialog-wide-titlebar-height, 68px);
-		--_dialog-close-height: 36px;
+		--_dialog-close-height: clamp(32px, calc(var(--_dialog-titlebar-height) / 2 + 2px), 40px);
 		--_dialog-surface: var(--ui-dialog-background, var(--ui-surface));
-		--_dialog-divider: color-mix(in srgb, var(--ui-border) 76%, var(--_dialog-surface));
-		--_dialog-header: color-mix(in srgb, var(--ui-primary) 12%, var(--_dialog-surface));
-		--_dialog-footer: color-mix(in srgb, var(--ui-background) 56%, var(--_dialog-surface));
+		--_dialog-section-tint: color-mix(in srgb, var(--ui-text) 7%, transparent);
+		--_dialog-close-border: color-mix(in srgb, var(--ui-border) 76%, var(--_dialog-surface));
 
 		position: fixed;
 		top: 50%;
@@ -222,7 +221,7 @@
 	}
 	:where([data-ui-mode='dark']:not([data-ui-theme-mode='light']), [data-ui-theme-mode='dark']) .ui-dialog {
 		--_dialog-edge: color-mix(in srgb, var(--ui-text) 23%, var(--ui-border));
-		--_dialog-divider: color-mix(in srgb, var(--ui-text) 13%, var(--ui-border));
+		--_dialog-close-border: color-mix(in srgb, var(--ui-text) 13%, var(--ui-border));
 		--_dialog-elevation: 0 8px 24px #0005, 0 28px 72px #0009;
 	}
 	.ui-dialog__surface {
@@ -262,20 +261,22 @@
 		gap: 18px;
 		min-block-size: var(--_dialog-titlebar-height);
 		padding: calc((var(--_dialog-titlebar-height) - var(--_dialog-close-height)) / 2) var(--ui-dialog-padding, 26px);
-		background: linear-gradient(
-			110deg,
-			var(--_dialog-header),
-			color-mix(in srgb, var(--ui-primary) 4%, var(--_dialog-surface))
-		);
-		box-shadow: inset 0 -1px var(--_dialog-divider);
+		background: linear-gradient(to bottom, var(--_dialog-section-tint) 20%, transparent);
 	}
 	.ui-dialog__close {
 		--ui-button-height: var(--_dialog-close-height);
 		--ui-button-background: color-mix(in srgb, var(--_dialog-surface) 72%, transparent);
-		--ui-button-border: var(--_dialog-divider);
+		--ui-button-border: var(--_dialog-close-border);
 		--ui-button-hover-background: var(--_dialog-surface);
 		--ui-button-hover-border: var(--ui-border);
 		--ui-button-text: var(--ui-muted);
+		flex: none;
+	}
+	.ui-dialog__close :deep(svg) {
+		--_dialog-close-icon-size: calc(var(--_dialog-close-height) / 2);
+
+		inline-size: var(--_dialog-close-icon-size);
+		block-size: var(--_dialog-close-icon-size);
 	}
 	.ui-dialog__heading {
 		min-width: 0;
@@ -321,8 +322,7 @@
 		min-block-size: calc(var(--ui-dialog-footer-min-content-height, 0px) + 2 * var(--_dialog-section-padding));
 		gap: var(--ui-dialog-footer-gap, 12px);
 		padding: var(--_dialog-section-padding) var(--ui-dialog-padding, 26px);
-		background: var(--_dialog-footer);
-		box-shadow: inset 0 1px var(--_dialog-divider);
+		background: linear-gradient(to top, var(--_dialog-section-tint) 20%, transparent);
 	}
 	.ui-dialog__footer > :deep(*) {
 		flex: 1 1 0;
@@ -348,7 +348,7 @@
 	@media (max-width: 699px) {
 		.ui-dialog {
 			--_dialog-titlebar-height: var(--_dialog-compact-titlebar-height, 46px);
-			--_dialog-close-height: clamp(28px, calc(var(--_dialog-titlebar-height) - 12px), 34px);
+			--_dialog-close-height: clamp(28px, calc(var(--_dialog-titlebar-height) - 12px), 38px);
 		}
 		.ui-dialog__header {
 			gap: 12px;

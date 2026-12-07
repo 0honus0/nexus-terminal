@@ -5,7 +5,7 @@
 	import type { UiToastItem } from '../../ui/browser/ui-component-types.js';
 	import type { LogApi } from './log-api.js';
 
-	const { log } = defineProps<{ log: Pick<LogApi, 'notices' | 'dismissNotice' | 'noticeMessage'> }>();
+	const { log } = defineProps<{ log: Pick<LogApi, 'notices' | 'dismissNotice' | 'noticeMessage' | 'retryNotice'> }>();
 	const { locale, rt, t, te } = useI18n({ useScope: 'global' });
 	const items = computed<UiToastItem[]>(() =>
 		log.notices.value.map((notice) => {
@@ -17,6 +17,7 @@
 				message: message
 					? rt(message, params)
 					: t(!notice.owner && te(key) ? key : 'notices.operationFailed', params),
+				actionLabel: notice.retry ? t('toast.retry') : undefined,
 				tone:
 					notice.level === 'error' || notice.level === 'fatal'
 						? 'error'
@@ -37,5 +38,6 @@
 		:collapse-label="t('toast.collapse')"
 		:position-label="(position, total) => t('toast.position', { position, total })"
 		@dismiss="(id) => log.dismissNotice(String(id))"
+		@action="(id) => log.retryNotice(String(id))"
 	/>
 </template>

@@ -47,7 +47,8 @@
 							:disabled="item.disabled"
 							@select="select(item.id)"
 						>
-							<component :is="item.icon" v-if="item.icon" :size="16" /><span>{{ item.label }}</span>
+							<component :is="item.icon" v-if="item.icon" :size="16" aria-hidden="true" />
+							<span>{{ item.label }}</span>
 						</DropdownMenuItem>
 					</template>
 				</DropdownMenuContent></UiTransition

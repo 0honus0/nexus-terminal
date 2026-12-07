@@ -59,6 +59,18 @@ it('dismisses only the selected message and selects a remaining neighbour', asyn
 	expect(document.querySelector('[data-ui=toast]')).toBeNull();
 });
 
+it('keeps the action available and emits the selected message ID on click', async () => {
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+	const wrapper = await render([{ id: 3, tone: 'error', message: 'Could not load', actionLabel: 'Retry' }]);
+	await wrapper.setProps({ duration: 1000 });
+	await vi.advanceTimersByTimeAsync(1500);
+	const action = card().querySelector<HTMLButtonElement>('[data-ui=button]')!;
+	expect(action.textContent?.trim()).toBe('Retry');
+	action.click();
+	expect(wrapper.emitted('action')).toEqual([[3]]);
+	expect(wrapper.emitted('dismiss')).toBeUndefined();
+});
+
 it('keeps translation reactive and expands long text without discarding other messages', async () => {
 	vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(100);
 	const wrapper = await render();

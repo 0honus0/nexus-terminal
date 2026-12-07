@@ -12,8 +12,17 @@ export { default as LogNotices } from './LogNotices.vue';
 
 export { logViewerMessages } from './log-messages.js';
 
+const LogRetrySchema = z.strictObject({
+	signal: z.instanceof(AbortSignal),
+	run: z.custom<() => void | Promise<void>>((value) => typeof value === 'function'),
+});
+
+type LogRetry = z.infer<typeof LogRetrySchema>;
+
 export const PluginBrowserLogInputSchema = PluginLogInputSchema.extend({
 	userVisible: z.boolean().optional(),
+	/** 仅用于可见的读取失败提示。失败时抛出异常，宿主会重新给出重试入口。 */
+	retry: LogRetrySchema.optional(),
 });
 
 export type PluginBrowserLogInput = z.infer<typeof PluginBrowserLogInputSchema>;
@@ -45,6 +54,7 @@ export interface LogRecord extends LogFields {
 
 interface LogNotice extends LogRecord {
 	readonly owner?: symbol;
+	readonly retry?: LogRetry & { release(): void };
 }
 
 /** 仅交给本体日志管理应用；清空不生成日志，不影响输出或其他浏览器。 */
@@ -79,12 +89,12 @@ export class LogApi {
 	}
 
 	releaseOwner(owner: symbol): void {
-		this.#notices.value = this.#notices.value.filter((notice) => notice.owner !== owner);
+		this.#setNotices(this.#notices.value.filter((notice) => notice.owner !== owner));
 		this.#messages.delete(owner);
 	}
 
-	reportOwned(owner: symbol, event: LogInput): void {
-		this.#report(event, owner);
+	reportOwned(owner: symbol, event: LogInput, retry?: LogRetry): void {
+		this.#report(event, owner, retry);
 	}
 
 	noticeMessage({ owner, code }: LogNotice, locale: string): string | undefined {
@@ -101,7 +111,20 @@ export class LogApi {
 	}
 
 	dismissNotice(id: string): void {
-		this.#notices.value = this.#notices.value.filter((notice) => notice.id !== id);
+		this.#setNotices(this.#notices.value.filter((notice) => notice.id !== id));
+	}
+
+	async retryNotice(id: string): Promise<void> {
+		const notice = this.#notices.value.find((item) => item.id === id);
+		if (!notice?.retry) return;
+		const { owner, retry, id: _id, time: _time, ...fields } = notice;
+		this.dismissNotice(id);
+		if (retry.signal.aborted) return;
+		try {
+			await retry.run();
+		} catch {
+			if (!retry.signal.aborted) this.#report({ ...fields, userVisible: true }, owner, retry);
+		}
 	}
 
 	/** 日志上报边界：输出失败不影响原业务，不返回 Result，不重试或递归记录。 */
@@ -109,13 +132,36 @@ export class LogApi {
 		this.#report(event);
 	}
 
-	#report(event: LogInput, owner?: symbol): void {
+	#setNotices(next: readonly Readonly<LogNotice>[]): void {
+		for (const notice of this.#notices.value) {
+			if (!next.includes(notice)) notice.retry?.release();
+		}
+		this.#notices.value = next;
+	}
+
+	#report(event: LogInput, owner?: symbol, retry?: LogRetry): void {
 		reportLog(event, randomUUID, (record) => {
 			// 先保存历史，输出过滤或异常时依然能在日志管理应用里查看。
 			this.#history.append(record);
-			if (event.userVisible) {
-				const notice = owner ? Object.freeze({ ...record, owner }) : record;
-				this.#notices.value = [...this.#notices.value.slice(-3), notice];
+			if (event.userVisible && !retry?.signal.aborted) {
+				let notice: LogNotice = owner ? { ...record, owner } : record;
+				if (retry) {
+					const { signal, run } = retry;
+
+					const cancel = () => this.dismissNotice(record.id);
+
+					signal.addEventListener('abort', cancel, { once: true });
+					notice = {
+						...notice,
+						retry: {
+							signal,
+							run,
+
+							release: () => signal.removeEventListener('abort', cancel),
+						},
+					};
+				}
+				this.#setNotices([...this.#notices.value.slice(-3), Object.freeze(notice)]);
 			}
 			const { level, ...fields } = record;
 			this.#writer.write(level, fields);
@@ -141,7 +187,13 @@ class PluginBrowserLog implements PluginBrowserLogApi {
 
 	readonly report = (event: PluginBrowserLogInput): void => {
 		const input = scopePluginLogInput(event, PluginBrowserLogInputSchema, this.#pluginId, this.#signal);
-		if (input) this.#log.reportOwned(this.#owner, input);
+		if (!input) return;
+		const { retry, ...fields } = input;
+		this.#log.reportOwned(
+			this.#owner,
+			fields,
+			retry && { run: retry.run, signal: AbortSignal.any([this.#signal, retry.signal]) },
+		);
 	};
 
 	readonly registerMessages = (messages: PluginLogMessages): (() => void) => {

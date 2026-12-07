@@ -41,6 +41,7 @@ interface FrontendSourceOptions {
 interface EntryLoader {
 	readonly href: string;
 	readonly load: NonNullable<BrowserPluginTarget['load']>;
+	loadFailed: boolean;
 }
 
 const pending: PluginBackendState = Object.freeze({ runtime: 'starting', readiness: { state: 'pending' } as const });
@@ -73,9 +74,9 @@ export class MarketplaceFrontendSource {
 		let revision = 0;
 
 		// 运行状态和安装清单可交错到达，只有最新一轮已确认的清单能结束首屏等待。
-		const sync = async (): Promise<void> => {
+		const sync = async (retryFailedLoads = false): Promise<void> => {
 			const current = ++revision;
-			await this.#reconcile();
+			await this.#reconcile(retryFailedLoads);
 			if (ready || !confirmed || current !== revision) return;
 
 			ready = true;
@@ -86,7 +87,7 @@ export class MarketplaceFrontendSource {
 			updated: (value) => {
 				this.#installed = value;
 				confirmed = true;
-				void sync();
+				void sync(true);
 			},
 
 			unconfirmed: (reason) => {
@@ -122,7 +123,7 @@ export class MarketplaceFrontendSource {
 		this.#preloginRuntime = new Map(
 			items.flatMap(({ pluginId, version, backend }) => (backend ? [[pluginId, { ...backend, version }]] : [])),
 		);
-		await this.#reconcile();
+		await this.#reconcile(true);
 	}
 
 	/** 撤销会话后移除所有已交付的入口。短暂断网仍保留页面和组件实例。 */
@@ -133,7 +134,7 @@ export class MarketplaceFrontendSource {
 		return this.#reconcile();
 	}
 
-	#reconcile(): Promise<void> {
+	#reconcile(retryFailedLoads = false): Promise<void> {
 		const loaders = new Map<string, EntryLoader>();
 		const targets: BrowserPluginTarget[] = [];
 		for (const { pluginId, version, dependsOn, entryURL, hasBackend } of this.#installed) {
@@ -158,13 +159,21 @@ export class MarketplaceFrontendSource {
 				}
 				const href = url.href;
 				const previous = this.#loaders.get(pluginId);
-				const entry =
-					previous?.href === href
+				const entry: EntryLoader =
+					previous?.href === href && !(retryFailedLoads && previous.loadFailed)
 						? previous
 						: {
 								href,
+								loadFailed: false,
 
-								load: (signal: AbortSignal) => this.#loadEntry(href, signal),
+								load: async (signal) => {
+									try {
+										return await this.#loadEntry(href, signal);
+									} catch (cause) {
+										entry.loadFailed = !signal.aborted && cause instanceof TypeError;
+										throw cause;
+									}
+								},
 							};
 				loaders.set(pluginId, entry);
 			}

@@ -38,6 +38,11 @@ export interface WindowAction {
 	readonly disabled?: boolean;
 	readonly items?: readonly UiMenuItem[];
 	readonly menuTransition?: UiDropdownMenuProps['transition'];
+	/** 将独立按钮用作说明入口。提示文字支持换行。 */
+	readonly tooltip?: {
+		readonly text: string;
+		onOpenChange?(open: boolean): void;
+	};
 }
 
 export interface WindowActionsOptions {

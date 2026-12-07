@@ -1,4 +1,4 @@
-import { GridStackEngine, type GridStackNode } from 'gridstack';
+import { GridStackEngine, Utils, type GridStackNode } from 'gridstack';
 import { desktopRows, LayoutProfiles, type LayoutProfile } from '../../layout/layout-api.js';
 import type { DesktopPage, DesktopTile } from './desktop-api.js';
 
@@ -20,16 +20,30 @@ export function findDesktopPosition(
 	size: Pick<DesktopTile, 'w' | 'h'>,
 	columns: number,
 	maxRows = desktopRows,
+	preferred?: Pick<DesktopTile, 'x' | 'y'>,
 ) {
+	if (size.w > columns || size.h > maxRows) return;
+	if (preferred) {
+		const maxX = columns - size.w;
+		const maxY = maxRows - size.h;
+		const wantedX = Math.min(maxX, Math.max(0, preferred.x));
+		const wantedY = Math.min(maxY, Math.max(0, preferred.y));
+		let nearest: Pick<DesktopTile, 'x' | 'y'> | undefined;
+		let distance = Infinity;
+		for (let y = 0; y <= maxY; y++) {
+			for (let x = 0; x <= maxX; x++) {
+				const candidateDistance = (x - wantedX) ** 2 + (y - wantedY) ** 2;
+				const area = { x, y, w: size.w, h: size.h };
+				if (candidateDistance >= distance || tiles.some((tile) => Utils.isIntercepted(tile, area))) continue;
+				nearest = { x, y };
+				distance = candidateDistance;
+			}
+		}
+		return nearest;
+	}
 	const engine = new GridStackEngine({ column: columns, nodes: tiles.map((tile) => ({ ...tile })) });
 	const candidate: GridStackNode = { ...size };
-	if (
-		size.w > columns ||
-		!engine.findEmptyPosition(candidate) ||
-		candidate.x === undefined ||
-		candidate.y === undefined
-	)
-		return;
+	if (!engine.findEmptyPosition(candidate) || candidate.x === undefined || candidate.y === undefined) return;
 	if (candidate.y + size.h <= maxRows) return { x: candidate.x, y: candidate.y };
 }
 
