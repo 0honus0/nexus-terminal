@@ -72,6 +72,13 @@
 		open.value = value;
 	}
 
+	function focusAutofocusTarget(event: Event): void {
+		const target = element.value?.querySelector<HTMLElement>('[autofocus]:not(:disabled)');
+		if (!target) return;
+		target.focus({ preventScroll: true });
+		if (target.ownerDocument.activeElement === target) event.preventDefault();
+	}
+
 	function escapeKeyDown(event: KeyboardEvent): void {
 		if (props.closeDisabled || !props.closeOnEscape) event.preventDefault();
 		else emit('escapeKeyDown', event);
@@ -103,6 +110,7 @@
 					v-if="open"
 					force-mount
 					as-child
+					@open-auto-focus="focusAutofocusTarget"
 					@close-auto-focus="emit('closeAutoFocus', $event)"
 					@escape-key-down="escapeKeyDown"
 					@interact-outside="
@@ -188,11 +196,11 @@
 		backdrop-filter: none;
 	}
 	.ui-dialog {
+		--_dialog-padding-inline: var(--ui-dialog-padding, 26px);
 		--_dialog-section-padding: clamp(10px, calc(var(--ui-dialog-padding, 26px) - 10px), 16px);
 		--_dialog-titlebar-height: var(--_dialog-wide-titlebar-height, 68px);
 		--_dialog-close-height: clamp(32px, calc(var(--_dialog-titlebar-height) / 2 + 2px), 40px);
 		--_dialog-surface: var(--ui-dialog-background, var(--ui-surface));
-		--_dialog-section-tint: color-mix(in srgb, var(--ui-text) 7%, transparent);
 		--_dialog-close-border: color-mix(in srgb, var(--ui-border) 76%, var(--_dialog-surface));
 
 		position: fixed;
@@ -260,8 +268,12 @@
 		justify-content: space-between;
 		gap: 18px;
 		min-block-size: var(--_dialog-titlebar-height);
-		padding: calc((var(--_dialog-titlebar-height) - var(--_dialog-close-height)) / 2) var(--ui-dialog-padding, 26px);
-		background: linear-gradient(to bottom, var(--_dialog-section-tint) 20%, transparent);
+		padding: calc((var(--_dialog-titlebar-height) - var(--_dialog-close-height)) / 2) var(--_dialog-padding-inline);
+		background: linear-gradient(
+			to bottom,
+			color-mix(in srgb, var(--ui-text) 6%, transparent) calc(100% - 16px),
+			transparent
+		);
 	}
 	.ui-dialog__close {
 		--ui-button-height: var(--_dialog-close-height);
@@ -305,7 +317,7 @@
 	}
 	.ui-dialog__body {
 		min-height: 0;
-		padding: 12px var(--ui-dialog-padding, 26px) var(--ui-dialog-padding, 26px);
+		padding: 18px var(--_dialog-padding-inline) var(--ui-dialog-padding, 26px);
 	}
 	.ui-dialog__body:where(:has(+ .ui-dialog__footer)) {
 		padding-block-end: var(--_dialog-section-padding);
@@ -321,8 +333,12 @@
 		align-content: center;
 		min-block-size: calc(var(--ui-dialog-footer-min-content-height, 0px) + 2 * var(--_dialog-section-padding));
 		gap: var(--ui-dialog-footer-gap, 12px);
-		padding: var(--_dialog-section-padding) var(--ui-dialog-padding, 26px);
-		background: linear-gradient(to top, var(--_dialog-section-tint) 20%, transparent);
+		padding: var(--_dialog-section-padding) var(--_dialog-padding-inline);
+		background: linear-gradient(
+			to top,
+			color-mix(in srgb, var(--ui-text) 4%, transparent) calc(100% - 14px),
+			transparent
+		);
 	}
 	.ui-dialog__footer > :deep(*) {
 		flex: 1 1 0;
@@ -347,16 +363,19 @@
 
 	@media (max-width: 699px) {
 		.ui-dialog {
+			--_dialog-padding-inline: min(var(--ui-dialog-padding, 26px), 16px);
 			--_dialog-titlebar-height: var(--_dialog-compact-titlebar-height, 46px);
 			--_dialog-close-height: clamp(28px, calc(var(--_dialog-titlebar-height) - 12px), 38px);
 		}
 		.ui-dialog__header {
 			gap: 12px;
-			padding-inline: min(var(--ui-dialog-padding, 26px), 16px);
 		}
 		.ui-dialog__title {
 			font-size: var(--ui-dialog-title-font-size, 17px);
 			line-height: 1.35;
+		}
+		.ui-dialog__body {
+			padding-block-start: 16px;
 		}
 	}
 </style>

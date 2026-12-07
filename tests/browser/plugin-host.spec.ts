@@ -3355,6 +3355,7 @@ test('账户卡片与改密弹窗在宽窄屏对齐，确认密码后提交', as
 	const current = dialog.getByLabel('Current password', { exact: true });
 	const next = dialog.getByLabel('New password', { exact: true });
 	const confirmation = dialog.getByLabel('Confirm new password', { exact: true });
+	const close = dialog.locator('header').getByRole('button', { name: 'Close', exact: true });
 	const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true });
 	const save = dialog.getByRole('button', { name: 'Save password', exact: true });
 	await expect(account.getByText('test', { exact: true })).toBeVisible();
@@ -3387,6 +3388,7 @@ test('账户卡片与改密弹窗在宽窄屏对齐，确认密码后提交', as
 			.toBe(true);
 		await opener.click();
 		await expect(current).toBeFocused();
+		await expect(close).toBeVisible();
 		await expect(dialog).toHaveCSS('width', Math.min(408, width - 32) + 'px');
 		await expect(confirmation).toHaveAttribute('autocomplete', 'new-password');
 		await expect
@@ -3415,7 +3417,7 @@ test('账户卡片与改密弹窗在宽窄屏对齐，确认密码后提交', as
 			)
 			.toBe(true);
 		await current.fill('discarded');
-		await cancel.click();
+		await (width === 1440 ? close : cancel).click();
 		await expect(dialog).toBeHidden();
 		await expect(opener).toBeFocused();
 	}
@@ -3441,6 +3443,7 @@ test('账户卡片与改密弹窗在宽窄屏对齐，确认密码后提交', as
 	await confirmation.fill('new-fixture');
 	try {
 		await save.click();
+		await expect(close).toBeDisabled();
 		await expect(cancel).toBeDisabled();
 		await page.keyboard.press('Escape');
 		await expect(dialog).toBeVisible();

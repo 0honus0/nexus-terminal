@@ -133,8 +133,7 @@
 			class="account-password-dialog"
 			size="sm"
 			:title="t('desktop.changePassword')"
-			:close-label="t('desktop.cancelPasswordChange')"
-			:show-close="false"
+			:close-label="t('closeDialog')"
 			:resizable="false"
 			:close-disabled="changing"
 			:close-on-interact-outside="false"
@@ -159,6 +158,7 @@
 						type="password"
 						name="current-password"
 						autocomplete="current-password"
+						autofocus
 						:disabled="changing"
 						required
 					/>
