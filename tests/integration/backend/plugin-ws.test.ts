@@ -6,11 +6,14 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
+import { z } from 'zod';
 import { App } from '../../../src/app/node/app.js';
 import { PluginTestHost } from './plugin-test-host.js';
 import { HttpApi } from '../../../src/http/node/http-api.js';
+import { PluginHttpClient } from '../../../src/http/browser/http-plugin-client-api.js';
 import { PluginScope } from '../../../src/plugin/plugin-api.js';
 import { WsApi } from '../../../src/ws/node/ws-api.js';
+import { PluginWsClient } from '../../../src/ws/browser/ws-plugin-client-api.js';
 
 function upgradeStatus(url: string, options: { cookie?: string; origin?: string } = {}): Promise<number | undefined> {
 	return new Promise((resolve, reject) => {
@@ -156,6 +159,60 @@ test('注销只撤销当前会话的 WS，改密关闭其他旧会话的连接',
 			await rm(dataDirectory, { recursive: true, force: true });
 		}
 	}
+});
+
+test('浏览器 SDK 通过 HTTP 与 WS 使用同一插件根路径，保留查询参数', { timeout: 5000 }, async (t) => {
+	const dataDirectory = await mkdtemp(join(tmpdir(), 'nexus-ws-root-'));
+	const scope = new PluginScope(() => {});
+	const app = new App({ dataDirectory, logLevel: 'fatal' });
+	const resources = new AsyncDisposableStack();
+	resources.defer(() => rm(dataDirectory, { recursive: true, force: true }));
+	resources.defer(() => app.close());
+	resources.defer(() => scope.close());
+	t.after(() => resources.disposeAsync());
+	await app.initialize();
+	const origin = app.services.get('http').origin;
+	const pluginId = '@fixture/root';
+	Object.defineProperty(globalThis, 'location', { value: { origin }, configurable: true });
+	resources.defer(() => {
+		Reflect.deleteProperty(globalThis, 'location');
+	});
+	const payload = z.object({ label: z.string() });
+	app.services
+		.get('http')
+		.bind(pluginId, scope)
+		.register([
+			{
+				method: 'get',
+				path: '/',
+				input: payload,
+				output: payload,
+
+				handler: (input: z.output<typeof payload>) => input,
+			},
+		]);
+	const { url } = new PluginWsClient(pluginId, scope, { report() {} });
+	app.services
+		.get('ws')
+		.bind(pluginId, scope)
+		.register({
+			path: '/',
+
+			handler(socket, { query }) {
+				socket.on('message', () => socket.send(query.get('label') ?? ''));
+			},
+		});
+
+	const root = url('/?label=two+words');
+	assert.equal(await upgradeStatus(root), 401);
+	const cookie = await login(await post(origin, 'initialize', { username: 'test', password: 'test-password' }), 201);
+	const http = new PluginHttpClient(pluginId, scope.signal);
+	assert.deepEqual(await http.json('/?label=two+words', payload, { headers: { cookie } }), { label: 'two words' });
+	const socket = await open(root, cookie);
+	resources.defer(() => socket.terminate());
+	const reply = once(socket, 'message');
+	socket.send('ping');
+	assert.equal((await reply)[0].toString(), 'two words');
 });
 
 test('依赖作用域撤销时拒绝未完成的握手，等待迟到的会话许可清理', { timeout: 5000 }, async () => {

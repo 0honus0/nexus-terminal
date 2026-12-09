@@ -4,6 +4,7 @@ import interact from 'interactjs';
 import { z } from 'zod';
 import { LayoutProfileSchema, resolveLayoutProfile } from '../../layout/layout-api.js';
 import type { UiDialogProps } from './ui-component-types.js';
+import { finishUiMotion } from './ui-motion-api.js';
 import { uiResizeEdges } from './ui-resize.js';
 
 const DialogBoundsSchema = z.strictObject({
@@ -65,8 +66,10 @@ export function useDialogGeometry(
 
 	function currentBounds(): Bounds | undefined {
 		if (bounds.value) return fit(bounds.value);
-		const rect = element.value?.getBoundingClientRect();
-		if (!rect) return;
+		const node = element.value;
+		if (!node) return;
+		finishUiMotion(node);
+		const rect = node.getBoundingClientRect();
 		return fit({ x: rect.left, y: rect.top, width: rect.width, height: rect.height });
 	}
 
@@ -111,13 +114,23 @@ export function useDialogGeometry(
 			bounds.value = undefined;
 			if (!node || !visible || !active) return;
 			// 未操作且没有本地记录时保留 CSS 自然尺寸，异步加载和内容展开仍可撑高弹窗。
-			// 第一次拖动/缩放才读取当前布局，避免记录入场动画中的缩放尺寸。
+			// 第一次拖动或缩放时读取 CSS 完整布局。
 			bounds.value = (props.persistenceKey && saved.value[profile.value]) || undefined;
+			const dragHeader = '.ui-dialog__header';
+			const dragIgnored = 'button, a, input, textarea, select, [contenteditable], [data-dialog-no-drag]';
 			interaction = interact(node)
+				.on('down', ({ target, button }) => {
+					if (button > 0 || !(target instanceof Element)) return;
+					if (
+						(props.resizable && target.matches('[data-ui-resize-edges]')) ||
+						(props.draggable && target.closest(dragHeader) && !target.closest(dragIgnored))
+					)
+						finishUiMotion(node);
+				})
 				.draggable({
 					enabled: !!props.draggable,
-					allowFrom: '.ui-dialog__header',
-					ignoreFrom: 'button, a, input, textarea, select, [contenteditable], [data-dialog-no-drag]',
+					allowFrom: dragHeader,
+					ignoreFrom: dragIgnored,
 					listeners: {
 						move: (event) => {
 							const current = currentBounds();
@@ -135,7 +148,12 @@ export function useDialogGeometry(
 				.resizable({
 					enabled: !!props.resizable,
 					edges: uiResizeEdges,
-					modifiers: [interact.modifiers.restrictSize({ min: { width: 320, height: 240 } })],
+					modifiers: [
+						interact.modifiers.restrictEdges({
+							outer: () => ({ top: 16, left: 16, right: width.value - 16, bottom: height.value - 16 }),
+						}),
+						interact.modifiers.restrictSize({ min: { width: 320, height: 240 } }),
+					],
 					listeners: {
 						move: (event) =>
 							resize(event.rect.width, event.rect.height, event.deltaRect.left, event.deltaRect.top),

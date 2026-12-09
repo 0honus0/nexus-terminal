@@ -1,10 +1,14 @@
-import { effectScope, nextTick, type EffectScope } from 'vue';
+import { effectScope, nextTick, shallowRef, type EffectScope } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
 	computeDesktopGridMetrics,
 	DesktopApi,
 	paginateDesktopPages,
 } from '../../../src/desktop/browser/desktop-api.js';
+import { useDesktopPreload } from '../../../src/desktop/browser/desktop-preload.js';
+import type { PluginComponentEntry, PluginContextApi } from '../../../src/plugin/plugin-api.browser.js';
+import { PluginScope } from '../../../src/plugin/plugin-api.js';
+import type { WindowApplication } from '../../../src/window/browser/window-api.js';
 
 const layoutKey = 'nexus.desktop.pages';
 const scopes: EffectScope[] = [];
@@ -19,6 +23,68 @@ function openDesktop() {
 afterEach(() => {
 	for (const scope of scopes.splice(0)) scope.stop();
 	localStorage.clear();
+});
+
+it('撤销卡住的预加载后，继续预加载其他桌面应用', async () => {
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+	const effects = effectScope();
+	const first = new PluginScope(() => {});
+	const second = new PluginScope(() => {});
+	const stalled = Promise.withResolvers<void>();
+	const blocked = vi.fn(() => stalled.promise);
+	const next = vi.fn();
+
+	function application(id: string, lifetime: PluginScope, preload: NonNullable<PluginComponentEntry['preload']>) {
+		const key = '@test/desktop:applications:' + id;
+		return {
+			key,
+
+			label: () => id,
+
+			plugin: {
+				id,
+				key,
+				kind: 'applications',
+				label: id,
+				instance: Symbol(),
+				context: {} as PluginContextApi,
+				lifetime,
+				preload,
+
+				component: () => null,
+			},
+		} satisfies WindowApplication;
+	}
+
+	const initial = application('first', first, blocked);
+	const following = application('second', second, next);
+	const applications = shallowRef(
+		new Map<string, WindowApplication>([
+			[initial.key, initial],
+			[following.key, following],
+		]),
+	);
+	try {
+		effects.run(() =>
+			useDesktopPreload(
+				() => applications.value,
+				() => [...applications.value.keys()],
+			),
+		);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(blocked).toHaveBeenCalledOnce();
+		expect(next).not.toHaveBeenCalled();
+		await first.close();
+		applications.value = new Map([[following.key, following]]);
+		await nextTick();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(next).toHaveBeenCalledOnce();
+	} finally {
+		effects.stop();
+		stalled.resolve();
+		await Promise.all([first.close(), second.close()]);
+		vi.useRealTimers();
+	}
 });
 
 const emptyProfile = { pages: [{ id: 'home', tiles: [] }], hidden: [], current: 'home' };
@@ -160,4 +226,27 @@ it('显示应用时使用 1×1 磁贴，手动加入较宽磁贴时受列数约�
 		{ key: 'plugin:a', label: 'A', x: 0, y: 0, w: 1, h: 1 },
 		{ key: 'plugin:b', label: 'B', x: 1, y: 0, w: 6, h: 2 },
 	]);
+});
+
+it('删除一页时若只放得下部分磁贴，保留原页及已有磁贴的位置', async () => {
+	const { desktop, log } = openDesktop();
+	const original = desktop.page('compact').id;
+	desktop.add('compact', { key: 'original', label: 'Original', w: 4, h: 5 });
+	desktop.addPage('compact');
+	const extra = desktop.page('compact').id;
+	desktop.add('compact', { key: 'wide', label: 'Wide', w: 4, h: 1 });
+	desktop.add('compact', { key: 'small', label: 'Small', w: 1, h: 1 });
+	await nextTick();
+	const before = localStorage.getItem(layoutKey);
+	desktop.removePage('compact', extra);
+	await nextTick();
+	expect(desktop.get('compact').pages).toEqual(JSON.parse(before!).compact.pages);
+	expect(desktop.page('compact').id).toBe(extra);
+	expect(localStorage.getItem(layoutKey)).toBe(before);
+	expect(log.report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: 'DESKTOP_PAGE_FULL' }));
+
+	desktop.remove('compact', 'original');
+	desktop.removePage('compact', extra);
+	expect(desktop.page('compact').id).toBe(original);
+	expect(desktop.page('compact').tiles.map(({ key }) => key)).toEqual(['wide', 'small']);
 });

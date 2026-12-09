@@ -49,6 +49,7 @@ export class SettingsPreferencesApi {
 		this.#scope = undefined;
 		this.#unsubscribe?.();
 		this.#unsubscribe = undefined;
+		this.#task = Promise.resolve();
 		this.#patches.value = [];
 		// 登录页允许临时调整语言，不能把上一登录会话的修订号当作本次服务端确认。
 		const { preferences } = this.#confirmed.value;
@@ -97,7 +98,7 @@ export class SettingsPreferencesApi {
 						userVisible: true,
 					});
 			} finally {
-				this.#patches.value = this.#patches.value.filter((pending) => pending !== patch);
+				if (!signal.aborted) this.#patches.value = this.#patches.value.filter((pending) => pending !== patch);
 			}
 		});
 	}

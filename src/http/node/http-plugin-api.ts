@@ -23,6 +23,8 @@ export interface HttpRoute<
 	readonly output: Output;
 	/** 成功响应状态，省略时为 200。 */
 	readonly status?: number;
+	/** JSON 请求体的最大字节数，省略时使用宿主的默认额度。 */
+	readonly maxJsonBodyBytes?: number;
 	/** 请求断开或路由撤销时取消，处理函数应等待已发起的 I/O 完成。 */
 	readonly handler: (
 		input: z.output<NoInfer<Input>>,

@@ -409,8 +409,9 @@ export class AuthApi {
 			await new Promise<void>((resolve, reject) => {
 				request.session.save((cause: unknown) => (cause ? reject(cause) : resolve()));
 			});
+			assertCurrent();
 		} catch (cause) {
-			// 清除失败的会话，防止 express-session 在发送响应时自动再次保存。
+			// 清除未能交付的会话，防止 express-session 在发送响应时自动再次保存。
 			await this.#destroySession(request);
 			throw cause;
 		}

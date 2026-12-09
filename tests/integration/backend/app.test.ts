@@ -106,3 +106,27 @@ test('监听失败保留原始错误并释放已初始化资源，同目录可�
 	assert.equal(response.status, 200);
 	assert.equal((await response.json()).initialized, false);
 });
+
+test('启动期间关闭时复用关闭任务，并且同一数据目录可以再次启动', async (t) => {
+	const resources = new AsyncDisposableStack();
+	t.after(() => resources.disposeAsync());
+	const dataDirectory = await mkdtemp(join(tmpdir(), 'nexus-app-cancel-'));
+	resources.defer(() => rm(dataDirectory, { recursive: true, force: true }));
+	const options = { dataDirectory, logLevel: 'fatal' } as const;
+	const app = new App(options);
+	resources.defer(() => app.close());
+	const reason = new Error('shutdown during startup');
+	const starting = app.initialize();
+	const cancelled = assert.rejects(starting, (cause) => cause === reason);
+	const closing = app.close(reason);
+	assert.equal(app.close(), closing);
+	await Promise.all([cancelled, closing]);
+	await assert.rejects(app.startBuiltinPlugins(), (cause) => cause === reason);
+
+	const next = new App(options);
+	resources.defer(() => next.close());
+	await next.initialize();
+	const response = await fetch(next.services.get('http').origin + '/api/auth/state');
+	assert.equal(response.status, 200);
+	assert.equal((await response.json()).initialized, false);
+});

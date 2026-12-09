@@ -1,16 +1,26 @@
 import { z } from 'zod';
-import { BackupPluginId } from './backup-types.js';
+import { backupDataLimit, BackupPluginId } from './backup-types.js';
 
 export const backupBase = `/api/plugins/${encodeURIComponent(BackupPluginId)}`;
 
-export const BackupPasswordSchema = z.strictObject({ password: z.string().min(1).max(1024) });
+const backupPasswordLimit = 1024;
+
+// gzip 可能略微膨胀。为压缩和密文头留出空间，再计算 Base64 编码的大小。
+export const backupPayloadLimit = 4 * Math.ceil((backupDataLimit + 64 * 1024) / 3);
+
+export const backupFileLimit = backupPayloadLimit + 1024;
+
+// 请求还包含 JSON 转义后的密码和恢复令牌。
+export const backupRequestLimit = backupFileLimit + 6 * backupPasswordLimit + 128;
+
+export const BackupPasswordSchema = z.strictObject({ password: z.string().min(1).max(backupPasswordLimit) });
 
 export const BackupFileSchema = z.strictObject({
 	format: z.literal(1),
 	payload: z
 		.string()
 		.min(1)
-		.max(1_800_000)
+		.max(backupPayloadLimit)
 		.regex(/^[A-Za-z0-9+/]+={0,2}$/u),
 });
 
@@ -27,6 +37,7 @@ export const BackupRestoreIssueSchema = z.enum([
 	'BACKUP_PLUGIN_ARTIFACT_UNAVAILABLE',
 	'BACKUP_PLUGIN_DEPENDENCY_UNAVAILABLE',
 	'BACKUP_RESTORE_PLAN_CHANGED',
+	'BACKUP_TARGET_MISMATCH',
 	'BACKUP_RESTORE_TRIGGER_UNSAFE',
 	'BACKUP_RESTORE_RELATIONSHIP_UNSAFE',
 ]);

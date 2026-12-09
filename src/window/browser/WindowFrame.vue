@@ -8,7 +8,7 @@
 	import { PluginView } from '../../plugin/browser/plugin-view-api.js';
 	import { UiButton } from '../../ui/browser/ui-base-api.js';
 	import { UiLoadingTiles, UiResizeHandle, UiScrollArea, uiResizeEdges } from '../../ui/browser/ui-components-api.js';
-	import { useUiMotion } from '../../ui/browser/ui-motion-api.js';
+	import { finishUiMotion, useUiMotion } from '../../ui/browser/ui-motion-api.js';
 	import WindowTitleControls from './WindowTitleControls.vue';
 	import type { DesktopWindow, WindowApi } from './window-api.js';
 
@@ -148,10 +148,20 @@
 		([root, enabled], _, onCleanup) => {
 			if (!root || !enabled) return;
 			let changed = false;
+			const dragHeader = '.application-window__titlebar';
+			const dragIgnored = 'button, a, input, [role=tablist]';
 			const interaction = interact(root)
+				.on('down', ({ target, button }) => {
+					if (button > 0 || !(target instanceof Element)) return;
+					if (
+						target.matches('[data-ui-resize-edges]') ||
+						(target.closest(dragHeader) && !target.closest(dragIgnored))
+					)
+						finishUiMotion(root);
+				})
 				.draggable({
-					allowFrom: '.application-window__titlebar',
-					ignoreFrom: 'button, a, input, [role=tablist]',
+					allowFrom: dragHeader,
+					ignoreFrom: dragIgnored,
 					listeners: {
 						move: (event) => {
 							const bounds = windows.visibleBounds(item);
@@ -164,7 +174,10 @@
 				})
 				.resizable({
 					edges: uiResizeEdges,
-					modifiers: [interact.modifiers.restrictSize({ min: { width: 320, height: 240 } })],
+					modifiers: [
+						interact.modifiers.restrictEdges({ outer: 'parent' }),
+						interact.modifiers.restrictSize({ min: { width: 320, height: 240 } }),
+					],
 					listeners: {
 						move: (event) => {
 							const bounds = windows.visibleBounds(item);
@@ -191,9 +204,7 @@
 	);
 
 	function resizeBy(dx: number, dy: number): void {
-		const bounds = windows.visibleBounds(item);
-		windows.updateBounds(item, { ...bounds, width: bounds.width + dx, height: bounds.height + dy });
-		windows.saveBounds(item);
+		windows.resizeFromCorner(item, dx, dy);
 	}
 
 	function enter(target: Element, done: () => void): void {

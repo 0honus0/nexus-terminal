@@ -388,6 +388,24 @@ export class MarketplaceStorage {
 		);
 	}
 
+	async refreshRepository(
+		{ id, url }: RepositoryRecord,
+		catalog: RepositoryCatalog,
+		signal: AbortSignal,
+	): Promise<void> {
+		const catalogJson = JSON.stringify(catalog);
+		await this.#database.withClient((client) => {
+			signal.throwIfAborted();
+			return client
+				.$extendTables<MarketplaceTables>()
+				.updateTable(repositories)
+				.set({ catalogJson })
+				.where('id', '=', id)
+				.where('url', '=', url)
+				.execute();
+		});
+	}
+
 	async removeRepository(id: string): Promise<void> {
 		await this.#database.withClient((client) =>
 			client.$extendTables<MarketplaceTables>().deleteFrom(repositories).where('id', '=', id).execute(),

@@ -87,6 +87,7 @@ export class BackupStorage {
 	}
 
 	async register(pluginId: string, version: string, tables: BackupDeclaration, signal: AbortSignal): Promise<void> {
+		signal.throwIfAborted();
 		if (!tables.length) {
 			await this.#database.withClient((client) => {
 				signal.throwIfAborted();
@@ -99,6 +100,7 @@ export class BackupStorage {
 			client
 				.$extendTables<RegistryTables>()
 				.transaction()
+				.setAccessMode('read write')
 				.execute(async (db) => {
 					signal.throwIfAborted();
 					for (const table of tables) await verifyBackupTable(db, backupTableName(pluginId, table), table);
@@ -127,6 +129,19 @@ export class BackupStorage {
 	clearPluginData(pluginId: string, signal: AbortSignal): Promise<void> {
 		return this.#database.clearPluginData(pluginId, signal, async (db) => {
 			await db.$extendTables<RegistryTables>().deleteFrom(registry).where('id', '=', pluginId).execute();
+		});
+	}
+
+	async registeredVersions(signal: AbortSignal): Promise<ReadonlyMap<string, string>> {
+		return this.#database.withClient(async (client) => {
+			signal.throwIfAborted();
+			const rows = await client
+				.$extendTables<RegistryTables>()
+				.selectFrom(registry)
+				.select(['id', 'version'])
+				.execute();
+			signal.throwIfAborted();
+			return new Map(rows.map(({ id, version }) => [id, version]));
 		});
 	}
 

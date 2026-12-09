@@ -7,6 +7,7 @@ import type {
 	PluginDistribution,
 } from '../../../src/marketplace/marketplace-catalog-types.js';
 import { MarketplaceInstallPlanSchema } from '../../../src/marketplace/marketplace-install-types.js';
+import { planBackupPackages } from '../../../src/marketplace/node/marketplace-backup.js';
 import {
 	planMarketplaceInstall,
 	type InstalledPackage,
@@ -277,4 +278,28 @@ test('没有兼容的消费者版本时保留依赖链，无法取得平台产�
 	]);
 	assert.deepEqual(unavailable.steps, []);
 	assert.deepEqual(unavailable.blockers, [{ code: 'PLUGIN_ARTIFACT_UNAVAILABLE', pluginId: '@test/consumer' }]);
+});
+
+test('补装归档版本时用目标已安装的依赖校验版本范围', () => {
+	const owner = '@test/backup-owner';
+	const dependency = '@test/backup-dependency';
+	const dependsOn = { [dependency]: '^2.0.0' };
+	const owners = [{ pluginId: owner, pluginVersion: '1.0.0' }];
+	const packages = [
+		{ ...owners[0], repositoryUrl: original.url, dependsOn, enabled: true },
+		{ pluginId: dependency, pluginVersion: '2.0.0', repositoryUrl: original.url, dependsOn: {}, enabled: true },
+	];
+	const catalog = [{ id: owner, versions: [release(manifest(owner, '1.0.0', dependsOn))] }];
+
+	function plan(version: string) {
+		return planBackupPackages(owners, packages, [installed(manifest(dependency, version))], [original], catalog);
+	}
+
+	const compatible = plan('2.1.0');
+	assert.equal(compatible.present[0]?.version, '2.1.0');
+	assert.deepEqual(
+		compatible.installs.map(({ step }) => [step.package.name, step.package.version]),
+		[[owner, '1.0.0']],
+	);
+	assert.throws(() => plan('3.0.0'), { code: 'BACKUP_PLUGIN_DEPENDENCY_UNAVAILABLE' });
 });

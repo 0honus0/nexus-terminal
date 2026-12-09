@@ -1,4 +1,5 @@
 import { useStorage } from '@vueuse/core';
+import pTimeout from 'p-timeout';
 import { computed, onScopeDispose, watch } from 'vue';
 import type { PluginComponentEntry } from '../../plugin/plugin-api.browser.js';
 import type { WindowApplication } from '../../window/browser/window-api.js';
@@ -14,9 +15,9 @@ export function useDesktopPreload(
 	const recentKeys = computed(() => (Array.isArray(recent.value) ? recent.value : []));
 	const loads = new WeakMap<PluginComponentEntry, Promise<void>>();
 	const attempted = new WeakSet<PluginComponentEntry>();
+	const lifetime = new AbortController();
 	let cancelIdle: (() => void) | undefined;
 	let idleLoading = false;
-	let disposed = false;
 
 	const candidates = computed(() =>
 		[...new Set([...recentKeys.value, ...suggestedKeys()])]
@@ -29,10 +30,12 @@ export function useDesktopPreload(
 		const existing = loads.get(entry);
 		if (existing) return existing;
 		attempted.add(entry);
-		const loading = Promise.resolve()
-			.then(() => {
-				if (!disposed && !entry.lifetime.signal.aborted) return entry.preload?.();
-			})
+		const signal = AbortSignal.any([lifetime.signal, entry.lifetime.signal]);
+		const preload = Promise.resolve().then(() => {
+			signal.throwIfAborted();
+			return entry.preload?.();
+		});
+		const loading = pTimeout(preload, { milliseconds: Infinity, signal })
 			.then(() => undefined)
 			.catch(() => {
 				loads.delete(entry);
@@ -42,12 +45,18 @@ export function useDesktopPreload(
 	}
 
 	function schedule(): void {
-		if (disposed || cancelIdle || idleLoading || !candidates.value.some((entry) => !attempted.has(entry))) return;
+		if (
+			lifetime.signal.aborted ||
+			cancelIdle ||
+			idleLoading ||
+			!candidates.value.some((entry) => !attempted.has(entry))
+		)
+			return;
 
 		function run(): void {
 			cancelIdle = undefined;
 			const entry = candidates.value.find((candidate) => !attempted.has(candidate));
-			if (!entry || disposed) return;
+			if (!entry || lifetime.signal.aborted) return;
 			idleLoading = true;
 			void load(entry).then(() => {
 				idleLoading = false;
@@ -66,7 +75,7 @@ export function useDesktopPreload(
 
 	watch(candidates, schedule, { flush: 'post', immediate: true });
 	onScopeDispose(() => {
-		disposed = true;
+		lifetime.abort();
 		cancelIdle?.();
 	});
 

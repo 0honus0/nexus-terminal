@@ -81,6 +81,7 @@ export async function handleHttpStream(
 
 	const bodyStream = body ? new PassThrough() : undefined;
 	let replying: Promise<void> | undefined;
+	let transfer: AbortController | undefined;
 	const context: HttpStreamContext = {
 		method: request.method,
 		headers: {
@@ -104,7 +105,8 @@ export async function handleHttpStream(
 				throw new CodedError('HTTP_STREAM_BODY_NOT_CONSUMED');
 			}
 			if (bodyStream && !bodyStream.readableEnded) response.setHeader('Connection', 'close');
-			replying = writeStream(request, response, signal, options);
+			transfer = new AbortController();
+			replying = writeStream(request, response, AbortSignal.any([signal, transfer.signal]), options);
 			void replying.catch(() => undefined);
 			return replying;
 		},
@@ -129,6 +131,10 @@ export async function handleHttpStream(
 		await handler(input.data as never, context);
 		if (!replying) throw new CodedError('HTTP_STREAM_REPLY_REQUIRED');
 		await replying;
+	} catch (cause) {
+		// A handler may fail after starting its reply. Abort the transfer before waiting for it to drain.
+		transfer?.abort(cause);
+		throw cause;
 	} finally {
 		if (bodyStream) {
 			if (!bodyStream.readableEnded && !response.headersSent && !response.destroyed) {

@@ -117,7 +117,7 @@ export class PluginRuntime {
 		return this.#contributions.entries;
 	}
 
-	/** 清单变化立即取消过期实例。结构队列只等待停用，入口在独立任务中初始化。 */
+	/** 清单变化立即取消过期实例，独立入口可在旧分支清理期间初始化。 */
 	async sync(targets: readonly BrowserPluginTarget[]): Promise<void> {
 		this.#assertOpen();
 		const next = new Map<string, BrowserPluginTarget>();
@@ -145,8 +145,9 @@ export class PluginRuntime {
 		}
 		this.#dependencies.refresh();
 
-		const activations = await this.#enqueue(() => this.#reconcile(plan));
-		await Promise.all(activations);
+		const independent = this.#startAvailable(plan);
+		const remaining = await this.#enqueue(() => this.#reconcile(plan));
+		await Promise.all([...independent, ...remaining]);
 	}
 
 	close(): Promise<void> {
@@ -171,7 +172,7 @@ export class PluginRuntime {
 		}
 		if (this.#closing || this.#targets.value !== plan) return [];
 
-		const { byId, cyclic, order } = plan;
+		const { byId, cyclic } = plan;
 		for (const [id, record] of this.#records) {
 			const target = byId.get(id);
 			const canRetry =
@@ -181,6 +182,7 @@ export class PluginRuntime {
 
 			// 绑定失败时可能还在释放已取得的宿主资源，重建实例前先等待回滚。
 			await record.activation;
+			if (this.#closing || this.#targets.value !== plan) return [];
 			this.#records.delete(id);
 		}
 		if (this.#closing || this.#targets.value !== plan) return [];
@@ -191,10 +193,32 @@ export class PluginRuntime {
 			}
 		}
 
-		// 依赖未就绪时也可以初始化页面。服务准入由共用依赖协调器决定。
+		return this.#startAvailable(plan);
+	}
+
+	#startAvailable(plan: TargetPlan): Promise<void>[] {
+		const { byId, cyclic, order } = plan;
+		const stopping = new Set<string>();
+		for (const [id, record] of this.#records) {
+			const target = byId.get(id);
+			if (cyclic.has(id) && record.failure === 'PLUGIN_DEPENDENCY_CYCLE') continue;
+			if (
+				!target?.enabled ||
+				!sameEntry(record.target, target) ||
+				cyclic.has(id) ||
+				record.instance?.scope.signal.aborted ||
+				record.failure === 'PLUGIN_DEPENDENCY_CYCLE'
+			)
+				stopping.add(id);
+		}
+		// 仅等待同一实例和被替换的依赖。普通后端待就绪仍可先初始化页面。
 		const activations: Promise<void>[] = [];
 		for (const target of order) {
 			if (this.#closing || this.#targets.value !== plan) break;
+			if (stopping.has(target.id) || Object.keys(target.dependsOn).some((id) => stopping.has(id))) {
+				stopping.add(target.id);
+				continue;
+			}
 			const record = this.#records.get(target.id) ?? this.#start(target);
 			if (record.activation) activations.push(record.activation);
 		}
@@ -235,7 +259,7 @@ export class PluginRuntime {
 				log: pluginLog,
 				state: new PluginStateClient(id, scope, state, log),
 				tasks: new PluginTasks(id, scope, log),
-				ws: new PluginWsClient(id, scope),
+				ws: new PluginWsClient(id, scope, log),
 				windows: windows.bind(id, scope),
 			};
 			scope.signal.throwIfAborted();

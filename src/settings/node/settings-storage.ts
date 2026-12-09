@@ -56,31 +56,33 @@ export class SettingsStorage {
 
 	update(input: Partial<SettingsPreferences>, signal: AbortSignal, onlyInitial = false): Promise<SettingsSnapshot> {
 		signal.throwIfAborted();
-		return this.#database.withClient((client) =>
-			client
-				.$extendTables<Tables>()
-				.transaction()
-				.execute(async (db) => {
-					const stored = await this.#read(db);
-					const patch = Object.entries(input);
-					if (!patch.length) return stored;
-					if (
-						stored.revision !== 0 &&
-						(onlyInitial ||
-							patch.every(
-								([key, value]) => stored.preferences[key as keyof SettingsPreferences] === value,
-							))
-					)
-						return stored;
+		const patch = Object.entries(input);
+		return this.#database.withClient(async (client) => {
+			const db = client.$extendTables<Tables>();
+			for (;;) {
+				signal.throwIfAborted();
+				const stored = await this.#read(db);
+				signal.throwIfAborted();
+				if (!patch.length) return stored;
+				if (
+					stored.revision !== 0 &&
+					(onlyInitial ||
+						patch.every(([key, value]) => stored.preferences[key as keyof SettingsPreferences] === value))
+				)
+					return stored;
 
-					const revision = stored.revision + 1;
-					const preferences = { ...stored.preferences, ...input };
-					const value = JSON.stringify(preferences);
-					signal.throwIfAborted();
-					await db.updateTable(settingsTable).set({ revision, value }).where('id', '=', owner).execute();
-					return { revision, preferences };
-				}),
-		);
+				const revision = stored.revision + 1;
+				const preferences = { ...stored.preferences, ...input };
+				// 备份恢复使用另一条连接。修订号已变化时重新读取并合并偏好。
+				const updated = await db
+					.updateTable(settingsTable)
+					.set({ revision, value: JSON.stringify(preferences) })
+					.where('id', '=', owner)
+					.where('revision', '=', stored.revision)
+					.executeTakeFirst();
+				if (updated.numUpdatedRows === 1n) return { revision, preferences };
+			}
+		});
 	}
 
 	validateBackupRows(rows: readonly Record<string, unknown>[]): void {

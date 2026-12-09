@@ -1,5 +1,6 @@
 import { computed, ref, shallowReadonly, shallowRef } from 'vue';
 import { promiseTimeout } from '@vueuse/core';
+import pTimeout from 'p-timeout';
 import { HttpProblemSchema } from '../../http/http-problem-http-types.js';
 import type { LogApi } from '../../log/browser/log-api.js';
 import { CodedError } from '../../utils/error.js';
@@ -87,8 +88,14 @@ export class AuthApi {
 	}
 
 	async reconcileSession(signal: AbortSignal): Promise<void> {
-		await this.#passwordChange?.catch(() => undefined);
-		await this.refresh(signal);
+		const active = AbortSignal.any([signal, this.#signal]);
+		active.throwIfAborted();
+		if (this.#passwordChange)
+			await pTimeout(
+				this.#passwordChange.catch(() => undefined),
+				{ milliseconds: Infinity, signal: active },
+			);
+		await this.refresh(active);
 	}
 
 	reportFailure(cause: unknown): void {
@@ -104,13 +111,14 @@ export class AuthApi {
 		for (let attempt = 0; ; attempt++) {
 			try {
 				await this.refresh(AbortSignal.any([lifetime, AbortSignal.timeout(4000)]));
-				break;
+				if (this.#state.value?.account) return;
+				throw new CodedError('AUTH_STATE_READ_FAILED');
 			} catch (cause) {
-				if (lifetime.aborted || attempt === 2) throw cause;
-				await promiseTimeout(1000);
+				lifetime.throwIfAborted();
+				if (attempt === 2) throw cause;
 			}
+			await pTimeout(promiseTimeout(1000), { milliseconds: Infinity, signal: lifetime });
 		}
-		if (!this.#state.value?.account) throw new CodedError('AUTH_STATE_READ_FAILED');
 	}
 
 	async #change(path: string, input: object, signal: AbortSignal): Promise<void> {

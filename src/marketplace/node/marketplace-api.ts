@@ -48,7 +48,12 @@ import {
 	type MarketplacePluginIssue,
 	type MarketplaceOperation,
 } from '../marketplace-types.js';
-import { planBackupPackages, type BackupOwner, type MarketplaceBackupPlan } from './marketplace-backup.js';
+import {
+	planBackupPackages,
+	type BackupOwner,
+	type MarketplaceBackupPlan,
+	type MarketplaceBackupRestore,
+} from './marketplace-backup.js';
 import { MarketplaceCatalog } from './marketplace-catalog.js';
 import { MarketplaceFrontends } from './marketplace-frontends.js';
 import { affectedInstalled, planMarketplaceInstall, type InstalledPackage } from './marketplace-install-planner.js';
@@ -77,7 +82,7 @@ interface MarketplaceOptions {
 		readonly log: PluginLogApi;
 		readonly state: PluginStateApi;
 		readonly auth: Pick<AuthApi, 'loginProviders'>;
-		readonly backupData: Pick<BackupDataApi, 'clearPluginData'>;
+		readonly backupData: Pick<BackupDataApi, 'clearPluginData' | 'registeredVersions'>;
 	};
 }
 
@@ -117,7 +122,7 @@ export class MarketplaceApi {
 	readonly #runtime: MarketplaceOptions['services']['runtime'];
 	readonly #storage: MarketplaceStorage;
 	readonly #packages: MarketplacePackages;
-	readonly #backupData: Pick<BackupDataApi, 'clearPluginData'>;
+	readonly #backupData: MarketplaceOptions['services']['backupData'];
 	readonly #catalog: MarketplaceCatalog;
 	readonly #frontends: MarketplaceFrontends;
 	readonly #log: PluginLogApi;
@@ -359,25 +364,24 @@ export class MarketplaceApi {
 	async describeBackup(owners: readonly BackupOwner[], signal: AbortSignal): Promise<BackupPackage[]> {
 		const [installed, repositories] = await Promise.all([this.#storage.list(), this.#storage.listRepositories()]);
 		const records = new Map(installed.map((item) => [item.pluginId, item]));
+		const backupVersions = new Map(owners.map(({ pluginId, pluginVersion }) => [pluginId, pluginVersion]));
 		const repositoryUrls = new Map(repositories.map(({ id, url }) => [id, url]));
 		const packages = new Map<string, BackupPackage>();
-		const remaining = [...owners];
+		const remaining = [...backupVersions.keys()];
 		while (remaining.length) {
 			signal.throwIfAborted();
-			const { pluginId, pluginVersion } = remaining.pop()!;
+			const pluginId = remaining.pop()!;
 			const record = records.get(pluginId);
-			if (!record) continue;
-			if (record.version !== pluginVersion) throw new CodedError('BACKUP_PLUGIN_VERSION_CONFLICT');
-			if (packages.has(pluginId)) continue;
+			if (!record || packages.has(pluginId)) continue;
+			const pluginVersion = backupVersions.get(pluginId) ?? record.version;
+			// 停用的插件可能尚未准备新版存储，归档仍保存旧版数据。
+			if (record.version !== pluginVersion) continue;
 			const { manifest } = await inspectInstalled(record);
 			if (!manifest) continue;
 			const dependsOn = manifest.nexus.dependsOn ?? {};
 			const repositoryUrl = record.repositoryId ? repositoryUrls.get(record.repositoryId) : undefined;
 			packages.set(pluginId, { pluginId, pluginVersion, repositoryUrl, dependsOn, enabled: record.enabled });
-			for (const id of Object.keys(dependsOn)) {
-				const dependency = records.get(id);
-				if (dependency) remaining.push({ pluginId: id, pluginVersion: dependency.version });
-			}
+			remaining.push(...Object.keys(dependsOn));
 		}
 		signal.throwIfAborted();
 		return [...packages.values()];
@@ -390,10 +394,11 @@ export class MarketplaceApi {
 	): Promise<MarketplaceBackupPlan> {
 		this.#assertOpen();
 		signal.throwIfAborted();
-		const [snapshot, records, retained] = await Promise.all([
+		const [snapshot, records, retained, registered] = await Promise.all([
 			this.#catalog.snapshot(),
 			this.#storage.list(),
 			this.#storage.listRetained(),
+			this.#backupData.registeredVersions(signal),
 		]);
 		const limit = pLimit(8);
 		const installed = await Promise.all(
@@ -415,7 +420,11 @@ export class MarketplaceApi {
 			if (this.#runtime.get(name) || retained.some((item) => item.pluginId === name && item.version !== version))
 				throw new CodedError('BACKUP_PLUGIN_VERSION_CONFLICT');
 		}
-		return plan;
+		const ownersWithData = new Set(owners.map(({ pluginId }) => pluginId));
+		const unprepared = plan.present.filter(
+			({ pluginId, version }) => ownersWithData.has(pluginId) && registered.get(pluginId) !== version,
+		);
+		return { ...plan, unprepared };
 	}
 
 	/** 与市场变更串行。仅暂停实际写入数据的插件，缺失的包在数据提交前不交给激活。 */
@@ -423,7 +432,7 @@ export class MarketplaceApi {
 		owners: readonly BackupOwner[],
 		packages: readonly BackupPackage[],
 		confirmed: MarketplaceBackupPlan,
-		restore: (signal: AbortSignal) => Promise<Result>,
+		restore: MarketplaceBackupRestore<Result>,
 		signal: AbortSignal,
 	): Promise<Result> {
 		return this.#change(async () => {
@@ -451,19 +460,26 @@ export class MarketplaceApi {
 					const item: (typeof prepared)[number] = { directory, pluginId: source.pluginId };
 					prepared.push(item);
 					const target = { pluginId: source.pluginId, version: source.version, directory };
-					await this.#runtime.prepareInstalled(target, lifetime);
+					await this.#runtime.prepareInstalled(target, lifetime, (tables) =>
+						restore.validateDeclarations(target.pluginId, tables),
+					);
 					lifetime.throwIfAborted();
 					item.record = await this.#storage.commitPackage(target, source, false);
 				}
 
-				const result = await restore(lifetime);
-				restored = true;
-				// 先持久化启动意图，再让运行时根据依赖顺序激活整批。
-				for (const { step, enabled } of plan.installs) {
-					if (!enabled || lifetime.aborted) continue;
-					const record = await this.#storage.setEnabled(step.package.name, true);
-					if (record) resume.push(record);
+				for (const record of plan.unprepared) {
+					await this.#runtime.prepareInstalled(record, lifetime, (tables) =>
+						restore.validateDeclarations(record.pluginId, tables),
+					);
 				}
+
+				const result = await restore.write(lifetime);
+				restored = true;
+				// 数据已提交，后续取消也要保留启用意图，供当前运行时或下次启动使用。
+				const enable = plan.installs.flatMap(({ step, enabled }) =>
+					enabled ? [{ pluginId: step.package.name, enabled }] : [],
+				);
+				if (enable.length) resume.push(...(await this.#storage.commitPackages(enable)));
 				return result;
 			} finally {
 				if (!restored) {

@@ -2,7 +2,8 @@
 
 import { familySync } from 'detect-libc';
 import { checkEngine, checkPlatform } from 'npm-install-checks';
-import satisfies from 'semver/functions/satisfies.js';
+import gte from 'semver/functions/gte.js';
+import minVersion from 'semver/ranges/min-version.js';
 import hostPackage from '../../../package.json' with { type: 'json' };
 import type { PluginManifest } from '../plugin-manifest-types.js';
 
@@ -25,12 +26,13 @@ export function readPluginEnvironment(): PluginEnvironment {
 	};
 }
 
-/** 安装规划和实际加载使用相同的宿主版本、平台和 Node 引擎要求。 */
+/** 安装规划和实际加载使用相同的宿主最低版本、平台和 Node 引擎要求。 */
 export function checkPluginEnvironment(
 	manifest: PluginManifest,
 	environment: PluginEnvironment,
 ): 'PLUGIN_SDK_INCOMPATIBLE' | 'PLUGIN_ENVIRONMENT_UNSUPPORTED' | undefined {
-	if (!satisfies(hostPackage.version, manifest.peerDependencies['nexus-terminal'])) return 'PLUGIN_SDK_INCOMPATIBLE';
+	const minimumSdk = minVersion(manifest.peerDependencies['nexus-terminal']);
+	if (!minimumSdk || !gte(hostPackage.version, minimumSdk)) return 'PLUGIN_SDK_INCOMPATIBLE';
 	if (manifest.libc && !environment.libc) return 'PLUGIN_ENVIRONMENT_UNSUPPORTED';
 
 	try {

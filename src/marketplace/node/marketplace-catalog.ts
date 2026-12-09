@@ -88,6 +88,7 @@ async function fetchCatalog(url: string, signal: AbortSignal): Promise<Repositor
 export class MarketplaceCatalog {
 	readonly #storage: MarketplaceStorage;
 	readonly #change: Change;
+	readonly #refreshes = new Map<string, AbortController>();
 
 	constructor(storage: MarketplaceStorage, change: Change) {
 		this.#storage = storage;
@@ -171,7 +172,7 @@ export class MarketplaceCatalog {
 		{ repositoryId },
 		signal,
 	) => {
-		await this.#change(() => this.#refresh(repositoryId, signal));
+		await this.#refresh(repositoryId, signal);
 		return {};
 	};
 
@@ -260,13 +261,23 @@ export class MarketplaceCatalog {
 
 	async #refresh(id: string, signal: AbortSignal): Promise<void> {
 		signal.throwIfAborted();
-		const record = (await this.#storage.listRepositories()).find((repository) => repository.id === id);
-		if (!record) throw new HttpFailure(404, 'MARKETPLACE_REPOSITORY_NOT_FOUND');
+		this.#refreshes.get(id)?.abort();
+		const refresh = new AbortController();
+		this.#refreshes.set(id, refresh);
+		const active = AbortSignal.any([signal, refresh.signal]);
+		try {
+			const record = (await this.#storage.listRepositories()).find((repository) => repository.id === id);
+			active.throwIfAborted();
+			if (!record) throw new HttpFailure(404, 'MARKETPLACE_REPOSITORY_NOT_FOUND');
 
-		// 请求断开或 App 关闭后，迟到的目录不能覆盖上次成功的缓存。
-		const catalog = await fetchCatalog(record.url, signal);
-		signal.throwIfAborted();
-		await this.#storage.updateRepository(record, catalog);
+			// 远端等待期间允许修改仓库。提交时复核地址和当前刷新请求。
+			const catalog = await fetchCatalog(record.url, active);
+			await this.#change(() => this.#storage.refreshRepository(record, catalog, active));
+		} catch (cause) {
+			if (!refresh.signal.aborted) throw cause;
+		} finally {
+			if (this.#refreshes.get(id) === refresh) this.#refreshes.delete(id);
+		}
 	}
 
 	#normalize(address: string): string {

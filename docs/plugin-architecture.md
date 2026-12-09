@@ -22,6 +22,8 @@
 
 插件可为 HTTP 流路由声明 `body: 'multipart'`。宿主检查带 boundary 的 `multipart/form-data`，保留原始 `Content-Type` 和请求体流，并用请求取消信号管理传输。各插件负责表单字段、文件数量及大小校验。
 
+HTTP JSON 路由可用 `maxJsonBodyBytes` 指定该请求体的字节上限。默认额度为 2 MiB。
+
 独立浏览器产物目录内与入口同层的 `*.wasm.worker.mjs` 可通过同源模块 Worker 编译 WebAssembly。Worker 的网络请求和动态脚本加载仍受限制，配套资源由插件浏览器入口从本包读取。
 
 ## 主题插件

@@ -67,7 +67,9 @@ export class StateClient {
 					onSessionExpired();
 					return;
 				}
-				for (const subscription of this.#subscriptions.values()) this.#invalidate(subscription, 'disconnected');
+				for (const subscription of [...this.#subscriptions.values()]) {
+					if (this.#registered(subscription)) this.#invalidate(subscription, 'disconnected');
+				}
 			},
 
 			onError: () => this.#report('STATE_CONNECTION_FAILED'),
@@ -88,7 +90,10 @@ export class StateClient {
 		const subscription: Subscription = {
 			topic: parsed,
 
-			updated: (value) => observer.updated(schema.parse(value)),
+			updated: (value) => {
+				const parsed = schema.parse(value);
+				this.#notify(() => observer.updated(parsed));
+			},
 
 			unconfirmed: (reason) => observer.unconfirmed(reason),
 		};
@@ -122,7 +127,7 @@ export class StateClient {
 			frame = StateMessageSchema.parse(typeof data === 'string' ? JSON.parse(data) : undefined);
 		} catch {
 			this.#report('STATE_MESSAGE_INVALID');
-			for (const subscription of this.#subscriptions.values()) this.#resync(subscription);
+			for (const subscription of [...this.#subscriptions.values()]) this.#resync(subscription);
 			return;
 		}
 		const subscription = this.#subscriptions.get(stateTopicKey(frame.topic));
@@ -155,7 +160,6 @@ export class StateClient {
 			subscription.updated(structuredClone(next));
 			subscription.cursor = { instanceId: frame.instanceId, revision: frame.revision, state: next };
 			subscription.resyncing = false;
-			clearTimeout(subscription.retry);
 		} catch {
 			this.#report('STATE_TOPIC_SYNC_FAILED');
 			if (subscription.resyncing && frame.type === 'snapshot') {
@@ -168,10 +172,12 @@ export class StateClient {
 
 	#resync(subscription: Subscription): void {
 		if (subscription.resyncing || !this.#registered(subscription)) return;
+		// A snapshot received before a pending retry may be the response to an earlier, one-shot resync.
+		const command = subscription.cursor && subscription.retry === undefined ? 'resync' : 'subscribe';
 		this.#invalidate(subscription, 'resync');
 		if (!this.#registered(subscription)) return;
 		subscription.resyncing = true;
-		this.#send('resync', subscription.topic);
+		this.#send(command, subscription.topic);
 	}
 
 	#registered(subscription: Subscription): boolean {
@@ -182,15 +188,26 @@ export class StateClient {
 		if (!this.#registered(subscription)) return;
 		clearTimeout(subscription.retry);
 		subscription.retry = setTimeout(() => {
+			subscription.retry = undefined;
 			if (this.#registered(subscription)) this.#send('subscribe', subscription.topic);
 		}, 1000);
 	}
 
 	#invalidate(subscription: Subscription, reason: Unconfirmed): void {
 		clearTimeout(subscription.retry);
+		subscription.retry = undefined;
 		subscription.cursor = undefined;
 		subscription.resyncing = false;
-		subscription.unconfirmed(reason);
+		this.#notify(() => subscription.unconfirmed(reason));
+	}
+
+	#notify(callback: () => unknown): void {
+		try {
+			const result = callback();
+			if (result !== undefined) void Promise.resolve(result).catch(() => this.#report('STATE_OBSERVER_FAILED'));
+		} catch {
+			this.#report('STATE_OBSERVER_FAILED');
+		}
 	}
 
 	#send(type: StateCommand['type'], topic: StateTopic): void {

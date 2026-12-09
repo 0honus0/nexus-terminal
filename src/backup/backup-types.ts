@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { PluginManifestSchema } from '../plugin/plugin-manifest-types.js';
 
+export const backupDataLimit = 16 * 1024 * 1024;
+
 const IdentifierSchema = z
 	.string()
 	.min(1)
@@ -13,7 +15,7 @@ const BackupFieldSchema = z.union([
 	z.strictObject({ secret: z.string().min(1).max(256) }),
 ]);
 
-/** 逻辑表名由宿主绑定插件身份。keys 应与表的主键顺序一致。 */
+/** 逻辑表名由宿主绑定插件身份。version 标记备份数据格式。keys 应与表的主键顺序一致。 */
 export const BackupTableSchema = z
 	.strictObject({
 		table: IdentifierSchema,

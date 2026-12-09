@@ -10,6 +10,10 @@ interface MotionSettings {
 const settingsKey: InjectionKey<MotionSettings> = Symbol('ui.motion');
 const playing = new WeakMap<HTMLElement, { finish: () => void; properties: string[] }>();
 
+export function finishUiMotion(element: HTMLElement): void {
+	playing.get(element)?.finish();
+}
+
 /** UI owns the driver; the host supplies preferences without a UI → App dependency. */
 export function provideUiMotion(settings: MotionSettings) {
 	provide(settingsKey, settings);

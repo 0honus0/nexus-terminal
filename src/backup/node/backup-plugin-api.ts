@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { gunzip, gzip } from 'node:zlib';
+import { LRUCache } from 'lru-cache';
 import { z } from 'zod';
 import hostPackage from '../../../package.json' with { type: 'json' };
 import { HttpFailure } from '../../http/node/http-plugin-api.js';
@@ -8,6 +9,8 @@ import type { MarketplacePlugin } from '../../marketplace/node/marketplace-plugi
 import { MarketplacePluginId } from '../../marketplace/marketplace-types.js';
 import type { BuiltinPlugin, PluginContextApi } from '../../plugin/plugin-api.node.js';
 import {
+	backupPayloadLimit,
+	backupRequestLimit,
 	BackupFileSchema,
 	BackupImportSchema,
 	BackupJobSchema,
@@ -18,14 +21,16 @@ import {
 	BackupStatusSchema,
 	BackupStatusTopic,
 } from '../backup-http-types.js';
-import { BackupPluginId } from '../backup-types.js';
-import { backupDataLimit, type BackupDataApi } from './backup-data-api.js';
+import { backupDataLimit, BackupPluginId } from '../backup-types.js';
+import type { BackupDataApi } from './backup-data-api.js';
 import { CodedError } from '../../utils/error.js';
 
 const compress = promisify(gzip);
 const decompress = promisify(gunzip);
 const archiveContext = 'nexus.backup.v1';
 const empty = z.strictObject({});
+
+type RestorePlan = Awaited<ReturnType<MarketplacePlugin['planBackup']>>;
 
 function digest(payload: string): string {
 	return createHash('sha256').update(payload).digest('hex');
@@ -36,7 +41,15 @@ function ownersOf(entries: readonly { pluginId: string; pluginVersion: string }[
 }
 
 function restoreIssue(cause: unknown) {
-	return BackupRestoreIssueSchema.safeParse(cause instanceof CodedError ? cause.code : undefined).data;
+	const code = cause instanceof CodedError ? cause.code : undefined;
+	return BackupRestoreIssueSchema.safeParse(code === 'BACKUP_VERSION_MISMATCH' ? 'BACKUP_TARGET_MISMATCH' : code)
+		.data;
+}
+
+function targetVersions({ present, installs }: RestorePlan): ReadonlyMap<string, string> {
+	const versions = new Map(present.map(({ pluginId, version }) => [pluginId, version]));
+	for (const { step } of installs) versions.set(step.package.name, step.package.version);
+	return versions;
 }
 
 export class BackupPlugin implements BuiltinPlugin {
@@ -63,14 +76,10 @@ export class BackupPlugin implements BuiltinPlugin {
 		});
 		let status: z.infer<typeof BackupStatusSchema> | null = null;
 		let pending: Promise<void> | undefined;
-		let preview:
-			| {
-					token: string;
-					digest: string;
-					expires: number;
-					marketplace: Awaited<ReturnType<MarketplacePlugin['planBackup']>>;
-			  }
-			| undefined;
+		const previews = new LRUCache<string, { digest: string; marketplace: RestorePlan }>({
+			max: 32,
+			ttl: 5 * 60_000,
+		});
 		context.onDispose(async () => pending);
 
 		const report = (code: string) => log.report({ level: 'warn', code });
@@ -141,7 +150,7 @@ export class BackupPlugin implements BuiltinPlugin {
 						signal.throwIfAborted();
 						if (result.isErr()) throw new HttpFailure(500, 'BACKUP_EXPORT_FAILED');
 						const payload = Buffer.from(result.value).toString('base64');
-						if (payload.length > 1_800_000) throw new HttpFailure(413, 'BACKUP_TOO_LARGE');
+						if (payload.length > backupPayloadLimit) throw new HttpFailure(413, 'BACKUP_TOO_LARGE');
 						return { format: 1 as const, payload };
 					} finally {
 						json.fill(0);
@@ -154,6 +163,7 @@ export class BackupPlugin implements BuiltinPlugin {
 				path: '/preview',
 				input: BackupImportSchema,
 				output: BackupPlanSchema,
+				maxJsonBodyBytes: backupRequestLimit,
 
 				handler: async ({ file, password }: z.infer<typeof BackupImportSchema>, signal) => {
 					if (pending) throw new HttpFailure(409, 'BACKUP_BUSY');
@@ -169,21 +179,21 @@ export class BackupPlugin implements BuiltinPlugin {
 							version: step.package.version,
 							repository: step.repository.label,
 						}));
-						const missing = new Set(installs.map(({ pluginId }) => pluginId));
+						const deferred = new Set(
+							[...installs, ...marketplace.unprepared].map(({ pluginId }) => pluginId),
+						);
 						const plan = await this.#data.preview(
 							archive,
 							{ signal, onDispose: context.onDispose },
-							missing,
+							{
+								deferred,
+								targetVersions: targetVersions(marketplace),
+							},
 						);
 						signal.throwIfAborted();
 						if (pending) throw new HttpFailure(409, 'BACKUP_BUSY');
 						const token = randomUUID();
-						preview = {
-							token,
-							digest: digest(file.payload),
-							expires: Date.now() + 5 * 60_000,
-							marketplace,
-						};
+						previews.set(token, { digest: digest(file.payload), marketplace });
 						return { ...plan, installs, token };
 					} catch (cause) {
 						signal.throwIfAborted();
@@ -200,21 +210,18 @@ export class BackupPlugin implements BuiltinPlugin {
 				input: BackupRestoreSchema,
 				output: BackupStatusSchema,
 				status: 202,
+				maxJsonBodyBytes: backupRequestLimit,
 
 				handler: async ({ file, password, token }: z.infer<typeof BackupRestoreSchema>, signal) => {
 					if (pending) throw new HttpFailure(409, 'BACKUP_BUSY');
-					const plan = preview;
-					if (
-						!plan ||
-						plan.token !== token ||
-						plan.digest !== digest(file.payload) ||
-						plan.expires < Date.now()
-					)
+					const plan = previews.get(token);
+					if (!plan || plan.digest !== digest(file.payload))
 						throw new HttpFailure(409, 'BACKUP_PREVIEW_EXPIRED');
 					const archive = await decode(file, password, signal);
-					if (pending || preview !== plan) throw new HttpFailure(409, 'BACKUP_BUSY');
+					if (pending) throw new HttpFailure(409, 'BACKUP_BUSY');
+					if (previews.get(token) !== plan) throw new HttpFailure(409, 'BACKUP_PREVIEW_EXPIRED');
 					signal.throwIfAborted();
-					preview = undefined;
+					previews.clear();
 					const job = { id: randomUUID(), state: 'restoring' as const };
 					status = job;
 					const owners = ownersOf(archive.entries).filter(
@@ -226,13 +233,29 @@ export class BackupPlugin implements BuiltinPlugin {
 								owners,
 								archive.packages,
 								plan.marketplace,
-								(signal) => this.#data.restore(archive, { signal, onDispose: context.onDispose }),
+								{
+									validateDeclarations: (pluginId, tables) =>
+										this.#data.validateDeclarations(archive, pluginId, tables),
+
+									write: (signal) =>
+										this.#data.restore(
+											archive,
+											{ signal, onDispose: context.onDispose },
+											targetVersions(plan.marketplace),
+										),
+								},
 								context.signal,
 							),
 						)
 						.then(
-							() => {
+							(failedNotifications) => {
 								status = { ...job, state: 'succeeded' };
+								for (const pluginId of failedNotifications)
+									log.report({
+										level: 'warn',
+										code: 'BACKUP_RESTORE_NOTIFICATION_FAILED',
+										params: { pluginId },
+									});
 							},
 							(cause) => {
 								const error = restoreIssue(cause);

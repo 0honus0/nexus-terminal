@@ -184,8 +184,17 @@ export function sendHttpProblem(response: Response, problem: HttpProblemCode | H
 	const [status, code] =
 		typeof problem === 'string' ? [problemStatuses[problem], problem] : [problem.status, problem.code];
 	const body: HttpProblem = { type: 'about:blank', status, code };
-	for (const name of ['Content-Length', 'Content-Encoding', 'Content-Disposition', 'ETag'])
+	for (const name of [
+		'Content-Length',
+		'Content-Encoding',
+		'Content-Disposition',
+		'Content-Range',
+		'Accept-Ranges',
+		'Last-Modified',
+		'ETag',
+	])
 		response.removeHeader(name);
+	response.setHeader('Cache-Control', 'no-store');
 	response.status(status).type('application/problem+json').json(body);
 }
 
@@ -316,10 +325,14 @@ export class HttpRouter {
 		input,
 		output,
 		status,
+		maxJsonBodyBytes,
 		handler,
 	}: HttpJsonRouteRegistration<[HttpHostContext]>): HttpHandler {
 		if (status !== undefined && (!Number.isInteger(status) || status < 200 || status > 299))
 			throw new CodedError('HTTP_ROUTE_STATUS_INVALID');
+		if (maxJsonBodyBytes !== undefined && (!Number.isSafeInteger(maxJsonBodyBytes) || maxJsonBodyBytes < 1))
+			throw new CodedError('HTTP_ROUTE_BODY_LIMIT_INVALID');
+		const parseBody = maxJsonBodyBytes === undefined ? jsonBody : json({ limit: maxJsonBodyBytes });
 
 		const endpoint = this.#endpoints.build({
 			method,
@@ -340,9 +353,9 @@ export class HttpRouter {
 		return async (request, response, signal) => {
 			if (!request.complete) {
 				using cancelBody = addAbortListener(signal, () => request.destroy());
-				await runMiddleware(jsonBody, request, response);
+				await runMiddleware(parseBody, request, response);
 			} else {
-				await runMiddleware(jsonBody, request, response);
+				await runMiddleware(parseBody, request, response);
 			}
 			signal.throwIfAborted();
 			if (!response.writableEnded) {

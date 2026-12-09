@@ -1,0 +1,201 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { MarketplaceDesktopApi } from '../../../src/marketplace/browser/marketplace-desktop-api.js';
+import type { MarketplaceOperation } from '../../../src/marketplace/marketplace-types.js';
+import type { StateClient } from '../../../src/state/browser/state-api.js';
+
+const clearData = { action: 'clear-data', pluginId: '@test/plugin' } as const;
+const queued: MarketplaceOperation = {
+	id: '00000000-0000-4000-8000-000000000001',
+	change: clearData,
+	state: 'queued',
+	createdAt: '2026-12-08T00:00:00.000Z',
+	committed: false,
+};
+const succeeded: MarketplaceOperation = {
+	...queued,
+	state: 'succeeded',
+	committed: true,
+	finishedAt: '2026-12-08T00:00:01.000Z',
+};
+
+const official = {
+	id: '00000000-0000-4000-8000-000000000002',
+	label: 'Official',
+	url: 'https://catalog.example/plugins.json',
+	official: true,
+};
+
+function catalog(version: string) {
+	return [
+		{
+			id: '@test/plugin',
+			versions: [
+				{
+					package: {
+						name: '@test/plugin',
+						version,
+						type: 'module',
+						peerDependencies: { 'nexus-terminal': '>=0.0.2' },
+						nexus: { kind: 'extension', entry: { frontend: './browser.js' } },
+					},
+					distributions: [],
+					repositoryId: official.id,
+				},
+			],
+		},
+	];
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+it.each([204, 502])('publishes the cached catalog before a refresh with status %s completes', async (status) => {
+	const started = Promise.withResolvers<void>();
+	const refresh = Promise.withResolvers<Response>();
+	const cached = catalog('1.0.0');
+	const updated = catalog('1.1.0');
+	let reads = 0;
+	vi.stubGlobal(
+		'fetch',
+		vi.fn<typeof fetch>(async (path) => {
+			if (String(path).endsWith('/repositories')) return Response.json({ items: [official] });
+			if (String(path).endsWith('/refresh')) {
+				started.resolve();
+				return refresh.promise;
+			}
+			expect(String(path)).toMatch(/\/plugins$/u);
+			return Response.json({ items: reads++ === 0 ? cached : updated });
+		}),
+	);
+	const view = new AbortController();
+	const api = new MarketplaceDesktopApi(view.signal, { report: vi.fn() });
+	const reading = api.refreshCatalog(true, view.signal);
+	await started.promise;
+	try {
+		expect(api.catalog.value).toEqual(cached);
+		expect(reads).toBe(1);
+	} finally {
+		refresh.resolve(new Response(null, { status }));
+		if (status === 204) await reading;
+		else await expect(reading).rejects.toMatchObject({ code: 'MARKETPLACE_REQUEST_FAILED' });
+	}
+	expect(api.catalog.value).toEqual(status === 204 ? updated : cached);
+	expect(reads).toBe(status === 204 ? 2 : 1);
+});
+
+it('discards a stale catalog read when the repository view starts a newer read', async () => {
+	const pending = Promise.withResolvers<Response>();
+	let reads = 0;
+	vi.stubGlobal(
+		'fetch',
+		vi.fn<typeof fetch>(async (path) => {
+			if (String(path).endsWith('/repositories')) return Response.json({ items: [] });
+			return reads++ === 0 ? pending.promise : Response.json({ items: catalog('1.1.0') });
+		}),
+	);
+	const scope = new AbortController();
+	const oldView = new AbortController();
+	const api = new MarketplaceDesktopApi(scope.signal, { report: vi.fn() });
+	const obsolete = api.refreshCatalog(true, oldView.signal);
+	oldView.abort();
+	await api.refreshCatalog(false, scope.signal);
+	pending.resolve(Response.json({ items: catalog('1.0.0') }));
+	await expect(obsolete).rejects.toMatchObject({ name: 'AbortError' });
+	expect(api.catalog.value).toEqual(catalog('1.1.0'));
+});
+
+it.each([false, true])(
+	'keeps the more recent operations read whichever response arrives first (%s)',
+	async (newFirst) => {
+		const old = Promise.withResolvers<Response>();
+		const newer = Promise.withResolvers<Response>();
+		vi.stubGlobal('fetch', vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(newer.promise));
+		const api = new MarketplaceDesktopApi(new AbortController().signal, { report: vi.fn() });
+		const first = api.readOperations();
+		const second = api.readOperations();
+		const olderResult = Response.json({ items: [queued] });
+		const newerResult = Response.json({ items: [succeeded] });
+		if (newFirst) {
+			newer.resolve(newerResult);
+			await second;
+			old.resolve(olderResult);
+		} else {
+			old.resolve(olderResult);
+			await first;
+			newer.resolve(newerResult);
+		}
+		await Promise.all([first, second]);
+		expect(api.operations.value).toEqual([succeeded]);
+	},
+);
+
+it('keeps a terminal update received over the state connection while an older HTTP read is pending', async () => {
+	const pending = Promise.withResolvers<Response>();
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(() => pending.promise),
+	);
+	const api = new MarketplaceDesktopApi(new AbortController().signal, { report: vi.fn() });
+	let publish!: (operations: MarketplaceOperation[]) => void;
+	const state: Pick<StateClient, 'subscribe'> = {
+		subscribe(_topic, schema, observer) {
+			publish = (operations) => observer.updated(schema.parse(operations));
+			return () => {};
+		},
+	};
+	const release = api.connect(state);
+	try {
+		const reading = api.readOperations();
+		publish([succeeded]);
+		pending.resolve(Response.json({ items: [queued] }));
+		await expect(reading).resolves.toEqual([succeeded]);
+	} finally {
+		release();
+	}
+});
+
+it.each(['before the response fails', 'during reconciliation'] as const)(
+	'uses the accepted operation announced over WS %s',
+	async (timing) => {
+		const accepted = Promise.withResolvers<string>();
+		const read = Promise.withResolvers<void>();
+		const response = Promise.withResolvers<Response>();
+		const post = Promise.withResolvers<Response>();
+		const fetch = vi.fn<typeof globalThis.fetch>((_path, options) => {
+			if (options?.method === 'POST') {
+				accepted.resolve(JSON.parse(String(options.body)).observationId);
+				return post.promise;
+			}
+			read.resolve();
+			return response.promise;
+		});
+		vi.stubGlobal('fetch', fetch);
+		const report = vi.fn();
+		const api = new MarketplaceDesktopApi(new AbortController().signal, { report });
+		let publish!: (operations: MarketplaceOperation[]) => void;
+		const release = api.connect({
+			subscribe(_topic, schema, observer) {
+				publish = (operations) => observer.updated(schema.parse(operations));
+				return () => {};
+			},
+		});
+		try {
+			const submitted = api.submit(clearData);
+			const settled = submitted.catch((error: unknown) => error);
+			const operation = { ...succeeded, observationId: await accepted.promise };
+			if (timing === 'before the response fails') publish([operation]);
+			post.reject(new TypeError('submission response lost'));
+			if (timing === 'during reconciliation') {
+				await read.promise;
+				publish([operation]);
+			}
+			response.resolve(new Response(null, { status: 503 }));
+			expect(await settled).toEqual(operation);
+			expect(fetch).toHaveBeenCalledTimes(timing === 'during reconciliation' ? 2 : 1);
+			expect(report).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ code: 'MARKETPLACE_OPERATION_SUCCEEDED' }),
+			);
+		} finally {
+			release();
+		}
+	},
+);

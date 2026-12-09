@@ -9,6 +9,7 @@ import {
 	sql,
 	type DatabaseConnection as KyselyConnection,
 	type DatabaseMetadataOptions,
+	type TransactionSettings,
 } from 'kysely';
 import { Migrator, type MigrationProvider } from 'kysely/migration';
 import { GenericSqliteWorkerDialect, GenericSqliteWorkerDriver } from 'kysely-generic-sqlite/worker';
@@ -37,10 +38,17 @@ class TransactionalSqliteAdapter extends SqliteAdapter {
 	}
 }
 
-class SqliteMigrationDriver extends GenericSqliteWorkerDriver<Worker, Record<string, unknown>> {
-	override async beginTransaction(connection: KyselyConnection): Promise<void> {
-		// 先取得写锁，再读取迁移历史，避免其他连接写入后读事务无法升级。
+class SqliteDriver extends GenericSqliteWorkerDriver<Worker, Record<string, unknown>> {
+	override async beginTransaction(connection: KyselyConnection, settings?: TransactionSettings): Promise<void> {
+		if (settings?.accessMode !== 'read write') return super.beginTransaction(connection);
+		// 先取得写事务，避免其他连接提交后当前读快照无法升级为写事务。
 		await connection.executeQuery(CompiledQuery.raw('begin immediate'));
+	}
+}
+
+class SqliteMigrationDriver extends SqliteDriver {
+	override beginTransaction(connection: KyselyConnection): Promise<void> {
+		return super.beginTransaction(connection, { accessMode: 'read write' });
 	}
 }
 
@@ -56,6 +64,8 @@ class DatabaseDialect extends GenericSqliteWorkerDialect<Worker, Record<string, 
 		this.workerExecutor = executor;
 		this.#tablePrefix = workerData.tablePrefix;
 	}
+
+	override readonly createDriver = () => new SqliteDriver(this.workerExecutor);
 
 	override createAdapter(): SqliteAdapter {
 		return new TransactionalSqliteAdapter();
@@ -106,7 +116,10 @@ class DatabaseConnection {
 
 	initialize(signal: AbortSignal): Promise<void> {
 		if (this.#closing) return Promise.reject(new CodedError('DATABASE_CLOSED'));
-		return (this.#initializing ??= this.#initialize(signal));
+		return (this.#initializing ??= this.#initialize(signal).catch((cause: unknown) => {
+			this.#initializing = undefined;
+			throw cause;
+		}));
 	}
 
 	async migrate(migrations: MigrationProvider, signal: AbortSignal, historyPrefix = ''): Promise<void> {
@@ -247,8 +260,10 @@ export class DatabaseApi {
 		finalize: (db: Kysely<unknown>) => Promise<void>,
 	): Promise<void> {
 		const prefix = pluginTablePrefix(ownerId);
-		return this.withClient((client) =>
-			client.transaction().execute(async (db) => {
+		return this.withClient((client) => {
+			signal.throwIfAborted();
+			const transaction = client.transaction().setAccessMode('read write');
+			return transaction.execute(async (db) => {
 				signal.throwIfAborted();
 				const { rows: references } = await sql`
 				select 1 from sqlite_schema as child join pragma_foreign_key_list(child.name) as fk
@@ -272,8 +287,8 @@ export class DatabaseApi {
 				}
 				await finalize(db);
 				signal.throwIfAborted();
-			}),
-		);
+			});
+		});
 	}
 
 	close(): Promise<void> {

@@ -404,3 +404,39 @@ test('停用取消进行中的重载，等待下游清理，恢复时重新绑�
 		resume.resolve();
 	}
 });
+
+test('移除插件时等待同一安装的重载退出，随后可以重新安装', async (t) => {
+	const { directory, runtime } = await setup(t);
+	const pluginId = '@test/remove-during-reload';
+	const cleaning = gate();
+	const release = gate();
+	const hooksPath = join(directory, 'remove-hooks.mjs');
+	await writeFile(hooksPath, 'export const hooks = {};');
+	const hooksUrl = pathToFileURL(hooksPath).href;
+	const { hooks } = (await import(hooksUrl)) as {
+		hooks: { cleaning(): void; release: Promise<void> };
+	};
+	Object.assign(hooks, { cleaning: cleaning.resolve, release: release.promise });
+	const plugin = await writePlugin(
+		directory,
+		pluginId,
+		`import { hooks } from ${JSON.stringify(hooksUrl)};
+		export function activate(ctx) { ctx.self.readiness.set({ state: 'ready' }); }
+		export async function deactivate() { hooks.cleaning(); await hooks.release; }`,
+	);
+	const target = { pluginId, directory: plugin, version: '1.0.0' };
+	assert.deepEqual(await runtime.startInstalled([target]), new Map());
+	const reloading = runtime.reload(pluginId);
+	const cancelled = assert.rejects(reloading, { code: 'PLUGIN_CONTEXT_EXPIRED' });
+	try {
+		await Promise.race([cleaning.promise, reloading]);
+		const removing = runtime.removeInstalled(target);
+		release.resolve();
+		await Promise.all([cancelled, removing]);
+		assert.equal(runtime.get(pluginId), undefined);
+		assert.deepEqual(await runtime.startInstalled([target]), new Map());
+		assert.equal(runtime.get(pluginId)?.runtime, 'running');
+	} finally {
+		release.resolve();
+	}
+});

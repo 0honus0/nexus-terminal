@@ -1,13 +1,15 @@
 import { version as hostVersion } from '../../../package.json' with { type: 'json' };
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { on, once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
+import { gzipSync } from 'node:zlib';
 import { sql } from 'kysely';
 import { create as createArchive } from 'tar';
 import { WebSocket } from 'ws';
@@ -21,15 +23,23 @@ import {
 	BackupStatusTopic,
 } from '../../../src/backup/backup-http-types.js';
 import { BackupDataApi } from '../../../src/backup/node/backup-data-api.js';
-import type { BackupTable } from '../../../src/backup/backup-types.js';
+import { BackupPluginId, type BackupTable } from '../../../src/backup/backup-types.js';
 import { pluginTablePrefix } from '../../../src/database/node/database-api.js';
+import { MarketplaceApi } from '../../../src/marketplace/node/marketplace-api.js';
+import type { MarketplaceBackupPlan } from '../../../src/marketplace/node/marketplace-backup.js';
+import { MarketplacePackages } from '../../../src/marketplace/node/marketplace-packages.js';
 import { MarketplaceRepositorySchema } from '../../../src/marketplace/marketplace-catalog-types.js';
 import { MarketplaceRuntimeImpactSchema } from '../../../src/marketplace/marketplace-http-types.js';
 import { MarketplaceInstallPlanSchema } from '../../../src/marketplace/marketplace-install-types.js';
-import { MarketplaceStorage } from '../../../src/marketplace/node/marketplace-storage.js';
+import { MarketplaceStorage, marketplaceMigrations } from '../../../src/marketplace/node/marketplace-storage.js';
 import { MarketplaceOperationSchema, MarketplacePluginId } from '../../../src/marketplace/marketplace-types.js';
 import { inspectPluginPackage } from '../../../src/plugin/plugin-api.node.js';
 import { PluginScope } from '../../../src/plugin/plugin-api.js';
+import {
+	backup as settingsBackup,
+	migrations as settingsMigrations,
+	SettingsStorage,
+} from '../../../src/settings/node/settings-storage.js';
 import { settingsBase, SettingsSnapshotSchema } from '../../../src/settings/settings-http-types.js';
 import { defaultSettings, SettingsPluginId } from '../../../src/settings/settings-types.js';
 import { readPluginRuntime } from './plugin-test-host.js';
@@ -198,6 +208,10 @@ test('备份已停用插件，跨宿主重加密密文，恢复完成后重新�
 		token: '00000000-0000-4000-8000-000000000000',
 	});
 	assert.equal(withoutPreview.status, 409);
+	const otherPreview = await to.call(backupBase + '/preview', { password, file });
+	assert.equal(otherPreview.status, 200);
+	const otherPlan = BackupPlanSchema.parse(await otherPreview.json());
+	assert.notEqual(otherPlan.token, plan.token);
 
 	const socket = new WebSocket(to.origin.replace('http:', 'ws:') + '/api/state/ws', {
 		headers: { cookie: to.cookie },
@@ -221,6 +235,9 @@ test('备份已停用插件，跨宿主重加密密文，恢复完成后重新�
 	} finally {
 		socket.terminate();
 	}
+	const afterRestore = await to.call(backupBase + '/restore', { password, file, token: otherPlan.token });
+	assert.equal(afterRestore.status, 409);
+	assert.equal((await afterRestore.json()).code, 'BACKUP_PREVIEW_EXPIRED');
 	const row = await to.client.withClient((db) =>
 		db.$extendTables<Tables>().selectFrom('items').selectAll().executeTakeFirstOrThrow(),
 	);
@@ -244,6 +261,368 @@ test('备份已停用插件，跨宿主重加密密文，恢复完成后重新�
 	assert.equal(settingsAfter.preferences.dialogTitlebarSize, 'comfortable');
 	const late = SettingsSnapshotSchema.parse(await (await to.call(settingsBase, { locale: 'en' })).json());
 	assert.deepEqual(late, settingsAfter);
+});
+
+test('含 5 MiB 图片数据的备份可导出、预览并完整恢复', { timeout: 15000 }, async (t) => {
+	const root = await mkdtemp(join(tmpdir(), 'nexus-backup-image-'));
+	const resources = new AsyncDisposableStack();
+	resources.defer(() => rm(root, { recursive: true, force: true }));
+	const app = new App({ dataDirectory: join(root, 'data'), logLevel: 'fatal' });
+	resources.defer(() => app.close());
+	const scope = new PluginScope(() => {});
+	resources.defer(() => scope.close());
+	t.after(() => resources.disposeAsync());
+
+	const directory = join(root, 'plugin');
+	await mkdir(directory);
+	await Promise.all([
+		writeFile(
+			join(directory, 'package.json'),
+			JSON.stringify({
+				name: pluginId,
+				version: '1.0.0',
+				type: 'module',
+				peerDependencies: { 'nexus-terminal': '>=' + hostVersion },
+				nexus: { kind: 'extension', entry: { backend: 'index.mjs' } },
+			}),
+		),
+		writeFile(
+			join(directory, 'index.mjs'),
+			`export const backup = [{ table: 'background_images', version: 1, keys: ['id'], fields: { id: 'plain', document: 'plain' } }];
+			export const migrations = { async getMigrations() { return { '001_images': { async up(db) {
+				await db.schema.createTable('background_images').addColumn('id', 'text', (c) => c.primaryKey())
+					.addColumn('document', 'text', (c) => c.notNull()).execute();
+			} } }; } };
+			export function activate(ctx) { ctx.self.readiness.set({ state: 'ready' }); }`,
+		),
+	]);
+	await app.initialize();
+	await app.startBuiltinPlugins();
+	const database = app.services.get('database');
+	const marketplace = new MarketplaceStorage(database.bind(MarketplacePluginId, scope));
+	await marketplace.register(await inspectPluginPackage(directory));
+	await marketplace.setEnabled(pluginId, true);
+	await app.startExternalPlugins();
+	const storage = database.bind(pluginId, scope);
+	type Images = { background_images: { id: string; document: string } };
+	const bytes = 5 * 1024 * 1024;
+	const document = JSON.stringify({ mime: 'image/png', bytes, data: randomBytes(bytes).toString('base64') });
+	await storage.withClient((db) =>
+		db.$extendTables<Images>().insertInto('background_images').values({ id: 'background', document }).execute(),
+	);
+
+	const origin = app.services.get('http').origin;
+	const login = await fetch(origin + '/api/auth/initialize', {
+		method: 'POST',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({ username: 'fixture', password: 'fixture-owner' }),
+	});
+	assert.equal(login.status, 201);
+	const cookie = login.headers.get('set-cookie')!.split(';', 1)[0];
+	await login.arrayBuffer();
+
+	function request(path: string, body?: object) {
+		return fetch(origin + path, {
+			method: body ? 'POST' : 'GET',
+			headers: { cookie, 'content-type': 'application/json' },
+			body: body && JSON.stringify(body),
+		});
+	}
+
+	const exported = await request(backupBase + '/export', { password });
+	assert.equal(exported.status, 200, exported.ok ? '' : await exported.text());
+	const file = BackupFileSchema.parse(await exported.json());
+	assert.ok(file.payload.length > 2 * 1024 * 1024);
+	const ordinary = await request(settingsBase, { file });
+	assert.equal(ordinary.status, 413);
+	assert.equal((await ordinary.json()).code, 'HTTP_PAYLOAD_TOO_LARGE');
+
+	await storage.withClient((db) => db.$extendTables<Images>().deleteFrom('background_images').execute());
+	const preview = await request(backupBase + '/preview', { password, file });
+	assert.equal(preview.status, 200, preview.ok ? '' : await preview.text());
+	const { token } = BackupPlanSchema.parse(await preview.json());
+	const restore = await request(backupBase + '/restore', { password, file, token });
+	assert.equal(restore.status, 202, restore.ok ? '' : await restore.text());
+	const { id } = BackupStatusSchema.parse(await restore.json());
+	const deadline = AbortSignal.timeout(5000);
+	for (;;) {
+		const { job } = BackupJobSchema.parse(await (await request(backupBase + '/status')).json());
+		if (job?.id === id && job.state !== 'restoring') {
+			assert.equal(job.state, 'succeeded', JSON.stringify(job));
+			break;
+		}
+		await wait(20, undefined, { signal: deadline });
+	}
+	const saved = await storage.withClient((db) =>
+		db.$extendTables<Images>().selectFrom('background_images').selectAll().executeTakeFirstOrThrow(),
+	);
+	assert.equal(
+		createHash('sha256').update(saved.document).digest('hex'),
+		createHash('sha256').update(document).digest('hex'),
+	);
+});
+
+test('宿主升级后仍可恢复符合当前备份表声明的内置偏好', async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), 'nexus-backup-settings-version-'));
+	const resources = new AsyncDisposableStack();
+	resources.defer(() => rm(directory, { recursive: true, force: true }));
+	const app = new App({ dataDirectory: directory, logLevel: 'fatal' });
+	resources.defer(() => app.close());
+	const scope = new PluginScope(() => {});
+	resources.defer(() => scope.close());
+	t.after(() => resources.disposeAsync());
+	await app.initialize();
+	const database = app.services.get('database');
+	await database.migratePlugin(SettingsPluginId, settingsMigrations, scope.signal);
+	const storage = new SettingsStorage(database.bind(SettingsPluginId, scope));
+	const backup = new BackupDataApi({ database, crypto: app.services.get('crypto') });
+	const table = settingsBackup[0];
+	await backup.register(SettingsPluginId, hostVersion, settingsBackup, scope.signal);
+	backup.registerHostTable(
+		SettingsPluginId,
+		table.table,
+		{
+			validate: (rows) => storage.validateBackupRows(rows),
+
+			written: (db, name) => storage.incrementBackupRevision(db, name),
+
+			async committed() {},
+		},
+		scope,
+	);
+
+	// 0.0.1 的偏好还没有弹窗标题栏尺寸与窗口主题色。
+	const preferences = {
+		...defaultSettings,
+		theme: 'dark',
+		dialogTitlebarSize: undefined,
+		windowThemeColor: undefined,
+	};
+	const entry = {
+		pluginId: SettingsPluginId,
+		pluginVersion: '0.0.1',
+		table,
+		rows: [{ id: 'owner', value: JSON.stringify(preferences) }],
+	};
+	const incompatible = backup.parse({ packages: [], entries: [{ ...entry, table: { ...table, version: 2 } }] });
+	await assert.rejects(backup.preview(incompatible, scope), { code: 'BACKUP_VERSION_MISMATCH' });
+	const compatible = backup.parse({ packages: [], entries: [entry] });
+	assert.deepEqual((await backup.preview(compatible, scope)).tables, [
+		{ pluginId: SettingsPluginId, table: table.table, rows: 1 },
+	]);
+	await backup.restore(compatible, scope);
+	const restored = await storage.read();
+	assert.equal(restored.revision, 1);
+	assert.equal(restored.preferences.theme, 'dark');
+});
+
+test('普通插件与依赖升版后按当前备份表声明恢复，停用的插件先准备存储', { timeout: 15000 }, async (t) => {
+	const root = await mkdtemp(join(tmpdir(), 'nexus-backup-plugin-upgrade-'));
+	const resources = new AsyncDisposableStack();
+	resources.defer(() => rm(root, { recursive: true, force: true }));
+	const app = new App({ dataDirectory: join(root, 'data'), logLevel: 'fatal' });
+	resources.defer(() => app.close());
+	const scope = new PluginScope(() => {});
+	resources.defer(() => scope.close());
+	t.after(() => resources.disposeAsync());
+
+	const provider = '@test/backup-provider';
+	const table: BackupTable = { table: 'items', version: 1, keys: ['id'], fields: { id: 'plain', label: 'plain' } };
+
+	async function fixture(name: string, dependsOn: Record<string, string>, script: string) {
+		const directory = join(root, name);
+		await mkdir(directory, { recursive: true });
+		await Promise.all([
+			writeFile(
+				join(directory, 'package.json'),
+				JSON.stringify({
+					name,
+					version: '2.0.0',
+					type: 'module',
+					peerDependencies: { 'nexus-terminal': '>=' + hostVersion },
+					nexus: { kind: 'extension', entry: { backend: 'index.mjs' }, dependsOn },
+				}),
+			),
+			writeFile(join(directory, 'index.mjs'), script),
+		]);
+		return inspectPluginPackage(directory);
+	}
+
+	const [dependency, target] = await Promise.all([
+		fixture(provider, {}, "export function activate(ctx) { ctx.self.readiness.set({ state: 'ready' }); }"),
+		fixture(
+			pluginId,
+			{ [provider]: '^2.0.0' },
+			`export const backup = ${JSON.stringify([table])};
+			export const migrations = { async getMigrations() { return { '002_prepared': { async up(db) {
+				await db.schema.createTable('prepared').addColumn('id', 'text').execute();
+			} } }; } };
+			export function activate() { throw new Error('disabled plugin activated'); }`,
+		),
+	]);
+	await app.initialize();
+	await app.startBuiltinPlugins();
+	const database = app.services.get('database');
+	const storage = new MarketplaceStorage(database.bind(MarketplacePluginId, scope));
+	const crypto = app.services.get('crypto');
+	const data = new BackupDataApi({ database, crypto });
+	const physical = pluginTablePrefix(pluginId);
+	await database.withClient(async (db) => {
+		await sql`create table ${sql.id(physical + 'items')} (id text primary key, label text)`.execute(db);
+		await sql`insert into ${sql.id(physical + 'items')} values ('item', 'current')`.execute(db);
+	});
+	await data.register(pluginId, '1.0.0', [table], scope.signal);
+	await storage.register(dependency);
+	await storage.setEnabled(provider, true);
+	await storage.register(target);
+	await app.startExternalPlugins();
+
+	const origin = app.services.get('http').origin;
+	const login = await fetch(origin + '/api/auth/initialize', {
+		method: 'POST',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({ username: 'fixture', password: 'fixture-owner' }),
+	});
+	assert.equal(login.status, 201);
+	const cookie = login.headers.get('set-cookie')!.split(';', 1)[0];
+	await login.arrayBuffer();
+
+	function call(path: string, payload?: object) {
+		return fetch(origin + backupBase + path, {
+			method: payload ? 'POST' : 'GET',
+			headers: { cookie, 'content-type': 'application/json' },
+			body: payload && JSON.stringify(payload),
+		});
+	}
+
+	async function archive(version: number) {
+		const backup = {
+			packages: [
+				{ pluginId, pluginVersion: '1.0.0', enabled: true, dependsOn: { [provider]: '^1.0.0' } },
+				{ pluginId: provider, pluginVersion: '1.0.0', enabled: true, dependsOn: {} },
+			],
+			entries: [
+				{
+					pluginId,
+					pluginVersion: '1.0.0',
+					table: { ...table, version },
+					rows: [{ id: 'item', label: 'restored' }],
+				},
+			],
+		};
+		const encrypted = await crypto.bind(BackupPluginId, scope).encrypt(gzipSync(JSON.stringify(backup)), {
+			mode: 'password',
+			password,
+			context: 'nexus.backup.v1',
+		});
+		assert.ok(encrypted.isOk());
+		return { format: 1, payload: Buffer.from(encrypted.value).toString('base64') };
+	}
+
+	async function confirm(file: Awaited<ReturnType<typeof archive>>) {
+		const preview = await call('/preview', { file, password });
+		assert.equal(preview.status, 200, preview.status === 200 ? '' : await preview.text());
+		const plan = BackupPlanSchema.parse(await preview.json());
+		assert.deepEqual(plan.installs, []);
+		const response = await call('/restore', { file, password, token: plan.token });
+		assert.equal(response.status, 202);
+		const { id } = BackupStatusSchema.parse(await response.json());
+		const deadline = AbortSignal.timeout(5000);
+		for (;;) {
+			const { job } = BackupJobSchema.parse(await (await call('/status')).json());
+			if (job?.id === id && job.state !== 'restoring') return job;
+			await wait(20, undefined, { signal: deadline });
+		}
+	}
+
+	const exported = await call('/export', { password });
+	assert.equal(exported.status, 200, exported.status === 200 ? '' : await exported.text());
+	const exportedFile = BackupFileSchema.parse(await exported.json());
+	const exportedPreview = await call('/preview', { file: exportedFile, password });
+	assert.equal(exportedPreview.status, 200);
+	const { tables } = BackupPlanSchema.parse(await exportedPreview.json());
+	assert.ok(tables.some((entry) => entry.pluginId === pluginId && entry.table === 'items' && entry.rows === 1));
+
+	const incompatible = await archive(2);
+	assert.equal((await confirm(incompatible)).error, 'BACKUP_TARGET_MISMATCH');
+	assert.deepEqual((await data.export(scope)).entries.find((entry) => entry.pluginId === pluginId)?.rows, [
+		{ id: 'item', label: 'current' },
+	]);
+	assert.equal(
+		(await database.withClient((db) => db.introspection.getTables())).some(
+			({ name }) => name === physical + 'prepared',
+		),
+		false,
+	);
+
+	const compatible = await archive(1);
+	assert.equal((await confirm(compatible)).state, 'succeeded');
+	assert.equal((await storage.get(pluginId))?.version, '2.0.0');
+	assert.equal((await storage.get(pluginId))?.enabled, false);
+	assert.equal(
+		(await readPluginRuntime(origin, cookie)).some((entry) => entry.pluginId === pluginId),
+		false,
+	);
+	const restored = (await data.export(scope)).entries.find((entry) => entry.pluginId === pluginId);
+	assert.equal(restored?.pluginVersion, '2.0.0');
+	assert.deepEqual(restored?.rows, [{ id: 'item', label: 'restored' }]);
+	const rejected = await call('/preview', { file: incompatible, password });
+	assert.equal(rejected.status, 409);
+	assert.equal((await rejected.json()).code, 'BACKUP_TARGET_MISMATCH');
+});
+
+test('备份恢复校验数据时协调其他写入，其他连接仍可读取已提交的数据', async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), 'nexus-backup-concurrent-write-'));
+	const resources = new AsyncDisposableStack();
+	resources.defer(() => rm(directory, { recursive: true, force: true }));
+	const app = new App({ dataDirectory: directory, logLevel: 'fatal' });
+	resources.defer(() => app.close());
+	const scope = new PluginScope(() => {});
+	resources.defer(() => scope.close());
+	t.after(() => resources.disposeAsync());
+	await app.initialize();
+	const database = app.services.get('database');
+	const backup = new BackupDataApi({ database, crypto: app.services.get('crypto') });
+	const table: BackupTable = { table: 'items', version: 1, keys: ['id'], fields: { id: 'plain', label: 'plain' } };
+	const items = sql.id(pluginTablePrefix(pluginId) + table.table);
+	await database.withClient(async (db) => {
+		await sql`create table ${items} (id text primary key, label text not null)`.execute(db);
+		await sql`insert into ${items} values ('item', 'before')`.execute(db);
+		await sql`create table other_plugin_items (id text primary key)`.execute(db);
+	});
+	await backup.register(pluginId, '1.0.0', [table], scope.signal);
+	using other = new DatabaseSync(join(directory, 'nexus.sqlite'), { timeout: 0 });
+	const write = other.prepare('insert into other_plugin_items values (?)');
+	const item = other.prepare('select label from ' + pluginTablePrefix(pluginId) + table.table + ' where id = ?');
+	let checked = false;
+	backup.registerHostTable(
+		pluginId,
+		table.table,
+		{
+			validate() {
+				assert.equal(item.get('item')?.label, 'before');
+				try {
+					write.run('concurrent');
+				} catch (cause) {
+					assert.match(String(cause), /database is locked/u);
+					checked = true;
+				}
+			},
+
+			async written() {},
+
+			async committed() {},
+		},
+		scope,
+	);
+	const archive = backup.parse({
+		packages: [],
+		entries: [{ pluginId, pluginVersion: '1.0.0', table, rows: [{ id: 'item', label: 'after' }] }],
+	});
+	await backup.restore(archive, scope);
+	assert.equal(checked, true);
+	assert.equal(item.get('item')?.label, 'after');
+	assert.equal(write.run('concurrent').changes, 1);
 });
 
 test('恢复普通外键时允许前向引用，无效引用回滚，并拦截触发器和级联副作用', async (t) => {
@@ -330,6 +709,64 @@ test('恢复普通外键时允许前向引用，无效引用回滚，并拦截�
 	]);
 });
 
+test('恢复时先删除归档范围内的关联行，保护范围外的级联引用', async (t) => {
+	const root = await mkdtemp(join(tmpdir(), 'nexus-backup-delete-order-'));
+	const app = new App({ dataDirectory: root, logLevel: 'fatal' });
+	const scope = new PluginScope(() => {});
+	t.after(async () => {
+		await scope.close();
+		await app.close();
+		await rm(root, { recursive: true, force: true });
+	});
+	await app.initialize();
+	const database = app.services.get('database');
+	const backup = new BackupDataApi({ database, crypto: app.services.get('crypto') });
+	const prefix = pluginTablePrefix(pluginId);
+	const profile = sql.id(prefix + 'profiles');
+	const proxy = sql.id(prefix + 'proxies');
+	const local = sql.id(prefix + 'local');
+	await database.withClient(async (db) => {
+		await sql`create table ${profile} (id text primary key)`.execute(db);
+		await sql`create table ${proxy} (profile_id text primary key references ${profile}(id) on delete cascade)`.execute(
+			db,
+		);
+		await sql`create table ${local} (profile_id text primary key references ${profile}(id) on delete cascade)`.execute(
+			db,
+		);
+		await sql`insert into ${profile} values ('kept'), ('added')`.execute(db);
+		await sql`insert into ${proxy} values ('added')`.execute(db);
+		await sql`insert into ${local} values ('added')`.execute(db);
+	});
+	const profiles: BackupTable = { table: 'profiles', version: 1, keys: ['id'], fields: { id: 'plain' } };
+	const proxies: BackupTable = {
+		table: 'proxies',
+		version: 1,
+		keys: ['profile_id'],
+		fields: { profile_id: 'plain' },
+	};
+	await backup.register(pluginId, '1.0.0', [profiles, proxies], scope.signal);
+	const archive = backup.parse({
+		packages: [],
+		entries: [
+			{ pluginId, pluginVersion: '1.0.0', table: profiles, rows: [{ id: 'kept' }] },
+			{ pluginId, pluginVersion: '1.0.0', table: proxies, rows: [] },
+		],
+	});
+	await assert.rejects(backup.preview(archive, scope), { code: 'BACKUP_RESTORE_RELATIONSHIP_UNSAFE' });
+	await assert.rejects(backup.restore(archive, scope), { code: 'BACKUP_RESTORE_RELATIONSHIP_UNSAFE' });
+	await database.withClient(async (db) => {
+		assert.equal((await sql`select * from ${proxy}`.execute(db)).rows.length, 1);
+		assert.equal((await sql`select * from ${local}`.execute(db)).rows.length, 1);
+		await sql`delete from ${local}`.execute(db);
+	});
+	await backup.preview(archive, scope);
+	await backup.restore(archive, scope);
+	assert.deepEqual(
+		(await backup.export(scope)).entries.sort((a, b) => a.table.table.localeCompare(b.table.table)),
+		archive.entries,
+	);
+});
+
 test('备份按批匹配复合主键，沿用 SQLite 排序规则、亲和性和重复检测', async (t) => {
 	const root = await mkdtemp(join(tmpdir(), 'nexus-backup-keys-'));
 	const app = new App({ dataDirectory: root, logLevel: 'fatal' });
@@ -386,6 +823,152 @@ test('备份按批匹配复合主键，沿用 SQLite 排序规则、亲和性和
 		result?.rows,
 		rows.map((_, index) => ({ name: 'Saved', slot: index + 1, label: 'after' })),
 	);
+});
+
+test('恢复入库后的通知失败与数据回滚分开处理', async (t) => {
+	const root = await mkdtemp(join(tmpdir(), 'nexus-backup-notify-'));
+	const app = new App({ dataDirectory: root, logLevel: 'fatal' });
+	const scope = new PluginScope(() => {});
+	t.after(async () => {
+		await scope.close();
+		await app.close();
+		await rm(root, { recursive: true, force: true });
+	});
+	await app.initialize();
+	const database = app.services.get('database');
+	const backup = new BackupDataApi({ database, crypto: app.services.get('crypto') });
+	const backupTable: BackupTable = { table: 'items', version: 1, keys: ['id'], fields: { id: 'plain' } };
+	const owners = ['@test/notify-failure', '@test/notify-success'];
+	const notified: string[] = [];
+	const entries = [];
+	for (const id of owners) {
+		const table = sql.id(pluginTablePrefix(id) + backupTable.table);
+		await database.withClient((db) => sql`create table ${table} (id text primary key)`.execute(db));
+		await backup.register(id, '1.0.0', [backupTable], scope.signal);
+		backup.registerHostTable(
+			id,
+			backupTable.table,
+			{
+				validate() {},
+
+				async written() {},
+
+				async committed() {
+					if (id === owners[0]) throw new Error('fixture notification failed');
+					notified.push(id);
+				},
+			},
+			scope,
+		);
+		entries.push({ pluginId: id, pluginVersion: '1.0.0', table: backupTable, rows: [{ id: 'restored' }] });
+	}
+	const result = await backup.restore(backup.parse({ entries, packages: [] }), scope);
+	assert.deepEqual(result, [owners[0]]);
+	assert.deepEqual(notified, [owners[1]]);
+	assert.deepEqual(await backup.export(scope), {
+		entries: [...entries].sort((a, b) => a.pluginId.localeCompare(b.pluginId)),
+	});
+});
+
+test('备份提交后取消仍保留新安装插件的启用意图', async (t) => {
+	const root = await mkdtemp(join(tmpdir(), 'nexus-backup-enable-'));
+	const app = new App({ dataDirectory: root, logLevel: 'fatal' });
+	const scope = new PluginScope(() => {});
+	const cancellation = new AbortController();
+	t.after(async () => {
+		await scope.close();
+		await app.close();
+		await rm(root, { recursive: true, force: true });
+	});
+	await app.initialize();
+	const database = app.services.get('database');
+	await database.migratePlugin(MarketplacePluginId, marketplaceMigrations, scope.signal);
+	const marketDatabase = database.bind(MarketplacePluginId, scope);
+	const storage = new MarketplaceStorage(marketDatabase);
+	const [savedRepository] = await storage.listRepositories();
+	assert.ok(savedRepository);
+	const repository = { ...savedRepository, official: true };
+	const version = '1.0.0';
+	const directory = join(root, 'fixture');
+	await mkdir(directory);
+	await writeFile(
+		join(directory, 'package.json'),
+		JSON.stringify({
+			name: pluginId,
+			version,
+			type: 'module',
+			peerDependencies: { 'nexus-terminal': '^' + hostVersion },
+			nexus: { kind: 'extension', entry: { backend: 'index.mjs' } },
+		}),
+	);
+	await writeFile(join(directory, 'index.mjs'), 'export function activate() {}');
+	const manifest = (await inspectPluginPackage(directory)).package;
+	const source = { kind: 'repository', pluginId, version, repositoryId: repository.id } as const;
+	const plan: MarketplaceBackupPlan = {
+		present: [],
+		unprepared: [],
+		installs: [
+			{
+				enabled: true,
+				step: {
+					action: 'install',
+					source,
+					repository,
+					package: manifest,
+					distribution: { tarball: new URL('fixture.tgz', repository.url).href },
+				},
+			},
+		],
+	};
+	const start = t.mock.fn(async () => new Map());
+	const market = new MarketplaceApi({
+		scope,
+		directory: root,
+		services: {
+			database: marketDatabase,
+			log: { report() {} },
+			state: { register: () => ({ publish() {} }) },
+			auth: { loginProviders: () => [] },
+			backupData: {
+				async clearPluginData() {},
+
+				async registeredVersions() {
+					return new Map();
+				},
+			},
+			runtime: {
+				get: () => undefined,
+
+				getInstalled: () => undefined,
+
+				startInstalled: start,
+
+				async prepareInstalled() {},
+
+				async stop() {},
+
+				async removeInstalled() {},
+			},
+		},
+	});
+	t.mock.method(market, 'planBackup', async () => plan);
+	t.mock.method(MarketplacePackages.prototype, 'prepare', async () => directory);
+	await market.restoreBackup(
+		[],
+		[],
+		plan,
+		{
+			validateDeclarations() {},
+
+			async write() {
+				assert.equal((await storage.get(pluginId))?.enabled, false);
+				cancellation.abort();
+			},
+		},
+		cancellation.signal,
+	);
+	assert.equal((await storage.get(pluginId))?.enabled, true);
+	assert.equal(start.mock.callCount(), 1);
 });
 
 test('缺少插件时预览只读，确认后安装准确版本并在数据写入后激活', { timeout: 25000 }, async (t) => {

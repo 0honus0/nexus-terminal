@@ -1,7 +1,7 @@
 import { alg } from '@dagrejs/graphlib';
 import { isDeepStrictEqual } from 'node:util';
 import satisfies from 'semver/functions/satisfies.js';
-import type { BackupPackage } from '../../backup/backup-types.js';
+import type { BackupDeclaration, BackupPackage } from '../../backup/backup-types.js';
 import {
 	buildPluginDependencyGraph,
 	checkPluginEnvironment,
@@ -32,7 +32,13 @@ type BackupInstallStep = MarketplaceInstallStep & {
 
 export interface MarketplaceBackupPlan {
 	readonly present: readonly InstalledPlugin[];
+	readonly unprepared: readonly InstalledPlugin[];
 	readonly installs: readonly { readonly step: BackupInstallStep; readonly enabled: boolean }[];
+}
+
+export interface MarketplaceBackupRestore<Result> {
+	validateDeclarations(pluginId: string, declarations: BackupDeclaration | undefined): void;
+	write(signal: AbortSignal): Promise<Result>;
 }
 
 export function planBackupPackages(
@@ -41,34 +47,25 @@ export function planBackupPackages(
 	installed: readonly InstalledPackage[],
 	repositories: readonly MarketplaceRepository[],
 	catalog: readonly MarketplaceCatalogPlugin[],
-): MarketplaceBackupPlan {
+): Pick<MarketplaceBackupPlan, 'present' | 'installs'> {
 	const metadata = new Map(packages.map((item) => [item.pluginId, item]));
 	const local = new Map(installed.map((item) => [item.record.pluginId, item]));
 	const present = new Map<string, InstalledPlugin>();
 	const installs = new Map<string, MarketplaceBackupPlan['installs'][number]>();
 	const env = readPluginEnvironment();
-	const remaining = [...owners];
-	const checked = new Map<string, { id: string; version: string; dependsOn: BackupPackage['dependsOn'] }>();
+	const remaining = owners.map(({ pluginId }) => pluginId);
+	const checked = new Map<string, { id: string; dependsOn: BackupPackage['dependsOn'] }>();
 
 	while (remaining.length) {
-		const { pluginId, pluginVersion } = remaining.pop()!;
+		const pluginId = remaining.pop()!;
+		if (checked.has(pluginId)) continue;
 		const saved = metadata.get(pluginId);
 		const current = local.get(pluginId);
-		const previous = checked.get(pluginId);
-		if (previous) {
-			if (previous.version !== pluginVersion) throw new CodedError('BACKUP_PLUGIN_VERSION_CONFLICT');
-			continue;
-		}
 
 		let dependsOn: BackupPackage['dependsOn'];
 		if (current) {
 			const { record, manifest } = current;
-			if (
-				record.version !== pluginVersion ||
-				!manifest ||
-				(saved && !isDeepStrictEqual(manifest.nexus.dependsOn ?? {}, saved.dependsOn))
-			)
-				throw new CodedError('BACKUP_PLUGIN_VERSION_CONFLICT');
+			if (!manifest) throw new CodedError('BACKUP_PLUGIN_VERSION_CONFLICT');
 			const source = repositories.find(({ id }) => id === record.repositoryId);
 			if (source && saved?.repositoryUrl && source.url !== saved.repositoryUrl)
 				throw new CodedError('BACKUP_PLUGIN_SOURCE_UNAVAILABLE');
@@ -77,7 +74,9 @@ export function planBackupPackages(
 			dependsOn = manifest.nexus.dependsOn ?? {};
 		} else {
 			// 归档中的 URL 只匹配目标已登记的来源，不能自行新增仓库或下载地址。
-			const repository = repositories.find(({ url }) => url === saved?.repositoryUrl);
+			if (!saved) throw new CodedError('BACKUP_PLUGIN_SOURCE_UNAVAILABLE');
+			const { pluginVersion, repositoryUrl } = saved;
+			const repository = repositories.find(({ url }) => url === repositoryUrl);
 			const artifact =
 				repository &&
 				catalog
@@ -85,7 +84,7 @@ export function planBackupPackages(
 					?.versions.find(
 						(item) => item.repositoryId === repository.id && item.package.version === pluginVersion,
 					);
-			if (!saved || !repository || !artifact) throw new CodedError('BACKUP_PLUGIN_SOURCE_UNAVAILABLE');
+			if (!repository || !artifact) throw new CodedError('BACKUP_PLUGIN_SOURCE_UNAVAILABLE');
 
 			const manifest = artifact.package;
 			dependsOn = manifest.nexus.dependsOn ?? {};
@@ -109,11 +108,11 @@ export function planBackupPackages(
 			});
 		}
 
-		checked.set(pluginId, { id: pluginId, version: pluginVersion, dependsOn });
+		checked.set(pluginId, { id: pluginId, dependsOn });
 		for (const [dependency, range] of Object.entries(dependsOn)) {
-			const version = metadata.get(dependency)?.pluginVersion ?? local.get(dependency)?.record.version;
+			const version = local.get(dependency)?.record.version ?? metadata.get(dependency)?.pluginVersion;
 			if (!version || !satisfies(version, range)) throw new CodedError('BACKUP_PLUGIN_DEPENDENCY_UNAVAILABLE');
-			remaining.push({ pluginId: dependency, pluginVersion: version });
+			remaining.push(dependency);
 		}
 	}
 

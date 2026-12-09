@@ -80,3 +80,31 @@ it('根据宿主语言更新主题名称并保留当前主题选择', () => {
 		themes.close();
 	}
 });
+
+it('预览主题停用时恢复已保存主题的变量和模式', async () => {
+	const root = document.createElement('div');
+	const selected = ref(themeId);
+	const themes = new UiThemes(root, selected, ref('en'));
+	try {
+		themes.registerTheme(pluginId, night);
+		const previewId = JSON.stringify([pluginId, 'day']);
+		const remove = themes.registerTheme(pluginId, {
+			id: 'day',
+			label: 'Day',
+			mode: 'light',
+			tokens: { '--ui-primary': 'orange', '--ui-secondary': 'gold' },
+		});
+		themes.previewTheme(previewId);
+		await nextTick();
+		expect(themes.state.value.activeThemeId).toBe(previewId);
+		expect(root.style.getPropertyValue('--ui-secondary')).toBe('gold');
+		remove();
+		await nextTick();
+		expect(themes.state.value).toEqual({ selectedThemeId: themeId, activeThemeId: themeId, previewThemeId: null });
+		expect(root.style.getPropertyValue('--ui-primary')).toBe('#123456');
+		expect(root.style.getPropertyValue('--ui-secondary')).toBe('');
+		expect(root.dataset.uiThemeMode).toBe('dark');
+	} finally {
+		themes.close();
+	}
+});

@@ -46,16 +46,22 @@
 		openMode.value = undefined;
 	}
 
+	function closeIfIdle(focused: Node | null = document.activeElement, hovered = root.value?.matches(':hover')): void {
+		if (
+			openMode.value === 'automatic' &&
+			!hovered &&
+			!root.value?.contains(focused) &&
+			!root.value?.hasAttribute('data-ui-tooltip-open')
+		)
+			openMode.value = undefined;
+	}
+
 	function leave(event: PointerEvent): void {
-		if (openMode.value !== 'automatic' || event.pointerType === 'touch') return;
-		if (!root.value?.contains(document.activeElement)) openMode.value = undefined;
+		if (event.pointerType !== 'touch') closeIfIdle(document.activeElement, false);
 	}
 
 	function blur(event: FocusEvent): void {
-		if (openMode.value !== 'automatic') return;
-		if (event.relatedTarget instanceof Node && root.value?.contains(event.relatedTarget)) return;
-		if (root.value?.matches(':hover')) return;
-		openMode.value = undefined;
+		closeIfIdle(event.relatedTarget instanceof Node ? event.relatedTarget : null);
 	}
 
 	function performAction(): void {
@@ -70,10 +76,12 @@
 		ref="root"
 		class="dock-region"
 		:class="{ 'is-expanded': expanded }"
+		data-ui-tooltip-region
 		@pointerenter="(event) => event.pointerType !== 'touch' && event.buttons === 0 && openAutomatically()"
 		@pointerleave="leave"
 		@focusin="(event) => (event.target as HTMLElement).matches(':focus-visible') && openAutomatically()"
 		@focusout="blur"
+		@ui-tooltip-open-change="closeIfIdle()"
 		@keydown.esc.stop="close"
 	>
 		<UiButton

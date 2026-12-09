@@ -67,18 +67,24 @@ export class PluginStateClient implements PluginStateClientApi {
 		}
 		const log = this.#log;
 
+		function reportFailure(): void {
+			if (!active.aborted)
+				log.report({ source: pluginId, pluginId, level: 'warn', code: 'PLUGIN_STATE_OBSERVER_FAILED' });
+		}
+
 		function listener(status: Status): void {
 			if (active.aborted) return;
 			try {
-				if ('reason' in status) observer.unconfirmed?.(status.reason);
+				let result: unknown;
+				if ('reason' in status) result = observer.unconfirmed?.(status.reason);
 				else {
 					// Zod 的 unknown/custom 可能按引用返回，观察者不能改写共享补丁基线。
 					const parsed = schema.safeParse(structuredClone(status.value));
-					if (parsed.success) observer.updated(parsed.data);
-					else observer.unconfirmed?.('invalid');
+					result = parsed.success ? observer.updated(parsed.data) : observer.unconfirmed?.('invalid');
 				}
+				if (result !== undefined) void Promise.resolve(result).catch(reportFailure);
 			} catch {
-				log.report({ source: pluginId, pluginId, level: 'warn', code: 'PLUGIN_STATE_OBSERVER_FAILED' });
+				reportFailure();
 			}
 		}
 
@@ -103,7 +109,9 @@ export class PluginStateClient implements PluginStateClientApi {
 	#observe(entry: Topic, identity: StateTopic): void {
 		function publish(status: Status): void {
 			entry.current = status;
-			for (const listener of [...entry.listeners]) listener(status);
+			for (const listener of [...entry.listeners]) {
+				if (entry.listeners.has(listener)) listener(status);
+			}
 		}
 
 		// 共享主题的生命周期属于所有订阅者，而非首次调用的组件。
@@ -114,7 +122,7 @@ export class PluginStateClient implements PluginStateClientApi {
 					(client, _, onCleanup) => {
 						if (this.#scope.signal.aborted) return;
 						publish({ reason: 'disconnected' });
-						if (!client) return;
+						if (!client || !entry.effects.active) return;
 						let live = true;
 						let release: (() => void) | undefined;
 						onCleanup(() => {

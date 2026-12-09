@@ -6,13 +6,13 @@ import type { BuiltinPlugin, PluginContextApi } from '../../plugin/plugin-api.no
 import { CodedError } from '../../utils/error.js';
 import { MarketplacePluginId } from '../marketplace-types.js';
 import type { BackupPackage } from '../../backup/backup-types.js';
-import type { BackupOwner, MarketplaceBackupPlan } from './marketplace-backup.js';
+import type { BackupOwner, MarketplaceBackupPlan, MarketplaceBackupRestore } from './marketplace-backup.js';
 import { MarketplaceApi, type MarketplaceRuntime } from './marketplace-api.js';
 import { marketplaceMigrations } from './marketplace-storage.js';
 
 interface MarketplaceHostServices {
 	readonly runtime: MarketplaceRuntime;
-	readonly backupData: Pick<BackupDataApi, 'clearPluginData'>;
+	readonly backupData: Pick<BackupDataApi, 'clearPluginData' | 'registeredVersions'>;
 	readonly auth: Pick<AuthApi, 'loginProviders'>;
 	readonly hostHttp: Pick<HttpApi, 'register'>;
 }
@@ -77,7 +77,7 @@ export class MarketplacePlugin implements BuiltinPlugin {
 		owners: readonly BackupOwner[],
 		packages: readonly BackupPackage[],
 		confirmed: MarketplaceBackupPlan,
-		restore: (signal: AbortSignal) => Promise<Result>,
+		restore: MarketplaceBackupRestore<Result>,
 		signal: AbortSignal,
 	): Promise<Result> {
 		return this.#marketplace().restoreBackup(owners, packages, confirmed, restore, signal);

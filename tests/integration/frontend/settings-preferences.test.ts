@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { flushPromises } from '@vue/test-utils';
 import type { PluginStateObserver } from '../../../src/sdk/browser/index.js';
 import { SettingsPreferencesApi } from '../../../src/settings/browser/settings-preferences-api.js';
 import { defaultSettings, type SettingsSnapshot } from '../../../src/settings/settings-types.js';
@@ -173,6 +174,39 @@ describe('浏览器偏好', () => {
 			expect(fetch.mock.calls.map(([, options]) => options?.method ?? 'GET')).toEqual(['GET', 'GET']);
 		} finally {
 			preferences.disconnect();
+		}
+	});
+
+	it('重新登录后的设置写入不等待旧会话迟迟未返回的保存', async () => {
+		const old = Promise.withResolvers<Response>();
+		const oldSending = Promise.withResolvers<void>();
+		const patch = vi.fn((input: string) => {
+			if (JSON.parse(input).theme === 'dark') {
+				oldSending.resolve();
+				return old.promise;
+			}
+			return Response.json(snapshot(2, 'light'));
+		});
+		vi.stubGlobal('fetch', async (_url: string, options?: RequestInit) =>
+			options?.method === 'PATCH' ? patch(String(options.body)) : Response.json(snapshot(1, 'system')),
+		);
+		const { preferences, log } = session();
+		try {
+			preferences.connect();
+			preferences.update({ theme: 'dark' });
+			await oldSending.promise;
+			preferences.disconnect();
+			preferences.connect();
+			preferences.update({ theme: 'light' });
+			await flushPromises();
+			expect(patch).toHaveBeenCalledTimes(2);
+			old.resolve(Response.json(snapshot(3, 'dark')));
+			await flushPromises();
+			expect(preferences.value.value.theme).toBe('light');
+			expect(log.report).not.toHaveBeenCalled();
+		} finally {
+			preferences.disconnect();
+			old.resolve(Response.json(snapshot(3, 'dark')));
 		}
 	});
 

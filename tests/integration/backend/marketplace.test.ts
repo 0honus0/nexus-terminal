@@ -104,6 +104,7 @@ async function writePlugin(
 	{
 		version = '1.0.0',
 		dependsOn = {},
+		sdk = '>=' + hostVersion,
 		source = 'export function activate() {}',
 		frontendOnly = false,
 		displayName,
@@ -112,6 +113,7 @@ async function writePlugin(
 	}: {
 		version?: string;
 		dependsOn?: Record<string, string>;
+		sdk?: string;
 		source?: string;
 		frontendOnly?: boolean;
 		displayName?: string;
@@ -129,7 +131,7 @@ async function writePlugin(
 				version,
 				displayName,
 				type: 'module',
-				peerDependencies: { 'nexus-terminal': '^' + hostVersion },
+				peerDependencies: { 'nexus-terminal': sdk },
 				nexus: {
 					kind: 'extension',
 					icon,
@@ -260,7 +262,7 @@ function catalogEntry(
 				dependsOn,
 				requiredFor,
 				kind = 'extension',
-				sdk = '^' + hostVersion,
+				sdk = '>=' + hostVersion,
 				distributions,
 			}) => ({
 				repositoryId: 'publisher-controlled-id',
@@ -907,6 +909,54 @@ test('目录重复读取隔离调用方修改，数据库直接替换后重新�
 	assert.equal(await read(), undefined);
 });
 
+test('迟到的目录刷新不能覆盖并发修改的仓库地址和名称', { timeout: 10000 }, async (t) => {
+	const remote = await serveRepositories(t);
+	const before = catalogEntry('@test/before', remote.origin);
+	const after = catalogEntry('@test/after', remote.origin);
+	const oldUrl = remote.publish('/old/catalog.json', [before]);
+	const newUrl = remote.publish('/new/catalog.json', [after]);
+	const { app } = await setup(t);
+	const origin = app.services.get('http').origin;
+	const cookie = await initializeOwner(origin);
+	const { id } = await addRepository(origin, cookie, oldUrl);
+	const path = `${repositoriesPath}/${id}`;
+	const entered = Promise.withResolvers<ServerResponse>();
+	remote.replies.set('/old/catalog.json', (response) => entered.resolve(response));
+
+	const refreshing = marketRequest(origin, path + '/refresh', cookie, 'POST');
+	const oldResponse = await entered.promise;
+	try {
+		const changed = await marketRequest(origin, path, cookie, 'PATCH', { url: newUrl, label: 'Updated' });
+		assert.equal(changed.status, 200);
+	} finally {
+		oldResponse.setHeader('content-type', 'application/json').end(JSON.stringify([before]));
+		assert.equal((await refreshing).status, 204);
+	}
+	const { items: repositories } = MarketplaceRepositoryListSchema.parse(
+		await (await marketRequest(origin, repositoriesPath, cookie)).json(),
+	);
+	assert.deepEqual(
+		repositories.find((repository) => repository.id === id),
+		{
+			id,
+			url: newUrl,
+			label: 'Updated',
+			official: false,
+		},
+	);
+
+	const catalog = async () =>
+		MarketplaceCatalogListSchema.parse(await (await marketRequest(origin, catalogPath, cookie)).json()).items;
+
+	assert.deepEqual(await catalog(), []);
+	assert.equal((await marketRequest(origin, path + '/refresh', cookie, 'POST')).status, 204);
+	const items = await catalog();
+	assert.deepEqual(
+		items.map((item) => item.id),
+		[after.id],
+	);
+});
+
 test('仓库和本地使用同一份清单校验与 Node 引擎约束', { timeout: 10000 }, async (t) => {
 	const { app, directory } = await setup(t);
 	const remote = await serveRepositories(t);
@@ -1099,6 +1149,39 @@ test('安装计划报告来源冲突、循环、SDK 和现有消费者的版本�
 			path: ['@test/consumer', update],
 		},
 	]);
+});
+
+test('宿主高于 SDK 最低版本时可安装和加载旧插件', { timeout: 10000 }, async (t) => {
+	const { app, directory, restart } = await setup(t);
+	const origin = app.services.get('http').origin;
+	const cookie = await initializeOwner(origin);
+	const remote = await serveRepositories(t);
+	const legacy = '@test/legacy-sdk';
+	const sdk = '^0.0.1';
+	const required = '>' + hostVersion;
+	const url = remote.publish('/sdk/catalog.json', [
+		catalogEntry(legacy, remote.origin, [{ sdk }, { version: '2.0.0', sdk: required }]),
+	]);
+	const repository = await addRepository(origin, cookie, url);
+
+	const oldVersion = await previewInstall(origin, cookie, repository.id, legacy);
+	assert.deepEqual(oldVersion.blockers, []);
+	assert.equal(oldVersion.steps[0].package.version, '1.0.0');
+	assert.deepEqual((await previewInstall(origin, cookie, repository.id, legacy, '2.0.0')).blockers, [
+		{ code: 'PLUGIN_SDK_INCOMPATIBLE', pluginId: legacy, required },
+	]);
+
+	await recordInstalledPlugin(app, await writePlugin(directory, legacy, { sdk }));
+	const completed = await observeOperations(t, origin, cookie);
+	const enabled = await setEnabled(origin, legacy, cookie, { enabled: true });
+	assert.equal(enabled.status, 202);
+	const { id } = MarketplaceOperationSchema.parse(await enabled.json());
+	assert.equal((await completed(id)).state, 'succeeded');
+
+	const restarted = await restart();
+	const [installed] = await listInstalledPlugins(restarted.services.get('http').origin, cookie);
+	assert.equal(installed.version, '1.0.0');
+	assert.equal(installed.runtime?.runtime, 'running');
 });
 
 test('从仓库安装并更新实际产物，卸载保留数据，确认清除后只删除该插件数据', { timeout: 25000 }, async (t) => {

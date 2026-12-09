@@ -1,5 +1,6 @@
 <script setup lang="ts">
 	import { Database, Download, FileJson, Package, ShieldCheck, Upload } from '@lucide/vue';
+	import { useTimeoutFn } from '@vueuse/core';
 	import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import type { z } from 'zod';
@@ -17,6 +18,7 @@
 	import { CodedError } from '../../utils/error.js';
 	import type { BackupApi } from './backup-api.js';
 	import {
+		backupFileLimit,
 		BackupFileSchema,
 		BackupJobSchema,
 		BackupStatusTopic,
@@ -47,6 +49,7 @@
 	});
 	const plan = shallowRef<{ preview: z.infer<typeof BackupPlanSchema>; archive: z.infer<typeof BackupFileSchema> }>();
 	const job = shallowRef<z.infer<typeof BackupStatusSchema> | null>(null);
+	const statusConfirmed = ref(false);
 	const loading = ref<'export' | 'inspect' | 'restore'>();
 	const dialog = ref(false);
 	const previewButton = shallowRef<InstanceType<typeof UiButton>>();
@@ -56,6 +59,12 @@
 	const busy = computed(() => !!loading.value || job.value?.state === 'restoring');
 
 	let notifiedJob: string | undefined;
+	let statusRead: AbortController | undefined;
+	let statusRevision = 0;
+	const { start: scheduleStatus, stop: stopStatus } = useTimeoutFn(() => void readStatus(), 1000, {
+		immediate: false,
+	});
+	watch([statusConfirmed, () => job.value?.state], syncStatusRefresh);
 
 	function notifyFinished(next: NonNullable<typeof job.value>): void {
 		if (next.state === 'restoring' || notifiedJob === next.id) return;
@@ -69,7 +78,12 @@
 	}
 
 	function accept(next: typeof job.value, accepted = false): void {
-		if (lifetime.signal.aborted || !next) return;
+		if (lifetime.signal.aborted) return;
+		statusRevision++;
+		if (!next) {
+			job.value = null;
+			return;
+		}
 		const same = job.value?.id === next.id;
 		if (same && job.value!.state !== 'restoring') {
 			// A fast restore can finish through the state topic before its HTTP response arrives.
@@ -81,28 +95,50 @@
 		if (finished || accepted) notifyFinished(next);
 	}
 
-	async function readStatus(): Promise<void> {
-		const current = job.value;
+	function syncStatusRefresh(): void {
+		if (!lifetime.signal.aborted && !statusRead && !statusConfirmed.value && job.value?.state === 'restoring')
+			scheduleStatus();
+		else stopStatus();
+	}
+
+	async function readStatus(afterSubmission = false): Promise<void> {
+		if (lifetime.signal.aborted || (statusRead && !afterSubmission)) return;
+		statusRead?.abort();
+		const request = new AbortController();
+		statusRead = request;
+		const signal = AbortSignal.any([lifetime.signal, request.signal]);
+		const revision = statusRevision;
 		try {
-			const { job: next } = await api.status(lifetime.signal);
-			if (job.value === current) accept(next);
+			const { job: next } = await api.status(signal);
+			if (!signal.aborted && revision === statusRevision) accept(next);
 		} catch {
-			// 状态主题能在重新连接后补上当前快照。
+			// 状态主题重连后会补上快照，进行中的恢复可继续通过 HTTP 核对。
+		} finally {
+			if (statusRead === request) {
+				statusRead = undefined;
+				syncStatusRefresh();
+			}
 		}
 	}
 
 	watch(
 		() => state,
 		(client, _, onCleanup) => {
-			if (!client) return;
-			const unsubscribe = client.subscribe(BackupStatusTopic, BackupJobSchema, {
-				updated: ({ job }) => accept(job),
+			statusConfirmed.value = false;
+			if (client) {
+				const unsubscribe = client.subscribe(BackupStatusTopic, BackupJobSchema, {
+					updated: ({ job }) => {
+						statusConfirmed.value = true;
+						accept(job);
+					},
 
-				unconfirmed: () => {
-					if (!lifetime.signal.aborted) void readStatus();
-				},
-			});
-			onCleanup(unsubscribe);
+					unconfirmed: () => {
+						statusConfirmed.value = false;
+						void readStatus();
+					},
+				});
+				onCleanup(unsubscribe);
+			}
 			void readStatus();
 		},
 		{ immediate: true },
@@ -122,7 +158,7 @@
 					code: cause instanceof CodedError ? cause.code : 'BACKUP_REQUEST_FAILED',
 					userVisible: true,
 				});
-			if (kind === 'restore') void readStatus();
+			if (kind === 'restore') void readStatus(true);
 		} finally {
 			loading.value = undefined;
 		}
@@ -153,7 +189,7 @@
 	async function inspect(): Promise<void> {
 		await run('inspect', async () => {
 			if (!file.value) return;
-			if (file.value.size > 1_900_000) throw new CodedError('BACKUP_TOO_LARGE');
+			if (file.value.size > backupFileLimit) throw new CodedError('BACKUP_TOO_LARGE');
 			const contents = await file.value.text();
 			let fileData: unknown;
 			try {
@@ -181,7 +217,7 @@
 			dialog.value = false;
 			restorePassword.value = '';
 			plan.value = undefined;
-			void readStatus();
+			void readStatus(true);
 		});
 	}
 

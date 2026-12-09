@@ -8,6 +8,7 @@ export function pluginEndpoint(ownerId: string, path: string): URL {
 	const url = new URL(prefix + '/' + path.replace(/^\//u, ''), location.origin);
 	if (url.origin !== location.origin || !url.pathname.startsWith(prefix + '/') || url.hash)
 		throw new CodedError('PLUGIN_ENDPOINT_INVALID');
+	if (url.pathname === prefix + '/') url.pathname = prefix;
 	return url;
 }
 
@@ -41,39 +42,52 @@ export class PluginHttpClient implements PluginHttpClientApi {
 
 	readonly url = (path: string): string => pluginEndpoint(this.#ownerId, path).href;
 
-	readonly request = async (path: string, options?: RequestInit): Promise<Response> => {
-		const signal = this.#signal;
-		const active = options?.signal ? AbortSignal.any([signal, options.signal]) : signal;
-		active.throwIfAborted();
+	readonly request = (path: string, options?: RequestInit): Promise<Response> => this.#fetch(path, options);
+
+	#requestSignal(options?: RequestInit): AbortSignal {
+		return options?.signal ? AbortSignal.any([this.#signal, options.signal]) : this.#signal;
+	}
+
+	async #fetch(
+		path: string,
+		options: RequestInit | undefined,
+		signal = this.#requestSignal(options),
+	): Promise<Response> {
+		signal.throwIfAborted();
 		const response = await fetch(this.url(path), {
 			...options,
 			credentials: 'same-origin',
 			redirect: 'error',
-			signal: active,
+			signal,
 		});
-		if (active.aborted) {
+		if (signal.aborted) {
 			// A response that arrives after cancellation must not retain an unread body.
 			void response.body?.cancel().catch(() => undefined);
-			active.throwIfAborted();
+			signal.throwIfAborted();
 		}
 		return response;
-	};
+	}
 
 	readonly json = async <Schema extends z.ZodType>(
 		path: string,
 		schema: Schema,
 		options?: RequestInit,
 	): Promise<z.output<Schema>> => {
-		const response = await this.request(path, options);
-		if (!response.ok) {
-			const problem = HttpProblemSchema.safeParse(await response.json().catch(() => undefined));
-			this.#signal.throwIfAborted();
-			options?.signal?.throwIfAborted();
-			throw new PluginHttpError(response.status, problem.data?.code ?? 'PLUGIN_HTTP_REQUEST_FAILED');
+		const signal = this.#requestSignal(options);
+		try {
+			const response = await this.#fetch(path, options, signal);
+			if (!response.ok) {
+				const problem = HttpProblemSchema.safeParse(await response.json().catch(() => undefined));
+				throw new PluginHttpError(response.status, problem.data?.code ?? 'PLUGIN_HTTP_REQUEST_FAILED');
+			}
+			const empty =
+				response.status === 204 || response.status === 205 || options?.method?.toUpperCase() === 'HEAD';
+			const body: unknown = empty || response.body === null ? undefined : await response.json();
+			signal.throwIfAborted();
+			return schema.parse(body);
+		} catch (cause) {
+			signal.throwIfAborted();
+			throw cause;
 		}
-		const body: unknown = response.status === 204 ? undefined : await response.json();
-		this.#signal.throwIfAborted();
-		options?.signal?.throwIfAborted();
-		return schema.parse(body);
 	};
 }

@@ -67,7 +67,6 @@ export class MarketplaceFrontendSource {
 	}
 
 	connect(state: Pick<StateClient, 'subscribe'>, onInitialSync: () => void): void {
-		this.#runtime.value = undefined;
 		this.#preloginRuntime.clear();
 		let confirmed = false;
 		let ready = false;
@@ -92,8 +91,8 @@ export class MarketplaceFrontendSource {
 
 			unconfirmed: (reason) => {
 				confirmed = reason === 'unavailable';
-				if (confirmed) this.#installed = [];
-				this.#runtime.value = undefined;
+				if (!confirmed) return;
+				this.#installed = [];
 				void sync();
 			},
 		});
@@ -103,7 +102,9 @@ export class MarketplaceFrontendSource {
 				void sync();
 			},
 
-			unconfirmed: () => {
+			unconfirmed: (reason) => {
+				// 断线或补丁重同步期间沿用最后确认的同版本运行状态。
+				if (reason !== 'unavailable') return;
 				this.#runtime.value = undefined;
 				void sync();
 			},

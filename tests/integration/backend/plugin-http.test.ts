@@ -556,7 +556,16 @@ test('插件原生二进制上传、HEAD、Range 下载复用授权与撤销', {
 						yield await Promise.reject(new Error('source failed before sending a byte'));
 					}
 
-					await reply({ body: Readable.from(chunks()), headers: { 'content-length': 100 } });
+					await reply({
+						body: Readable.from(chunks()),
+						headers: {
+							'content-length': 100,
+							'content-range': 'bytes 0-99/1000',
+							'accept-ranges': 'bytes',
+							'last-modified': 'Mon, 01 Jun 2026 00:00:00 GMT',
+							'cache-control': 'public, max-age=300',
+						},
+					});
 				},
 			},
 			{
@@ -600,7 +609,11 @@ test('插件原生二进制上传、HEAD、Range 下载复用授权与撤销', {
 		assert.equal(part.status, 206);
 		assert.equal(part.headers.get('content-range'), `bytes 0-2/${bytes.length}`);
 		assert.deepEqual(Buffer.from(await part.arrayBuffer()), bytes.subarray(0, 3));
-		await assertProblem(await fetch(`${prefix}/failing`, { headers }), 500, 'HTTP_INTERNAL_ERROR');
+		const failed = await fetch(`${prefix}/failing`, { headers });
+		await assertProblem(failed, 500, 'HTTP_INTERNAL_ERROR');
+		assert.equal(failed.headers.get('cache-control'), 'no-store');
+		for (const header of ['content-range', 'accept-ranges', 'last-modified'])
+			assert.equal(failed.headers.get(header), null, header);
 		await scope.close();
 		await assertProblem(await fetch(url, { headers }), 404, 'HTTP_NOT_FOUND');
 	} finally {
@@ -659,6 +672,47 @@ test('multipart 路由保留浏览器上传的原始流和 boundary', { timeout:
 	} finally {
 		await scope.close();
 		await http.close();
+	}
+});
+
+test('处理函数失败后取消未完成的下载并保留原始响应错误', { timeout: 5000 }, async (t) => {
+	const http = new HttpApi({
+		port: 0,
+		services: { log: { report() {} }, auth: { authenticate: async () => true } },
+	});
+	t.after(() => http.close());
+	const reading = Promise.withResolvers<void>();
+	const failure = Promise.withResolvers<void>();
+	const body = new Readable({
+		read() {
+			reading.resolve();
+		},
+	});
+	http.register([
+		{
+			method: 'get',
+			path: '/failed-download',
+			input: z.strictObject({}),
+
+			async handler(_input, { reply }) {
+				void reply({ body });
+				await failure.promise;
+				throw new HttpFailure(409, 'FILE_CHANGED');
+			},
+		},
+	]);
+	await http.initialize(t.signal);
+	const response = fetch(http.origin + '/api/failed-download', { signal: t.signal });
+	void response.catch(() => undefined);
+	try {
+		await reading.promise;
+		failure.resolve();
+		await setImmediate();
+		assert.equal(body.destroyed, true);
+		await assertProblem(await response, 409, 'FILE_CHANGED');
+	} finally {
+		failure.resolve();
+		body.destroy();
 	}
 });
 

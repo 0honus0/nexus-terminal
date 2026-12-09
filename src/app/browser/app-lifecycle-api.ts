@@ -1,4 +1,4 @@
-import { computed, shallowReadonly, shallowRef, watch, type Ref } from 'vue';
+import { shallowReadonly, shallowRef, watch, type Ref } from 'vue';
 
 export interface PluginLifecycleState {
 	readonly foreground: boolean;
@@ -15,7 +15,7 @@ export interface PluginLifecycleApi {
 /** 一个监听器组负责整个页面的可见性、往返缓存和网络状态。 */
 export class AppLifecycle implements PluginLifecycleApi {
 	readonly #state = shallowRef<PluginLifecycleState>(Object.freeze({ foreground: false, online: false }));
-	readonly #available = computed(() => this.#state.value.foreground && this.#state.value.online);
+	readonly #resumes = shallowRef(0);
 	#pageHidden = false;
 	readonly state: PluginLifecycleApi['state'];
 
@@ -36,8 +36,9 @@ export class AppLifecycle implements PluginLifecycleApi {
 	onResume(listener: () => void | Promise<void>, signal?: AbortSignal): () => void {
 		const active = signal ? AbortSignal.any([this.signal, signal]) : this.signal;
 		if (active.aborted) return () => {};
-		const stop = watch(this.#available, (available) => {
-			if (available && !active.aborted) return listener();
+		const stop = watch(this.#resumes, () => {
+			const { foreground, online } = this.#state.value;
+			if (foreground && online && !active.aborted) return listener();
 		});
 
 		function release(): void {
@@ -53,8 +54,10 @@ export class AppLifecycle implements PluginLifecycleApi {
 		const foreground = !this.#pageHidden && this.browser.document.visibilityState === 'visible';
 		const online = this.browser.navigator.onLine;
 		const previous = this.#state.value;
-		if (previous.foreground !== foreground || previous.online !== online)
-			this.#state.value = Object.freeze({ foreground, online });
+		if (previous.foreground === foreground && previous.online === online) return;
+		this.#state.value = Object.freeze({ foreground, online });
+		// 保留同一轮事件内发生的恢复，避免 Vue 合并更新后只观察到原来的可用状态。
+		if (foreground && online && !(previous.foreground && previous.online)) this.#resumes.value++;
 	};
 
 	readonly #hide = (): void => {

@@ -1,11 +1,19 @@
 import { isDeepStrictEqual } from 'node:util';
+import { alg, Graph } from '@dagrejs/graphlib';
 import { sql, type QueryExecutorProvider, type Kysely } from 'kysely';
 import { z } from 'zod';
 import type { DatabaseApi } from '../../database/node/database-api.js';
 import type { CryptoApi } from '../../crypto/node/crypto-api.js';
 import type { PluginScopeApi } from '../../plugin/plugin-api.js';
 import { CodedError } from '../../utils/error.js';
-import { BackupDeclarationSchema, BackupPackageSchema, BackupTableSchema, type BackupTable } from '../backup-types.js';
+import {
+	backupDataLimit,
+	BackupDeclarationSchema,
+	BackupPackageSchema,
+	BackupTableSchema,
+	type BackupDeclaration,
+	type BackupTable,
+} from '../backup-types.js';
 import {
 	BackupStorage,
 	backupTableName,
@@ -13,8 +21,6 @@ import {
 	type BackupRow as Row,
 	type BackupTables,
 } from './backup-storage.js';
-
-export const backupDataLimit = 16 * 1024 * 1024;
 
 const CellSchema = z.union([
 	z.string(),
@@ -45,11 +51,21 @@ type Cell = z.infer<typeof CellSchema>;
 
 type Connection = Kysely<BackupTables>;
 
+interface BackupPreviewOptions {
+	readonly deferred?: ReadonlySet<string>;
+	readonly targetVersions?: ReadonlyMap<string, string>;
+}
+
 interface Mutation {
 	readonly name: string;
 	readonly keys: readonly string[];
 	readonly before?: Row;
 	readonly changes?: Row;
+}
+
+interface PlannedDeletes {
+	readonly keys: readonly string[];
+	readonly rows: Set<string>;
 }
 
 interface ReferenceColumn {
@@ -96,9 +112,11 @@ async function verifyWrite(
 	db: Connection,
 	mutation: Mutation,
 	references: readonly ReferenceColumn[][],
-): Promise<void> {
+	deletions?: ReadonlyMap<string, PlannedDeletes>,
+): Promise<readonly string[]> {
 	const { before, changes, name, keys } = mutation;
-	if (!before) return;
+	if (!before) return [];
+	const deleteFirst: string[] = [];
 	for (const columns of references) {
 		const first = columns[0]!;
 		const action = changes ? first.on_update : first.on_delete;
@@ -107,10 +125,21 @@ async function verifyWrite(
 		// 父列决定排序规则，单目 + 移除子列表达式的亲和性，模拟 SQLite 的外键比较。
 		const relations = columns.map(({ from, to }) => sql`${sql.id('parent', to!)} = +${sql.id('child', from)}`);
 		const match = keys.map((key) => sql`${sql.id('parent', key)} collate binary = ${before[key]}`);
-		const { rows } = await sql`select 1 from ${sql.id(name)} as parent join ${sql.id(first.child)} as child
-			on ${sql.join(relations, sql` and `)} where ${sql.join(match, sql` and `)} limit 1`.execute(db);
-		if (rows.length) throw new CodedError('BACKUP_RESTORE_RELATIONSHIP_UNSAFE');
+		const related = sql`from ${sql.id(name)} as parent join ${sql.id(first.child)} as child
+			on ${sql.join(relations, sql` and `)} where ${sql.join(match, sql` and `)}`;
+		const planned = !changes && action === 'CASCADE' ? deletions?.get(first.child) : undefined;
+		if (planned) {
+			const fields = planned.keys.map((key) => sql.id('child', key));
+			const { rows } = await sql<Row>`select ${sql.join(fields)} ${related}`.execute(db);
+			if (rows.some((row) => !planned.rows.has(identity(row, planned.keys))))
+				throw new CodedError('BACKUP_RESTORE_RELATIONSHIP_UNSAFE');
+			if (rows.length) deleteFirst.push(first.child);
+		} else {
+			const { rows } = await sql`select 1 ${related} limit 1`.execute(db);
+			if (rows.length) throw new CodedError('BACKUP_RESTORE_RELATIONSHIP_UNSAFE');
+		}
 	}
+	return deleteFirst;
 }
 
 function identity(row: Record<string, unknown>, keys: readonly string[]): string {
@@ -151,6 +180,16 @@ function byKey(db: Connection, name: string, row: Row, keys: readonly string[]) 
 		(query, key) => query.where(sql`${sql.id(key)} collate binary`, '=', row[key]),
 		db.deleteFrom(name),
 	);
+}
+
+function verifyDeclaration(table: BackupTable, declared: BackupDeclaration): void {
+	if (
+		!isDeepStrictEqual(
+			declared.find((item) => item.table === table.table),
+			table,
+		)
+	)
+		throw new CodedError('BACKUP_VERSION_MISMATCH');
 }
 
 export interface BackupHostTableHooks {
@@ -202,6 +241,18 @@ export class BackupDataApi {
 
 	clearPluginData(pluginId: string, signal: AbortSignal): Promise<void> {
 		return this.#storage.clearPluginData(pluginId, signal);
+	}
+
+	registeredVersions(signal: AbortSignal): Promise<ReadonlyMap<string, string>> {
+		return this.#storage.registeredVersions(signal);
+	}
+
+	/** 准备插件存储前，使用当前插件包的声明检查备份兼容性。 */
+	validateDeclarations(archive: ArchiveData, pluginId: string, declarations?: BackupDeclaration): void {
+		const tables = archive.entries.filter((entry) => entry.pluginId === pluginId);
+		if (!tables.length) return;
+		const declared = BackupDeclarationSchema.parse(declarations ?? []);
+		for (const entry of tables) verifyDeclaration(entry.table, declared);
 	}
 
 	export(scope: PluginScopeApi): Promise<ArchiveData> {
@@ -274,7 +325,7 @@ export class BackupDataApi {
 		return archive;
 	}
 
-	async preview(archive: Archive, scope: PluginScopeApi, missing: ReadonlySet<string> = new Set()) {
+	async preview(archive: Archive, scope: PluginScopeApi, { deferred, targetVersions }: BackupPreviewOptions = {}) {
 		await this.#database.withClient((client) =>
 			client
 				.$extendTables<BackupTables>()
@@ -282,8 +333,9 @@ export class BackupDataApi {
 				.execute(async (db) => {
 					await this.#prepareRestore(
 						db,
-						{ entries: archive.entries.filter(({ pluginId }) => !missing.has(pluginId)) },
+						{ entries: archive.entries.filter(({ pluginId }) => !deferred?.has(pluginId)) },
 						scope,
+						targetVersions,
 					);
 				}),
 		);
@@ -296,17 +348,26 @@ export class BackupDataApi {
 		};
 	}
 
-	async restore(archive: Archive, scope: PluginScopeApi): Promise<void> {
+	/** 返回事务提交后未能通知的宿主模块。 */
+	async restore(
+		archive: Archive,
+		scope: PluginScopeApi,
+		targetVersions?: ReadonlyMap<string, string>,
+	): Promise<readonly string[]> {
+		scope.signal.throwIfAborted();
 		const hostTables = archive.entries.flatMap(({ pluginId, table }) => {
 			const host = this.#hostTables.get(pluginId);
-			return host?.table === table.table ? [{ name: backupTableName(pluginId, table), hooks: host.hooks }] : [];
+			return host?.table === table.table
+				? [{ pluginId, name: backupTableName(pluginId, table), hooks: host.hooks }]
+				: [];
 		});
 		await this.#database.withClient((client) =>
 			client
 				.$extendTables<BackupTables>()
 				.transaction()
+				.setAccessMode('read write')
 				.execute(async (db) => {
-					const { mutations, guards } = await this.#prepareRestore(db, archive, scope);
+					const { mutations, guards } = await this.#prepareRestore(db, archive, scope, targetVersions);
 					// 外键继续启用。普通引用在提交时校验，级联等副作用仍会即时执行，因此逐条复核。
 					await sql`pragma defer_foreign_keys = on`.execute(db);
 					for (const mutation of mutations) {
@@ -333,26 +394,66 @@ export class BackupDataApi {
 					scope.signal.throwIfAborted();
 				}),
 		);
-		for (const { hooks } of hostTables) await hooks.committed();
+		const failedNotifications: string[] = [];
+		for (const { pluginId, hooks } of hostTables) {
+			try {
+				await hooks.committed();
+			} catch {
+				failedNotifications.push(pluginId);
+			}
+		}
+		return failedNotifications;
 	}
 
 	/** 预览与实际恢复都在首次写入前检查整批变更。恢复会在当前事务内重新生成计划。 */
-	async #prepareRestore(db: Connection, archive: ArchiveData, scope: PluginScopeApi) {
-		const mutations = await this.#plan(db, archive, scope);
+	async #prepareRestore(
+		db: Connection,
+		archive: ArchiveData,
+		scope: PluginScopeApi,
+		targetVersions?: ReadonlyMap<string, string>,
+	) {
+		const mutations = await this.#plan(db, archive, scope, targetVersions);
 		const guards = await loadWriteGuards(db, mutations);
+		const deletions = new Map<string, PlannedDeletes>();
+		for (const { name, keys, before, changes } of mutations) {
+			if (!before || changes) continue;
+			let planned = deletions.get(name);
+			if (!planned) {
+				planned = { keys, rows: new Set() };
+				deletions.set(name, planned);
+			}
+			planned.rows.add(identity(before, keys));
+		}
+		const dependencies = new Graph({ directed: true });
 		for (const mutation of mutations) {
 			scope.signal.throwIfAborted();
-			await verifyWrite(db, mutation, guards.get(mutation.name) ?? []);
+			const deleteFirst = await verifyWrite(db, mutation, guards.get(mutation.name) ?? [], deletions);
+			for (const child of deleteFirst) dependencies.setEdge(child, mutation.name);
 		}
+		if (!alg.isAcyclic(dependencies)) throw new CodedError('BACKUP_RESTORE_RELATIONSHIP_UNSAFE');
+		const order = new Map(alg.topsort(dependencies).map((name, index) => [name, index + 1]));
+
+		// 先显式删子行，再删父行。实际写入仍检查是否会触发隐式变更。
+		const phase = ({ changes, before, name }: Mutation) => {
+			if (!changes) return order.get(name) ?? 0;
+			return order.size + (before ? 1 : 2);
+		};
+
+		mutations.sort((left, right) => phase(left) - phase(right));
 		return { mutations, guards };
 	}
 
-	async #plan(db: Connection, archive: ArchiveData, scope: PluginScopeApi): Promise<Mutation[]> {
+	async #plan(
+		db: Connection,
+		archive: ArchiveData,
+		scope: PluginScopeApi,
+		targetVersions?: ReadonlyMap<string, string>,
+	): Promise<Mutation[]> {
 		const mutations: Mutation[] = [];
 		for (const entry of archive.entries) {
 			const { pluginId, table, rows } = entry;
 			scope.signal.throwIfAborted();
-			await this.#validate(db, entry);
+			await this.#validate(db, entry, targetVersions?.get(pluginId));
 			const host = this.#hostTables.get(pluginId);
 			if (host?.table === table.table) host.hooks.validate(rows);
 			const name = backupTableName(pluginId, table);
@@ -392,16 +493,14 @@ export class BackupDataApi {
 			for (const before of previous.values()) mutations.push({ name, keys, before });
 		}
 
-		const phase = ({ changes, before }: Mutation) => (!changes ? 0 : before ? 1 : 2);
-
-		return mutations.sort((left, right) => phase(left) - phase(right));
+		return mutations;
 	}
 
-	async #validate(db: Connection, { pluginId, pluginVersion, table }: ArchiveEntry): Promise<void> {
+	async #validate(db: Connection, { pluginId, table }: ArchiveEntry, targetVersion?: string): Promise<void> {
 		const registration = await this.#storage.get(db, pluginId);
-		const declared = registration?.tables.find((item) => item.table === table.table);
-		if (registration?.version !== pluginVersion || !isDeepStrictEqual(declared, table))
+		if (!registration || (targetVersion !== undefined && registration.version !== targetVersion))
 			throw new CodedError('BACKUP_VERSION_MISMATCH');
+		verifyDeclaration(table, registration.tables);
 		const name = backupTableName(pluginId, table);
 		await verifyBackupTable(db, name, table);
 	}

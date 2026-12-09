@@ -5,6 +5,7 @@ import { effectScope, nextTick, ref, shallowRef, watch } from 'vue';
 import { z } from 'zod';
 import { AppLifecycle, type PluginLifecycleApi } from '../../../src/app/browser/app-lifecycle-api.js';
 import { PluginScope } from '../../../src/plugin/plugin-api.js';
+import { PluginDependencies } from '../../../src/plugin/plugin-dependencies.js';
 import type { StateClient } from '../../../src/state/browser/state-api.js';
 import { PluginStateClient } from '../../../src/state/browser/state-plugin-client-api.js';
 import type { LogInput } from '../../../src/log/browser/log-api.js';
@@ -121,6 +122,28 @@ test('恢复通知等待前台和网络状态，并随窗口和插件释放', as
 	browser.dispatchEvent(new Event('pageshow'));
 	await nextTick();
 	assert.deepEqual(calls, ['window', 'plugin', 'plugin']);
+});
+
+test('页面离开和返回的事件挤在同一轮时，仍交付一次恢复通知', async (t) => {
+	const page = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+	const browser = Object.assign(new EventTarget(), { document: page, navigator: { onLine: true } });
+	const app = new AbortController();
+	t.after(() => app.abort());
+	const lifecycle = new AppLifecycle(browser as unknown as Window, app.signal);
+	let resumes = 0;
+	const release = lifecycle.onResume(() => {
+		resumes++;
+	});
+	browser.dispatchEvent(new Event('pagehide'));
+	browser.dispatchEvent(new Event('pageshow'));
+	browser.dispatchEvent(new Event('pageshow'));
+	await nextTick();
+	assert.equal(resumes, 1);
+	browser.dispatchEvent(new Event('pagehide'));
+	browser.dispatchEvent(new Event('pageshow'));
+	release();
+	await nextTick();
+	assert.equal(resumes, 1);
 });
 
 function gate<Value = void>() {
@@ -296,6 +319,116 @@ test('停用不等待迟到的激活结果，晚到的资源仍会释放', { tim
 	}
 	await cleaned.promise;
 	assert.deepEqual(runtime.contributions.value, []);
+});
+
+test('受阻的停用允许后续清单启动独立插件，同一实例和依赖仍等到清理完成', { timeout: 5000 }, async (t) => {
+	const { runtime } = setup();
+	const cleaning = gate();
+	const release = gate();
+	const events: string[] = [];
+	t.after(() => runtime.close());
+	const old = fixture('@test/slow', {
+		activate(context) {
+			context.onDispose(async () => {
+				cleaning.resolve();
+				await release.promise;
+				events.push('old cleaned');
+			});
+		},
+	});
+	const replacement = fixture('@test/slow', {
+		activate: () => {
+			events.push('replacement');
+		},
+	});
+	const dependent = fixture(
+		'@test/dependent',
+		{
+			activate: () => {
+				events.push('dependent');
+			},
+		},
+		{ '@test/slow': '^1.0.0' },
+	);
+	const independent = fixture('@test/independent', {
+		activate: () => {
+			events.push('independent');
+		},
+	});
+	await runtime.sync([old]);
+	const replacing = runtime.sync([replacement, dependent]);
+	try {
+		await cleaning.promise;
+		const updated = runtime.sync([replacement, dependent, independent]);
+		try {
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			assert.deepEqual(events, ['independent']);
+		} finally {
+			release.resolve();
+			await updated;
+		}
+	} finally {
+		release.resolve();
+		await replacing;
+	}
+	assert.deepEqual(events, ['independent', 'old cleaned', 'replacement', 'dependent']);
+});
+
+test('依赖清理按下游顺序执行，另外的服务交付可以先完成', { timeout: 5000 }, async () => {
+	const dependencies = new PluginDependencies(
+		() => {},
+		() => {},
+	);
+	const events: string[] = [];
+	const release = gate();
+	const entered = gate();
+	const connected = gate();
+
+	const register = (id: string, dependsOn: Record<string, string> = {}) => {
+		const owner = dependencies.register({ id, version: '1.0.0', dependsOn }, new PluginScope(() => {}));
+		dependencies.activate(owner);
+		return owner;
+	};
+
+	const root = register('@test/root');
+	const middle = register('@test/middle', { [root.id]: '^1.0.0' });
+	const leaf = register('@test/leaf', { [middle.id]: '^1.0.0' });
+	const other = register('@test/other');
+	const consumer = register('@test/next', { [other.id]: '^1.0.0' });
+	dependencies.provide(root, root.scope, 'service', {});
+	dependencies.provide(other, other.scope, 'service', {});
+	dependencies.use(middle, { upstream: [root.id, 'service'] }, (scope) => {
+		scope.provide('service', {});
+		scope.onDispose(() => {
+			events.push('middle');
+		});
+	});
+	dependencies.use(leaf, { upstream: [middle.id, 'service'] }, (scope) => {
+		scope.onDispose(async () => {
+			entered.resolve();
+			await release.promise;
+			events.push('leaf');
+		});
+		connected.resolve();
+	});
+	dependencies.use(consumer, { upstream: [other.id, 'service'] }, () => {
+		events.push('independent');
+	});
+	dependencies.setReadiness(root, { state: 'ready' });
+	dependencies.setReadiness(middle, { state: 'ready' });
+	await connected.promise;
+	dependencies.markStopping(root);
+	const stopping = dependencies.drain(root);
+	try {
+		await entered.promise;
+		dependencies.setReadiness(other, { state: 'ready' });
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		assert.deepEqual(events, ['independent']);
+	} finally {
+		release.resolve();
+		await stopping;
+	}
+	assert.deepEqual(events, ['independent', 'leaf', 'middle']);
 });
 
 test('同一插件贡献重复时回滚整批，并继续加载无关插件', async (t) => {
@@ -568,6 +701,83 @@ test('状态共享订阅切换后拒绝旧客户端的迟到通知', async (t) =
 	callbacks[1]!(3);
 	callbacks[0]!(4);
 	assert.deepEqual(observed, [1, 3]);
+});
+
+test('切换状态客户端时最后一个订阅者取消，只登记后续仍有效的订阅', async (t) => {
+	const plugin = new PluginScope(() => {});
+	t.after(() => plugin.close());
+	let oldReleases = 0;
+	const previous = {
+		subscribe: () => () => {
+			oldReleases++;
+		},
+	} satisfies Pick<StateClient, 'subscribe'>;
+	let registrations = 0;
+	let publish: ((value: unknown) => void) | undefined;
+	const replacement = {
+		subscribe(_topic, schema, observer) {
+			registrations++;
+			assert.equal(publish, undefined);
+			publish = (value) => observer.updated(schema.parse(value));
+			return () => {
+				publish = undefined;
+			};
+		},
+	} satisfies Pick<StateClient, 'subscribe'>;
+	const current = shallowRef<Pick<StateClient, 'subscribe'>>(previous);
+	const state = new PluginStateClient('@test/consumer', plugin, () => current.value, { report() {} });
+	const view = new AbortController();
+	state.subscribe(
+		'items',
+		z.number(),
+		{
+			updated() {},
+
+			unconfirmed() {
+				if (current.value === replacement) view.abort();
+			},
+		},
+		view.signal,
+	);
+	current.value = replacement;
+	await nextTick();
+	assert.equal(view.signal.aborted, true);
+	assert.equal(oldReleases, 1);
+	assert.equal(registrations, 0);
+
+	const observed: number[] = [];
+	const release = state.subscribe('items', z.number(), { updated: (value) => observed.push(value) });
+	publish?.(2);
+	assert.deepEqual(observed, [2]);
+	assert.equal(registrations, 1);
+	release();
+	assert.equal(publish, undefined);
+});
+
+test('一个观察者撤销同主题的其他订阅时，不再投递本次更新', async (t) => {
+	const scope = new PluginScope(() => {});
+	t.after(() => scope.close());
+	let publish!: (value: number) => void;
+	const client = {
+		subscribe(_topic, schema, observer) {
+			publish = (value) => observer.updated(schema.parse(value));
+			return () => {};
+		},
+	} satisfies Pick<StateClient, 'subscribe'>;
+	const state = new PluginStateClient('@test/shared', scope, () => client, { report() {} });
+	const observed: number[] = [];
+	const stale: number[] = [];
+	state.subscribe('items', z.number(), {
+		updated(value) {
+			release();
+			observed.push(value);
+		},
+	});
+	const release = state.subscribe('items', z.number(), { updated: (value) => stale.push(value) });
+	publish(1);
+	publish(2);
+	assert.deepEqual(observed, [1, 2]);
+	assert.deepEqual(stale, []);
 });
 
 test('首次共享状态订阅失败后不遗留监听作用域', async (t) => {

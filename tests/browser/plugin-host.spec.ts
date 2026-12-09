@@ -272,6 +272,7 @@ test('再次进入时会话确认后先显示桌面，插件就绪后在原位�
 });
 
 test('窗口按钮的全局提示响应悬停和键盘，并随操作关闭', async ({ page, host: _host }) => {
+	await page.clock.install();
 	await page.goto('/');
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
 	const settings = page.getByRole('region', { name: 'Settings', exact: true });
@@ -279,6 +280,19 @@ test('窗口按钮的全局提示响应悬停和键盘，并随操作关闭', as
 	const tooltip = page.getByRole('tooltip', { name: 'Maximize', exact: true });
 	await expect(maximize).not.toHaveAttribute('title');
 	await maximize.hover();
+	await expect(tooltip).toBeVisible();
+	const triggerBounds = (await maximize.boundingBox())!;
+	const tooltipBounds = (await tooltip.boundingBox())!;
+	const [upper, lower] =
+		triggerBounds.y <= tooltipBounds.y ? [triggerBounds, tooltipBounds] : [tooltipBounds, triggerBounds];
+	await page.mouse.move(
+		(upper.x + upper.width / 2 + lower.x + lower.width / 2) / 2,
+		(upper.y + upper.height + lower.y) / 2,
+	);
+	await page.clock.runFor(300);
+	await expect(tooltip).toBeVisible();
+	await tooltip.hover();
+	await page.clock.runFor(300);
 	await expect(tooltip).toBeVisible();
 	await page.mouse.move(1, 1);
 	await expect(tooltip).toHaveCount(0);
@@ -312,6 +326,27 @@ test('窗口按钮的全局提示响应悬停和键盘，并随操作关闭', as
 	await maximize.click();
 	await expect(tooltip).toHaveCount(0);
 	await expect(settings.getByRole('button', { name: 'Restore window', exact: true })).toBeVisible();
+});
+
+test('桌面侧栏在鼠标移入按钮提示时保持展开', async ({ page, host: _host }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.goto('/');
+	const dock = page.locator('.dock-region');
+	const reveal = dock.getByRole('button', { name: 'Show toolbar', exact: true });
+	await expect(reveal).toBeVisible();
+	const handle = (await reveal.boundingBox())!;
+	await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+	await dock.getByRole('button', { name: 'Edit desktop', exact: true }).hover();
+	const tooltip = page.getByRole('tooltip', { name: 'Edit desktop', exact: true });
+	await expect(tooltip).toBeVisible();
+	const bounds = (await tooltip.boundingBox())!;
+	expect(bounds.y + 3).toBeLessThan((await dock.boundingBox())!.y);
+	await tooltip.hover({ position: { x: bounds.width / 2, y: 3 } });
+	await expect(dock).toHaveClass(/\bis-expanded\b/u);
+	await expect(tooltip).toBeVisible();
+	await page.mouse.move(200, 80);
+	await expect(tooltip).toHaveCount(0);
+	await expect(dock).not.toHaveClass(/\bis-expanded\b/u);
 });
 
 for (const keepLoginMethod of [true, false]) {
@@ -439,7 +474,11 @@ test('账号密码登录在桌面就绪时应用账号外观和语言', async ({
 async function dragDialog(page: Page, dialog: Locator, dx: number, dy: number) {
 	const header = dialog.locator('.ui-dialog__header');
 	await expect(header).toHaveCSS('cursor', 'grab');
-	const box = (await header.boundingBox())!;
+	await dragFrom(page, header, dx, dy);
+}
+
+async function dragFrom(page: Page, handle: Locator, dx: number, dy: number) {
+	const box = (await handle.boundingBox())!;
 	const x = box.x + box.width / 2;
 	const y = box.y + box.height / 2;
 	await page.mouse.move(x, y);
@@ -1937,10 +1976,104 @@ test('窗口最大化和还原遵循动画设置，布局直接更新到目标�
 	expect(await changeMode('Maximize')).toEqual({ moving: true, size: full });
 	expect(await changeMode('Restore window')).toEqual({ moving: true, size: initial });
 
+	await changeMode('Maximize');
+	await settings
+		.getByRole('button', { name: 'Restore window', exact: true })
+		.evaluate(async (button: HTMLElement) => {
+			const frame = button.closest<HTMLElement>('.application-window')!;
+			button.click();
+			await new Promise(requestAnimationFrame);
+			const motion = frame.getAnimations()[0]!;
+			motion.pause();
+			motion.currentTime = 35;
+		});
+	await dragFrom(page, settings.getByRole('button', { name: 'Resize Settings', exact: true }), 16, 0);
+	await expect.poll(() => settings.evaluate((frame: HTMLElement) => frame.offsetWidth)).toBe(initial.width + 16);
+
 	await settings.getByRole('switch', { name: 'Motion effects' }).click();
 	await expect(page.locator('html')).toHaveAttribute('data-ui-motion', 'reduced');
 	expect(await changeMode('Maximize')).toEqual({ moving: false, size: full });
 });
+
+test('弹窗入场期间调整宽度使用完整尺寸', async ({ page, host: _host }) => {
+	await page.emulateMedia({ reducedMotion: 'no-preference' });
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.goto('/');
+	const reveal = page.getByRole('button', { name: 'Show toolbar', exact: true });
+	await reveal.evaluate((button: HTMLElement) => button.click());
+	await page.getByRole('button', { name: 'Edit desktop', exact: true }).click();
+	const add = page.getByRole('button', { name: 'Add tile', exact: true });
+	const dialog = page.getByRole('dialog', { name: 'Add tile', exact: true });
+	const resize = dialog.getByRole('button', { name: 'Resize Add tile', exact: true });
+
+	const width = () => dialog.evaluate((element: HTMLElement) => element.offsetWidth);
+
+	for (const input of ['keyboard', 'pointer'] as const) {
+		if (await reveal.isVisible()) await reveal.evaluate((button: HTMLElement) => button.click());
+		await add.evaluate(async (button: HTMLElement) => {
+			button.click();
+			await new Promise(requestAnimationFrame);
+			const entrance = document.querySelector('[data-ui="dialog"]')!.getAnimations()[0]!;
+			entrance.pause();
+			entrance.currentTime = 0;
+		});
+		const before = await width();
+		if (input === 'keyboard') await resize.press('ArrowRight');
+		else await dragFrom(page, resize, 16, 0);
+		await expect.poll(width).toBe(before + 16);
+		await dialog.getByRole('button', { name: 'Close application', exact: true }).click();
+		await expect(dialog).toHaveCount(0);
+	}
+});
+
+test('从左上边缘缩放弹窗到视口边界时，右下角保持原位', async ({ page, host: _host }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.goto('/');
+	await page
+		.getByRole('button', { name: 'Show toolbar', exact: true })
+		.evaluate((button: HTMLElement) => button.click());
+	await page.getByRole('button', { name: 'Edit desktop', exact: true }).click();
+	await page.getByRole('button', { name: 'Add tile', exact: true }).click();
+	const dialog = page.getByRole('dialog', { name: 'Add tile', exact: true });
+	await expect(dialog).toBeVisible();
+	const original = (await dialog.boundingBox())!;
+	const handle = dialog.locator('[data-ui-resize-edges="top left"]');
+	const grip = (await handle.boundingBox())!;
+	await dragFrom(page, handle, 1 - grip.x - grip.width / 2, 1 - grip.y - grip.height / 2);
+	const resized = (await dialog.boundingBox())!;
+	expect(resized.x).toBeCloseTo(16, 0);
+	expect(resized.y).toBeCloseTo(16, 0);
+	expect(resized.x + resized.width).toBeCloseTo(original.x + original.width, 0);
+	expect(resized.y + resized.height).toBeCloseTo(original.y + original.height, 0);
+});
+
+for (const input of ['键盘', '指针'] as const) {
+	test(`${input}放大靠近视口边缘的窗口时只移动右下角`, async ({ page, host: _host }) => {
+		await page.emulateMedia({ reducedMotion: 'reduce' });
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.addInitScript(() => {
+			localStorage.setItem(
+				'nexus.windows.bounds',
+				JSON.stringify({ wide: { 'builtin:settings': { x: 1050, y: 620, width: 360, height: 250 } } }),
+			);
+		});
+		await page.goto('/');
+		await page.getByRole('button', { name: 'Settings', exact: true }).click();
+		const settings = page.getByRole('region', { name: 'Settings', exact: true });
+		const resize = settings.getByRole('button', { name: 'Resize Settings', exact: true });
+		await expect(settings).toBeVisible();
+		expect(await settings.boundingBox()).toEqual({ x: 1050, y: 620, width: 360, height: 250 });
+		if (input === '键盘') {
+			await resize.press('Shift+ArrowRight');
+			await resize.press('Shift+ArrowDown');
+		} else {
+			const grip = (await resize.boundingBox())!;
+			await dragFrom(page, resize, 1439 - grip.x - grip.width / 2, 899 - grip.y - grip.height / 2);
+		}
+		expect(await settings.boundingBox()).toEqual({ x: 1050, y: 620, width: 390, height: 280 });
+	});
+}
 
 test('窗口尺寸、最大化、最小化和分档恢复不丢失应用状态', async ({ page, host: _host }) => {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -2432,8 +2565,13 @@ for (const scenario of ['refresh', 'refresh-failed', 'cache-read-failed']) {
 		const market = page.getByRole('region', { name: 'Plugin Marketplace', exact: true });
 		try {
 			await entered.promise;
-			await expect(market.getByRole('status', { name: 'Loading repositories…', exact: true })).toBeVisible();
-			await expect(market.locator('.catalog-section')).toHaveCount(0);
+			if (scenario === 'cache-read-failed') {
+				await expect(market.getByRole('status', { name: 'Loading repositories…', exact: true })).toBeVisible();
+				await expect(market.locator('.catalog-section')).toHaveCount(0);
+			} else {
+				await expect(market.getByText('Cached application', { exact: true })).toBeVisible();
+				await expect(market.locator('.catalog-card')).toHaveCount(1);
+			}
 		} finally {
 			release.resolve();
 		}
@@ -2650,8 +2788,8 @@ test('发现仅显示未安装的应用和扩展', async ({ page, host: _host })
 	try {
 		await page.reload();
 		await page.getByRole('button', { name: 'Plugin Marketplace', exact: true }).click();
-		await expect(market.getByRole('status', { name: 'Loading repositories…', exact: true })).toBeVisible();
-		await expect(market.locator('.catalog-section')).toHaveCount(0);
+		await expect(market.locator('.catalog-section .ui-count')).toHaveText(['0', '0']);
+		await expect(market.locator('.catalog-card')).toHaveCount(0);
 	} finally {
 		release.resolve();
 	}
@@ -3185,6 +3323,22 @@ test('普通 HTTP 下应用窗口仍可运行 SDK 任务和宿主 HTTP 与 WS �
 	await expect(page.locator('html')).toHaveAttribute('data-background-completed', '');
 	await application.getByRole('button', { name: 'Close application' }).click();
 	await expect(application).toHaveCount(0);
+});
+
+test('缩放中的标题栏按布局距离滚动标签', async ({ page, host: _host }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.goto('/?host-controls');
+	await page.getByRole('button', { name: 'Counter', exact: true }).click();
+	const tabs = page.getByRole('tablist', { name: 'Counter', exact: true });
+	await tabs.evaluate((list: HTMLElement) => {
+		list.style.maxWidth = '150px';
+		list.style.transform = 'scaleX(.5)';
+		list.style.transformOrigin = 'left';
+		for (const tab of list.querySelectorAll<HTMLElement>('.window-tab')) tab.style.minWidth = '140px';
+		list.scrollLeft = 0;
+	});
+	await dragFrom(page, tabs, -20, 0);
+	await expect.poll(() => tabs.evaluate((list) => list.scrollLeft)).toBe(40);
 });
 
 test('关闭按钮在短暂等待时保留图标，持续等待时显示圆圈', async ({ page, host: _host }) => {

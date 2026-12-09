@@ -40,6 +40,24 @@ const manager = marketplace + '/manager';
 const pluginPath = `/api/plugins/${encodeURIComponent(pluginId)}`;
 const publicEntries = Object.keys(pkg.exports).map((name) => 'nexus-terminal/' + name.slice(2));
 
+test('SDK 归档仅包含可解析的公开入口、类型与共享编译产物', async () => {
+	const entries = new Set<string>();
+	await listArchive({
+		file: join(root, 'dist', `nexus-terminal-${pkg.version}.tgz`),
+
+		onentry: (entry) => entries.add(entry.path),
+	});
+	assert.ok(entries.has('package/package.json'));
+	for (const name of publicEntries) {
+		const target = name.slice('nexus-terminal/'.length);
+		assert.ok(entries.has(`package/${target}.js`), name);
+		assert.ok(entries.has(`package/${target}.d.ts`), name);
+	}
+	for (const file of entries) {
+		assert.match(file, /^package\/(?:package\.json|(?:[\w-]+\/)*[\w-]+\.(?:js|d\.ts))$/u);
+	}
+});
+
 async function command(cwd: string, executable: string, ...args: string[]): Promise<string> {
 	try {
 		return (await exec(executable, args, { cwd, timeout: 90_000 })).stdout;
@@ -61,7 +79,7 @@ async function buildPlugin(directory: string): Promise<{ archive: Buffer; manife
 		version: fixture.version,
 		type: 'module',
 		files: ['dist'],
-		peerDependencies: { 'nexus-terminal': '^' + pkg.version },
+		peerDependencies: { 'nexus-terminal': '>=' + pkg.version },
 		devDependencies: {
 			'nexus-terminal': 'file:./sdk.tgz',
 			'@lucide/vue': pkg.devDependencies['@lucide/vue'],

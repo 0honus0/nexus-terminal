@@ -171,6 +171,17 @@ export class WindowApi {
 		if (!item.closing && !item.maximized && this.profile.value !== 'compact') item.bounds = this.#fit(bounds);
 	}
 
+	resizeFromCorner(item: DesktopWindow, widthDelta: number, heightDelta: number): void {
+		const { width, height } = this.#viewport.value;
+		const bounds = this.visibleBounds(item);
+		this.updateBounds(item, {
+			...bounds,
+			width: Math.min(width - bounds.x, bounds.width + widthDelta),
+			height: Math.min(height - bounds.y, bounds.height + heightDelta),
+		});
+		this.saveBounds(item);
+	}
+
 	/** 只有明确的移动或缩放提交；视口投影、焦点与关闭不会重写存储。 */
 	saveBounds(item: DesktopWindow): void {
 		if (item.closing || item.maximized || this.profile.value === 'compact') return;

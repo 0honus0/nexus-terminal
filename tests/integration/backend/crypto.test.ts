@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -89,6 +89,64 @@ test('密码模式可跨宿主解密，错误密码和损坏的信封分别返�
 	const damaged = await target.decrypt(encrypted.value.subarray(0, 4), options);
 	assert.ok(damaged.isErr());
 	assert.equal(damaged.error.code, 'INVALID_ENVELOPE');
+});
+
+test('两个宿主并发初始化共用完整密钥，损坏的密钥文件保留给运维恢复', async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), 'nexus-crypto-key-'));
+	const resources = new AsyncDisposableStack();
+	resources.defer(() => rm(directory, { recursive: true, force: true }));
+	const options = { directory, services: { log: { report() {} } } };
+	const first = new CryptoApi(options);
+	const second = new CryptoApi(options);
+	const scope = new PluginScope(() => {});
+	resources.defer(() => first.close());
+	resources.defer(() => second.close());
+	resources.defer(() => scope.close());
+	t.after(() => resources.disposeAsync());
+	await Promise.all([first.initialize(scope.signal), second.initialize(scope.signal)]);
+	const path = join(directory, 'instance.key');
+	assert.deepEqual(await readdir(directory), ['instance.key']);
+	assert.equal((await stat(path)).size, 32);
+	const data = Uint8Array.of(1, 2, 3);
+	const credentials = { mode: 'local' } as const;
+	const encrypted = await first.bind('@test/owner', scope).encrypt(data, credentials);
+	assert.ok(encrypted.isOk());
+	const decrypted = await second.bind('@test/owner', scope).decrypt(encrypted.value, credentials);
+	assert.ok(decrypted.isOk());
+	assert.deepEqual([...decrypted.value], [...data]);
+	first.close();
+	second.close();
+
+	const corrupted = Buffer.from([1, 2, 3]);
+	await writeFile(path, corrupted);
+	const broken = new CryptoApi(options);
+	resources.defer(() => broken.close());
+	await assert.rejects(broken.initialize(scope.signal), { code: 'UNAVAILABLE' });
+	assert.deepEqual(await readFile(path), corrupted);
+	assert.deepEqual(await readdir(directory), ['instance.key']);
+});
+
+test('密钥存储暂时不可写时，目录就绪后可显式重试初始化', async (t) => {
+	const root = await mkdtemp(join(tmpdir(), 'nexus-crypto-retry-'));
+	const directory = join(root, 'data');
+	const api = new CryptoApi({ directory, services: { log: { report() {} } } });
+	const scope = new PluginScope(() => {});
+	t.after(async () => {
+		await scope.close();
+		api.close();
+		await rm(root, { recursive: true, force: true });
+	});
+	await assert.rejects(api.initialize(t.signal), { code: 'ENOENT' });
+	await mkdir(directory);
+	await api.initialize(t.signal);
+	assert.deepEqual(await readdir(directory), ['instance.key']);
+	const crypto = api.bind('@test/retry', scope);
+	const options = { mode: 'local' } as const;
+	const sealed = await crypto.encrypt(Uint8Array.of(0, 255), options);
+	assert.ok(sealed.isOk());
+	const opened = await crypto.decrypt(sealed.value, options);
+	assert.ok(opened.isOk());
+	assert.deepEqual([...opened.value], [0, 255]);
 });
 
 test('插件停用后擦除迟到结果与派生密钥，不交付结果或记录取消为失败', async (t) => {

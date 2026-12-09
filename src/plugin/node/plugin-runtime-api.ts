@@ -42,6 +42,8 @@ export interface InstalledPluginStartFailure {
 	readonly cause: unknown;
 }
 
+type ValidateBackup = (declarations: PluginModuleApi['backup']) => void;
+
 /** 由宿主随应用交付，并通过同一个运行时激活。 */
 export interface BuiltinPlugin extends PluginModuleApi {
 	readonly id: string;
@@ -57,7 +59,11 @@ export interface PluginRuntimeApi {
 	startInstalled(
 		targets: readonly InstalledPluginTarget[],
 	): Promise<ReadonlyMap<string, InstalledPluginStartFailure>>;
-	prepareInstalled(target: InstalledPluginTarget, signal: AbortSignal): Promise<void>;
+	prepareInstalled(
+		target: InstalledPluginTarget,
+		signal: AbortSignal,
+		validateBackup?: ValidateBackup,
+	): Promise<void>;
 	getInstalled(target: InstalledPluginTarget): PluginRuntimeInfo | undefined;
 	removeInstalled(target: InstalledPluginTarget): Promise<void>;
 	stop(pluginId: string): Promise<void>;
@@ -263,11 +269,19 @@ export class PluginRuntime implements PluginRuntimeApi {
 	}
 
 	/** 恢复使用同一套迁移与备份声明登记。这里没有运行实例，也不会调用 activate。 */
-	prepareInstalled(target: InstalledPluginTarget, signal: AbortSignal): Promise<void> {
-		return this.#track(this.#prepareInstalled(target, signal));
+	prepareInstalled(
+		target: InstalledPluginTarget,
+		signal: AbortSignal,
+		validateBackup?: ValidateBackup,
+	): Promise<void> {
+		return this.#track(this.#prepareInstalled(target, signal, validateBackup));
 	}
 
-	async #prepareInstalled(target: InstalledPluginTarget, signal: AbortSignal): Promise<void> {
+	async #prepareInstalled(
+		target: InstalledPluginTarget,
+		signal: AbortSignal,
+		validateBackup?: ValidateBackup,
+	): Promise<void> {
 		this.#assertOpen();
 		signal.throwIfAborted();
 		const scope = new PluginScope((cause) => this.#reportFailure(target.pluginId, 'PLUGIN_CLEANUP_FAILED', cause));
@@ -279,13 +293,18 @@ export class PluginRuntime implements PluginRuntimeApi {
 		try {
 			const local = await readPluginPackage(target.directory, target);
 			preparation.signal.throwIfAborted();
-			if (!local.package.nexus.entry.backend) return;
+			if (!local.package.nexus.entry.backend) {
+				validateBackup?.(undefined);
+				return;
+			}
 			const source = await readPluginSource(local);
 			const module = await pTimeout(loadPlugin(source, preparation), {
 				milliseconds: activationTimeout,
 				signal: preparation.signal,
 				message: new CodedError('PLUGIN_ACTIVATION_TIMEOUT'),
 			});
+			preparation.signal.throwIfAborted();
+			validateBackup?.(module.backup);
 			await this.#prepareStorage(target.pluginId, target.version, module, preparation);
 		} finally {
 			await scope.close();
@@ -310,7 +329,9 @@ export class PluginRuntime implements PluginRuntimeApi {
 		const record = this.#records.get(target.pluginId);
 		if (!record) return;
 		if (!matchesInstallation(record, target)) throw new CodedError('PLUGIN_INSTALLED_IDENTITY_MISMATCH');
+		const reload = record.reload?.pending;
 		await this.stop(target.pluginId);
+		await reload?.catch(() => undefined);
 		if (this.#records.get(target.pluginId) !== record || record.instance || record.waiting || record.reload)
 			throw new CodedError('PLUGIN_ALREADY_STARTED');
 		this.#records.delete(target.pluginId);
@@ -342,7 +363,10 @@ export class PluginRuntime implements PluginRuntimeApi {
 				record.failures.clear();
 				const request = this.#enqueue(record);
 				this.#publish();
-				await this.#scheduleActivations();
+				await pTimeout(this.#scheduleActivations(), {
+					milliseconds: Infinity,
+					signal: controller.signal,
+				});
 				controller.signal.throwIfAborted();
 				if (request.failure) throw request.failure.cause;
 			})

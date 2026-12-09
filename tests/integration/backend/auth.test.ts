@@ -4,9 +4,10 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { get, type IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import session from 'express-session';
+import session, { type SessionData } from 'express-session';
 import { App } from '../../../src/app/node/app.js';
 import { PluginTestHost } from './plugin-test-host.js';
 import { AuthStateSchema } from '../../../src/auth/auth-http-types.js';
@@ -139,6 +140,71 @@ test('认证限流在解析请求体前执行，不阻断会话状态和注销',
 			await rm(dataDirectory, { recursive: true, force: true });
 		}
 	}
+});
+
+test('并发初始化只创建一个账号，失败的请求没有会话', { timeout: 10000 }, async (t) => {
+	const dataDirectory = await mkdtemp(join(tmpdir(), 'nexus-auth-initialize-'));
+	const resources = new AsyncDisposableStack();
+	resources.defer(() => rm(dataDirectory, { recursive: true, force: true }));
+	const app = new App({ dataDirectory, logLevel: 'fatal' });
+	resources.defer(() => app.close());
+	t.after(() => resources.disposeAsync());
+	await app.initialize();
+	const origin = app.services.get('http').origin;
+	const attempts = ['first', 'second'].map((username) =>
+		auth(origin, 'initialize', { body: { username, password: 'fixture-password' } }),
+	);
+	const responses = await Promise.all(attempts);
+	assert.deepEqual(responses.map(({ status }) => status).sort(), [201, 409]);
+	const created = responses.find(({ status }) => status === 201)!;
+	const rejected = responses.find(({ status }) => status === 409)!;
+	const account = await created.json();
+	assert.equal(rejected.headers.get('set-cookie'), null);
+	assert.equal((await rejected.json()).code, 'AUTH_ALREADY_INITIALIZED');
+	assert.deepEqual((await (await auth(origin, 'state', { cookie: sessionCookie(created) })).json()).account, account);
+});
+
+test('登录请求在会话写入期间取消时回收新会话', { timeout: 10000 }, async (t) => {
+	const dataDirectory = await mkdtemp(join(tmpdir(), 'nexus-auth-cancel-'));
+	const resources = new AsyncDisposableStack();
+	resources.defer(() => rm(dataDirectory, { recursive: true, force: true }));
+	const app = new App({ dataDirectory, logLevel: 'fatal' });
+	resources.defer(() => app.close());
+	const stored = Promise.withResolvers<string>();
+	const resume = Promise.withResolvers<void>();
+	resources.defer(resume.resolve);
+	t.after(() => resources.disposeAsync());
+
+	await app.initialize();
+	const http = app.services.get('http');
+	const credentials = { username: 'fixture', password: 'fixture password' };
+	const initialized = await auth(http.origin, 'initialize', { body: credentials });
+	assert.equal(initialized.status, 201);
+	await initialized.arrayBuffer();
+
+	const set = AuthSessionStore.prototype.set;
+	t.mock.method(
+		AuthSessionStore.prototype,
+		'set',
+		function (this: AuthSessionStore, id: string, value: SessionData, callback?: (cause?: unknown) => void) {
+			set.call(this, id, value, (cause) => {
+				if (cause) return callback?.(cause);
+				stored.resolve(id);
+				void resume.promise.then(() => callback?.());
+			});
+		},
+	);
+	const login = auth(http.origin, 'login', { body: credentials });
+	const id = await Promise.race([stored.promise, login.then(() => assert.fail('登录提前结束'))]);
+	const closing = app.close();
+	try {
+		await assert.rejects(login, TypeError);
+	} finally {
+		resume.resolve();
+		await closing;
+	}
+	using database = new DatabaseSync(join(dataDirectory, 'nexus.sqlite'), { readOnly: true });
+	assert.equal(database.prepare('select id from nexus_http_session where id = ?').get(id), undefined);
 });
 
 test('登录扩展按实例和就绪状态登记，登录沿用宿主会话', { timeout: 15000 }, async (t) => {

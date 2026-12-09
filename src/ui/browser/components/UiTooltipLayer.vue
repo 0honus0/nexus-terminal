@@ -1,6 +1,6 @@
 <script setup lang="ts">
 	import { autoUpdate, flip, hide, offset, shift, useFloating } from '@floating-ui/vue';
-	import { useEventListener, useMutationObserver } from '@vueuse/core';
+	import { useEventListener, useMutationObserver, useTimeoutFn } from '@vueuse/core';
 	import { computed, onScopeDispose, shallowRef, useId, useTemplateRef, watch } from 'vue';
 	import { useUiMotion } from '../ui-motion-api.js';
 
@@ -25,6 +25,8 @@
 	let target: HTMLElement | undefined;
 	let clicked: HTMLElement | undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	let hoverGap: { upper: DOMRect; lower: DOMRect } | undefined;
+	const closeTimer = useTimeoutFn(dismiss, 180, { immediate: false });
 
 	function candidate(node: EventTarget | null): HTMLElement | undefined {
 		if (!(node instanceof Element)) return;
@@ -38,8 +40,18 @@
 		return element.dataset.uiTooltip?.trim() || undefined;
 	}
 
+	function insideTooltip(node: EventTarget | null): boolean {
+		return node instanceof Node && !!content.value?.contains(node);
+	}
+
+	function keepOpen(): void {
+		hoverGap = undefined;
+		closeTimer.stop();
+	}
+
 	function dismiss(): void {
 		clearTimeout(timer);
+		keepOpen();
 		target = undefined;
 		clicked = undefined;
 		active.value = undefined;
@@ -52,7 +64,7 @@
 	}
 
 	function enter(element: HTMLElement, delay: number): void {
-		if (element === target) return;
+		if (element === target && (delay || active.value)) return keepOpen();
 		dismiss();
 		if (!label(element)) return;
 		target = element;
@@ -60,26 +72,58 @@
 		else show(element);
 	}
 
+	function trackHoverGap({ clientX, clientY, pointerType }: PointerEvent): void {
+		if (!hoverGap || pointerType === 'touch') return;
+		const { upper, lower } = hoverGap;
+		const progress = (clientY - upper.bottom) / (lower.top - upper.bottom);
+		// The tooltip may be shifted sideways near a viewport edge.
+		const left = upper.left + (lower.left - upper.left) * progress;
+		const right = upper.right + (lower.right - upper.right) * progress;
+		if (progress >= 0 && progress <= 1 && clientX >= left - 2 && clientX <= right + 2) closeTimer.stop();
+		else if (!closeTimer.isPending.value) closeTimer.start();
+	}
+
 	useEventListener(document, 'pointerover', (event) => {
-		if (event.pointerType === 'touch' || event.buttons) return;
+		if (event.pointerType === 'touch') return;
+		if (insideTooltip(event.target)) return keepOpen();
+		if (event.buttons) return;
 		const element = candidate(event.target);
 		if (element && candidate(event.relatedTarget) !== element) enter(element, 340);
 	});
 	useEventListener(document, 'pointerout', (event) => {
-		if (event.pointerType === 'touch') return;
-		if (target && candidate(event.target) === target && candidate(event.relatedTarget) !== target) dismiss();
+		if (!target || event.pointerType === 'touch') return;
+		if (event.relatedTarget && candidate(event.target) !== target && !insideTooltip(event.target)) return;
+		if (candidate(event.relatedTarget) === target || insideTooltip(event.relatedTarget)) return;
+		if (target.matches(':focus-visible')) return;
+		if (!active.value || !visible.value || !content.value) return dismiss();
+
+		const trigger = target.getBoundingClientRect();
+		const tooltip = content.value.getBoundingClientRect();
+		const [upper, lower] = trigger.top <= tooltip.top ? [trigger, tooltip] : [tooltip, trigger];
+		hoverGap = event.relatedTarget && upper.bottom < lower.top ? { upper, lower } : undefined;
+		closeTimer.start();
+		trackHoverGap(event);
 	});
+	useEventListener(document, 'pointermove', trackHoverGap);
 	useEventListener(document, 'focusin', (event) => {
 		const element = candidate(event.target);
 		if (element?.matches(':focus-visible')) enter(element, 0);
 	});
 	useEventListener(document, 'focusout', (event) => {
-		if (target && candidate(event.target) === target) dismiss();
+		if (
+			target &&
+			candidate(event.target) === target &&
+			!target.matches(':hover') &&
+			!content.value?.matches(':hover') &&
+			!hoverGap
+		)
+			dismiss();
 	});
 	useEventListener(
 		document,
 		'pointerdown',
 		(event) => {
+			if (insideTooltip(event.target)) return;
 			const element = candidate(event.target);
 			if (element !== target || !element?.hasAttribute('data-ui-tooltip-toggle')) dismiss();
 		},
@@ -90,6 +134,7 @@
 		if (!element?.hasAttribute('data-ui-tooltip-toggle') || !label(element)) return;
 		if (clicked === element) return dismiss();
 		clearTimeout(timer);
+		keepOpen();
 		clicked = element;
 		target = element;
 		show(element);
@@ -136,9 +181,19 @@
 	watch(
 		() => (visible.value ? anchor.value : null),
 		(element, _, onCleanup) => {
-			if (!element?.hasAttribute('data-ui-tooltip-toggle')) return;
-			element.dispatchEvent(new CustomEvent('ui-tooltip-open-change', { detail: true }));
-			onCleanup(() => element.dispatchEvent(new CustomEvent('ui-tooltip-open-change', { detail: false })));
+			if (!element) return;
+			const toggle = element.hasAttribute('data-ui-tooltip-toggle') ? element : undefined;
+			const region = element.closest('[data-ui-tooltip-region]');
+
+			function notify(detail: boolean): void {
+				region?.toggleAttribute('data-ui-tooltip-open', detail);
+				toggle?.dispatchEvent(new CustomEvent('ui-tooltip-open-change', { detail }));
+				if (region && region !== toggle)
+					region.dispatchEvent(new CustomEvent('ui-tooltip-open-change', { detail }));
+			}
+
+			notify(true);
+			onCleanup(() => notify(false));
 		},
 		{ flush: 'post' },
 	);
@@ -166,7 +221,15 @@
 
 <template>
 	<Teleport v-if="active" :to="portal">
-		<div v-show="visible" :id="id" ref="content" role="tooltip" class="ui-tooltip" :style="floatingStyles">
+		<div
+			v-show="visible"
+			:id="id"
+			ref="content"
+			role="tooltip"
+			class="ui-tooltip"
+			:style="floatingStyles"
+			@pointerdown.stop
+		>
 			{{ active.text }}
 		</div>
 	</Teleport>
@@ -187,7 +250,7 @@
 		line-height: 18px;
 		white-space: pre-line;
 		overflow-wrap: anywhere;
-		pointer-events: none;
+		pointer-events: auto;
 	}
 	:where([data-ui-mode='dark']:not([data-ui-theme-mode='light']), [data-ui-theme-mode='dark']) .ui-tooltip {
 		background: var(--ui-tooltip-background, #42394e);

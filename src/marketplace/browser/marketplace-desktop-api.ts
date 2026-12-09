@@ -95,7 +95,8 @@ export class MarketplaceDesktopApi {
 	readonly operations = this.#operations;
 	readonly catalog = shallowReadonly(this.#catalog);
 	readonly repositories = shallowReadonly(this.#repositories);
-	#publication = 0;
+	#revision = 0;
+	#published = 0;
 
 	constructor(signal: AbortSignal, log: Pick<LogApi, 'report'>) {
 		this.#signal = signal;
@@ -113,17 +114,25 @@ export class MarketplaceDesktopApi {
 	}
 
 	async readOperations(): Promise<readonly MarketplaceOperation[]> {
-		const publication = this.#publication;
+		const revision = ++this.#revision;
 		const { items } = await request('/manager/operations', MarketplaceOperationListSchema, this.#signal);
-		if (publication === this.#publication) this.#accept(items);
+		this.#accept(items, revision);
 		return this.operations.value;
 	}
 
 	async refreshCatalog(refreshOfficial: boolean, view: AbortSignal): Promise<void> {
 		const signal = AbortSignal.any([this.#signal, view]);
-		// 首次读取留一份服务端缓存兜底，重开时有会话缓存，只读取一次最终目录。
+		// 首开先展示已有目录。重开时沿用会话中的目录，再读取更新后的结果。
+		const initial =
+			!refreshOfficial || this.#catalog.value === undefined
+				? this.#readCatalog(signal).then((items) => {
+						signal.throwIfAborted();
+						if (!refreshOfficial || items.length) this.#publishCatalog(items);
+						return items;
+					})
+				: undefined;
 		const [catalog, repositories] = await Promise.allSettled([
-			!refreshOfficial || this.#catalog.value === undefined ? this.#readCatalog(signal) : undefined,
+			initial,
 			request('/repositories', MarketplaceRepositoryListSchema, signal),
 		]);
 		signal.throwIfAborted();
@@ -131,19 +140,16 @@ export class MarketplaceDesktopApi {
 			const { items } = repositories.value;
 			if (jsonPatch.compare(this.#repositories.value, items).length) this.#repositories.value = items;
 		}
-		const cached = catalog.status === 'fulfilled' ? catalog.value : undefined;
 		const official = refreshOfficial && this.#repositories.value.find((repository) => repository.official);
-		try {
-			if (official) await this.refreshRepository(official.id, signal);
-			else if (catalog.status === 'rejected') throw catalog.reason;
-
-			const updated = official || cached === undefined ? await this.#readCatalog(signal) : cached;
-			signal.throwIfAborted();
-			this.#publishCatalog(updated);
-		} catch (cause) {
-			if (!signal.aborted && this.#catalog.value === undefined && cached?.length) this.#publishCatalog(cached);
-			throw cause;
+		if (official) await this.refreshRepository(official.id, signal);
+		else if (catalog.status === 'rejected') throw catalog.reason;
+		else if (catalog.value !== undefined) {
+			if (this.#catalog.value === undefined) this.#publishCatalog(catalog.value);
+			return;
 		}
+		const updated = await this.#readCatalog(signal);
+		signal.throwIfAborted();
+		this.#publishCatalog(updated);
 	}
 
 	async #readCatalog(signal: AbortSignal) {
@@ -216,11 +222,15 @@ export class MarketplaceDesktopApi {
 			return current ?? operation;
 		} catch (cause) {
 			if (!this.#signal.aborted) {
-				// 响应丢失时查同一次受理记录，避免重复提交安装或清理。
-				const accepted = (await this.readOperations().catch(() => [])).find(
-					(item) => item.observationId === observationId,
-				);
-				if (accepted) return accepted;
+				// 响应丢失时先核对状态推送，必要时再查询同一次受理记录。
+				const findAccepted = () => this.operations.value.find((item) => item.observationId === observationId);
+
+				let accepted = findAccepted();
+				if (!accepted) {
+					await this.readOperations().catch(() => undefined);
+					accepted = findAccepted();
+				}
+				if (accepted && !this.#signal.aborted) return accepted;
 			}
 			this.#owned.delete(observationId);
 			throw cause;
@@ -267,9 +277,9 @@ export class MarketplaceDesktopApi {
 		}
 	}
 
-	#accept(operations: readonly MarketplaceOperation[]): void {
-		if (this.#signal.aborted) return;
-		this.#publication++;
+	#accept(operations: readonly MarketplaceOperation[], revision = ++this.#revision): void {
+		if (this.#signal.aborted || revision <= this.#published) return;
+		this.#published = revision;
 		this.#operations.value = operations;
 		for (const { observationId, state, error, change, committed } of operations) {
 			if (!observationId || (state !== 'succeeded' && state !== 'failed') || !this.#owned.delete(observationId))

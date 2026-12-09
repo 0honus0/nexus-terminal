@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { flushPromises } from '@vue/test-utils';
 import { AuthApi } from '../../../src/auth/browser/auth-api.js';
 import type { AuthState } from '../../../src/auth/auth-http-types.js';
 
@@ -83,27 +84,54 @@ describe('浏览器认证会话', () => {
 		}
 	});
 
-	it('插件建立会话后重试中断的会话查询', async () => {
+	it.each([
+		['网络中断', () => Promise.reject(new TypeError('connection interrupted'))],
+		['会话尚未可见', () => Promise.resolve(Response.json(signedOut))],
+	])('插件登录确认遇到%s时重新查询会话', async (_reason, lookup) => {
 		vi.useFakeTimers();
 		const fetch = vi
 			.fn<typeof globalThis.fetch>()
 			.mockResolvedValueOnce(Response.json(signedOut))
-			.mockRejectedValueOnce(new TypeError('connection interrupted'))
+			.mockImplementationOnce(lookup)
 			.mockResolvedValueOnce(Response.json(signedIn));
 		vi.stubGlobal('fetch', fetch);
 		const { auth, signal } = fixture();
 		try {
 			await auth.refresh();
-			const login = auth.runPluginLogin('/api/auth/plugins/fixture/', signal.signal, (action) =>
-				action.onComplete(),
-			);
+			const login = auth
+				.runPluginLogin('/api/auth/plugins/fixture/', signal.signal, (action) => action.onComplete())
+				.catch((cause: unknown) => cause);
 			await vi.advanceTimersByTimeAsync(1000);
-			await login;
+			expect(await login).toBeUndefined();
 			expect(auth.state.value).toEqual(signedIn);
 			expect(fetch.mock.calls.map(([path]) => path)).toEqual(Array(3).fill('/api/auth/state'));
 		} finally {
 			signal.abort();
 		}
+	});
+
+	it('取消插件登录立即结束等待，并停止确认查询', async () => {
+		vi.useFakeTimers();
+		const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValueOnce(new TypeError('connection interrupted'));
+		vi.stubGlobal('fetch', fetch);
+		const { auth, signal } = fixture();
+		const view = new AbortController();
+		const reason = new DOMException('Login cancelled', 'AbortError');
+		const cancelled = vi.fn();
+		const login = auth
+			.runPluginLogin('/api/auth/plugins/fixture/', view.signal, (action) => action.onComplete())
+			.catch(cancelled);
+		try {
+			await vi.advanceTimersByTimeAsync(0);
+			view.abort(reason);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(cancelled).toHaveBeenCalledExactlyOnceWith(reason);
+		} finally {
+			signal.abort();
+			await vi.advanceTimersByTimeAsync(1000);
+			await login;
+		}
+		expect(fetch).toHaveBeenCalledTimes(1);
 	});
 
 	it('取消旧视图读取后不交付迟到的账户状态', async () => {
@@ -121,5 +149,31 @@ describe('浏览器认证会话', () => {
 		} finally {
 			signal.abort();
 		}
+	});
+
+	it('取消会话核对时不等待独立的改密请求结束', async () => {
+		const saving = Promise.withResolvers<Response>();
+		const fetch = vi
+			.fn<typeof globalThis.fetch>()
+			.mockReturnValueOnce(saving.promise)
+			.mockResolvedValueOnce(Response.json(signedIn));
+		vi.stubGlobal('fetch', fetch);
+		const { auth, signal } = fixture();
+		const view = new AbortController();
+		const reason = new DOMException('Session check cancelled', 'AbortError');
+		const password = auth.changePassword({ currentPassword: 'fixture password', newPassword: 'new password' });
+		const cancelled = vi.fn();
+		const reconciling = auth.reconcileSession(view.signal).catch(cancelled);
+		try {
+			view.abort(reason);
+			await flushPromises();
+			expect(cancelled).toHaveBeenCalledExactlyOnceWith(reason);
+			expect(fetch.mock.calls.map(([path]) => path)).toEqual(['/api/auth/password']);
+		} finally {
+			saving.resolve(new Response(null, { status: 204 }));
+			await Promise.all([password, reconciling]);
+			signal.abort();
+		}
+		expect(auth.state.value).toEqual(signedIn);
 	});
 });

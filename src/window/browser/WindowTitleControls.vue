@@ -27,7 +27,9 @@
 
 	// The titlebar disables native touch gestures for window dragging. Handle
 	// horizontal movement here for mouse, touch and pen at every viewport size.
-	let gesture: { list: HTMLElement; id: number; x: number; y: number; left: number; dragging: boolean } | undefined;
+	let gesture:
+		| { list: HTMLElement; id: number; x: number; y: number; left: number; scaleX: number; dragging: boolean }
+		| undefined;
 	let suppressClick = false;
 
 	function beginScroll(event: PointerEvent) {
@@ -36,12 +38,15 @@
 		suppressClick = false;
 		const list = event.currentTarget as HTMLElement;
 		if (list.scrollWidth <= list.clientWidth) return;
+		const width = list.getBoundingClientRect().width;
+		if (!width) return;
 		gesture = {
 			list,
 			id: event.pointerId,
 			x: event.clientX,
 			y: event.clientY,
 			left: list.scrollLeft,
+			scaleX: list.offsetWidth / width,
 			dragging: false,
 		};
 		window.addEventListener('pointermove', moveScroll);
@@ -61,7 +66,7 @@
 			if (current.list.isConnected) current.list.setPointerCapture(event.pointerId);
 		}
 		event.preventDefault();
-		current.list.scrollLeft = current.left - dx;
+		current.list.scrollLeft = current.left - dx * current.scaleX;
 	}
 
 	function endScroll(event?: PointerEvent) {

@@ -128,4 +128,33 @@ describe('浏览器日志', () => {
 		expect(log.notices.value).toEqual([]);
 		await scope.close();
 	});
+
+	it('可见提示达到上限后撤销旧重试，保留日志历史和当下可用的操作', async () => {
+		const log = new LogApi({ write: vi.fn() });
+		const owner = new PluginScope(() => {});
+		const view = new AbortController();
+		const run = vi.fn();
+		const plugin = log.bind('@test/log', owner);
+		try {
+			plugin.report({
+				level: 'error',
+				code: 'READ_FAILED',
+				userVisible: true,
+				retry: { signal: view.signal, run },
+			});
+			const first = log.notices.value[0]!.id;
+			for (let index = 0; index < 4; index++)
+				plugin.report({ level: 'info', code: 'UPDATED', params: { index }, userVisible: true });
+			view.abort();
+			await log.retryNotice(first);
+			expect(run).not.toHaveBeenCalled();
+			expect(log.notices.value.map(({ params }) => params?.index)).toEqual([0, 1, 2, 3]);
+			expect(log.history.entries.value.map(({ code }) => code)).toEqual([
+				'READ_FAILED',
+				...Array(4).fill('UPDATED'),
+			]);
+		} finally {
+			await owner.close();
+		}
+	});
 });

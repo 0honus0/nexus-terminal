@@ -117,6 +117,9 @@ export class PluginTasks implements PluginTasksApi {
 			const result = await pending;
 			outcome = 'succeeded';
 			return result;
+		} catch (cause) {
+			active.throwIfAborted();
+			throw cause;
 		} finally {
 			release?.();
 			this.#publish(
