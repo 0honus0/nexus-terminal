@@ -10,11 +10,10 @@ import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isIP, type AddressInfo } from 'node:net';
-import { fileURLToPath } from 'node:url';
 import type { APIRequestContext, CDPSession } from '@playwright/test';
+import { browserFrontendDirectory, copyTestPluginFrontend } from './frontend-fixture.js';
 import { browserTest as test, expect } from './plugin-host-fixture.js';
-import vue from '@vitejs/plugin-vue';
-import { build, preview } from 'vite';
+import { preview } from 'vite';
 import { App } from '../../src/app/node/app.js';
 import { BackupFileSchema, backupBase } from '../../src/backup/backup-http-types.js';
 import { MarketplaceStorage } from '../../src/marketplace/node/marketplace-storage.js';
@@ -37,7 +36,6 @@ import { StateCommandSchema, StateMessageSchema, stateTopicKey } from '../../src
 import { backendProxy } from '../../vite.config.js';
 
 const pluginId = '@nexus-terminal/test';
-const browserEntry = fileURLToPath(new URL('../fixtures/plugins/test/src/browser/index.ts', import.meta.url));
 const marketplace = `/api/plugins/${encodeURIComponent(MarketplacePluginId)}/manager`;
 
 async function buildPlugin(directory: string, version: string): Promise<void> {
@@ -53,23 +51,7 @@ async function buildPlugin(directory: string, version: string): Promise<void> {
 			nexus: { kind: 'extension', entry: { frontend: 'dist/browser/index.mjs' } },
 		}),
 	);
-	await build({
-		configFile: false,
-		publicDir: false,
-		logLevel: 'error',
-		plugins: [vue()],
-		build: {
-			lib: {
-				entry: browserEntry,
-				formats: ['es'],
-
-				fileName: () => 'bundle.js',
-			},
-			outDir: output,
-			emptyOutDir: true,
-			rollupOptions: { external: ['vue', 'vue-i18n', 'nexus-terminal/browser', 'nexus-terminal/browser/ui'] },
-		},
-	});
+	await copyTestPluginFrontend(output);
 	await writeFile(
 		join(output, 'index.mjs'),
 		`
@@ -124,11 +106,10 @@ function frontendOrigin(server: Awaited<ReturnType<typeof preview>>) {
 	return 'http://' + bind + ':' + (server.httpServer.address() as AddressInfo).port;
 }
 
-async function serveFrontend(app: App, outDir: string) {
-	await build({ logLevel: 'error', build: { outDir, emptyOutDir: true } });
+async function serveFrontend(app: App) {
 	return preview({
 		logLevel: 'error',
-		build: { outDir },
+		build: { outDir: browserFrontendDirectory() },
 		plugins: [
 			{
 				name: 'isolated-browser-peer',
@@ -159,7 +140,7 @@ test('Chrome 应用标题栏颜色即时更新，重新打开后保留并支持�
 		await app.initialize();
 		await app.startBuiltinPlugins();
 		await app.startExternalPlugins();
-		server = await serveFrontend(app, join(directory, 'app'));
+		server = await serveFrontend(app);
 		const origin = frontendOrigin(server);
 		await page.goto(origin);
 		const meta = page.locator('meta[name="theme-color"]');
@@ -220,7 +201,6 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 	const directory = await mkdtemp(join(tmpdir(), 'nexus-installed-browser-'));
 	const app = new App({ dataDirectory: join(directory, 'data'), logLevel: 'fatal' });
 	const scope = new PluginScope(() => {});
-	const frontend = join(directory, 'app');
 	let server: Awaited<ReturnType<typeof preview>> | undefined;
 	let anonymous: APIRequestContext | undefined;
 	let downloadSession: CDPSession | undefined;
@@ -240,7 +220,7 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 		await storage.setEnabled(pluginId, true);
 		await app.startExternalPlugins();
 
-		server = await serveFrontend(app, frontend);
+		server = await serveFrontend(app);
 		const origin = frontendOrigin(server);
 		anonymous = await playwright.request.newContext();
 		expect(
@@ -750,7 +730,7 @@ test('匿名阶段只加载就绪的登录插件和依赖，登录复用实例�
 			await storage.setEnabled(name, true);
 		}
 		await app.startExternalPlugins();
-		server = await serveFrontend(app, join(directory, 'app'));
+		server = await serveFrontend(app);
 		const origin = frontendOrigin(server);
 		operator = await playwright.request.newContext({ baseURL: origin });
 		expect(
@@ -901,7 +881,7 @@ test('插件市场加载真实仓库，刷新失败保留目录，编辑和移�
 		await app.initialize();
 		await app.startBuiltinPlugins();
 		await app.startExternalPlugins();
-		const frontend = await serveFrontend(app, join(directory, 'app'));
+		const frontend = await serveFrontend(app);
 		resources.defer(() => frontend.close());
 		resources.defer(() => page.close());
 		const origin = frontendOrigin(frontend);
@@ -1086,7 +1066,7 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 	await app.initialize();
 	await app.startBuiltinPlugins();
 	await app.startExternalPlugins();
-	const frontend = await serveFrontend(app, join(directory, 'frontend'));
+	const frontend = await serveFrontend(app);
 	resources.defer(() => frontend.close());
 	resources.defer(() => page.close());
 	const origin = frontendOrigin(frontend);

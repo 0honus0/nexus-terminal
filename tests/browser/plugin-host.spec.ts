@@ -13,7 +13,10 @@ import type { PluginRuntimeInfo } from '../../src/plugin/plugin-state-types.js';
 import { settingsBase } from '../../src/settings/settings-http-types.js';
 import { defaultSettings } from '../../src/settings/settings-types.js';
 import fixtureManifest from '../fixtures/plugins/test/package.json' with { type: 'json' };
+import { testPluginEntry } from './frontend-fixture.js';
 import { expect, test } from './plugin-host-fixture.js';
+
+const desktopEntry = (url: URL) => /^\/assets\/AppDesktop-[\w-]+\.js$/u.test(url.pathname);
 
 for (const entryFails of [false, true]) {
 	test(`桌面等待首批插件入口完成（入口失败：${entryFails}）`, async ({ page, host: _host }) => {
@@ -118,14 +121,14 @@ for (const firstReadFailed of [false, true]) {
 
 for (const failsAgain of [false, true]) {
 	test(`桌面资源读取失败后只自动重载一次（再次失败：${failsAgain}）`, async ({ page, host: _host }) => {
-		let reads = 0;
-		await page.route(
-			(url) => url.pathname.endsWith('/AppDesktop.vue') && !url.searchParams.has('vue'),
-			async (route) => {
-				if (++reads === 1 || failsAgain) await route.abort('internetdisconnected');
-				else await route.continue();
-			},
-		);
+		let documents = 0;
+		page.on('request', (request) => {
+			if (request.isNavigationRequest() && new URL(request.url()).pathname === '/') documents++;
+		});
+		await page.route(desktopEntry, async (route) => {
+			if (documents === 1 || failsAgain) await route.abort('internetdisconnected');
+			else await route.continue();
+		});
 		await page.goto('/');
 		if (failsAgain) {
 			await expect(page.getByRole('button', { name: 'Reload page' })).toBeVisible();
@@ -134,7 +137,8 @@ for (const failsAgain of [false, true]) {
 			await expect(page.locator('.desktop-shell')).toBeVisible();
 			await expect(page.getByRole('button', { name: 'Reload page' })).toHaveCount(0);
 		}
-		expect(reads).toBe(2);
+		// A document can request the chunk for both module preload and import.
+		expect(documents).toBe(2);
 		await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(0);
 		await expect(page).toHaveURL(/\/$/u);
 	});
@@ -608,13 +612,10 @@ test('桌面首次渲染时市场卡片已有安装数量和正确尺寸', async
 		await release.promise;
 		await route.fallback();
 	});
-	await page.route(
-		(url) => url.pathname.endsWith('/AppDesktop.vue') && !url.searchParams.has('vue'),
-		async (route) => {
-			await releaseDesktop.promise;
-			await route.continue();
-		},
-	);
+	await page.route(desktopEntry, async (route) => {
+		await releaseDesktop.promise;
+		await route.continue();
+	});
 	await page.addInitScript(() => {
 		const layout = {
 			pages: [
@@ -1250,13 +1251,12 @@ test('必需依赖停用后统一暂停打开入口，原窗口可定位依赖�
 			},
 		}),
 	);
-	const entry = '/@fs' + new URL('../fixtures/plugins/test/src/browser/index.ts', import.meta.url).pathname;
 	await page.route('**' + marketplaceFrontendBase + '/' + encodeURIComponent(appId) + '/*/index.js', (route) =>
 		route.fulfill({
 			contentType: 'text/javascript',
 			body: `
-				import { activate as start } from ${JSON.stringify(entry)};
-				export { deactivate } from ${JSON.stringify(entry)};
+				import { activate as start } from ${JSON.stringify(testPluginEntry)};
+				export { deactivate } from ${JSON.stringify(testPluginEntry)};
 				export function activate(context) {
 					function open() {
 						try { context.app.windows.open('counter'); }

@@ -15,9 +15,6 @@ export default defineConfig({
 	fullyParallel: !cdp,
 	workers: cdp ? 1 : undefined,
 	outputDir: '../test-results',
+	globalSetup: './browser/frontend-fixture.ts',
 	use: { baseURL: origin.origin, locale: 'en-US', trace: 'retain-on-failure' },
-	webServer: {
-		command: `pnpm start:frontend --config tests/vite.browser.config.ts --host ${origin.hostname} --port ${origin.port} --strictPort`,
-		url: origin.origin,
-	},
 });

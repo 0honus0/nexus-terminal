@@ -12,6 +12,7 @@ import { settingsBase } from '../../src/settings/settings-http-types.js';
 import { defaultSettings, SettingsPatchSchema, SettingsTopic } from '../../src/settings/settings-types.js';
 import { StateCommandSchema, stateTopicKey, type StateTopic } from '../../src/state/state-ws-types.js';
 import manifest from '../fixtures/plugins/test/package.json' with { type: 'json' };
+import { testPluginEntry } from './frontend-fixture.js';
 
 export { expect } from '@playwright/test';
 
@@ -104,10 +105,7 @@ export const test = browserTest.extend<{ host: HostFixture }>({
 		await page.route('**' + entry + '/*/index.js', (route) =>
 			route.fulfill({
 				contentType: 'text/javascript',
-				body:
-					"export * from '/@fs" +
-					new URL('../fixtures/plugins/test/src/browser/index.ts', import.meta.url).pathname +
-					"';",
+				body: `export * from ${JSON.stringify(testPluginEntry)};`,
 			}),
 		);
 		await page.routeWebSocket('**/api/state/ws', (client) => {
