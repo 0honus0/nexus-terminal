@@ -23,6 +23,14 @@ export const PluginArtifactPlatformSchema = z.strictObject({
 	abi: z.string().regex(/^\d+$/u).optional(),
 });
 
+/** 目录可包含其他平台的版本，只有宿主为安装计划选出的原生产物必须符合当前 ABI。 */
+export const NativePluginPlatformSchema = z.strictObject({
+	os: z.literal('linux'),
+	arch: PluginArtifactPlatformSchema.shape.arch,
+	libc: z.literal('glibc'),
+	abi: z.literal('1'),
+});
+
 export const PluginDistributionSchema = z.strictObject({
 	tarball: MarketplaceRepositoryUrlSchema,
 	integrity: z.string().min(1).optional(),

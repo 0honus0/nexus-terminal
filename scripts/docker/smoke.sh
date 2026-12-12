@@ -8,9 +8,8 @@ trap 'docker rm --force --volumes "$container" >/dev/null 2>&1 || true' EXIT
 binding=$(docker port "$container" 8080/tcp)
 if ! NEXUS_SMOKE_ORIGIN="http://$binding" node --input-type=module <<'JS'
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { setTimeout } from 'node:timers/promises';
-import { WebSocket } from 'ws';
+
 
 const origin = process.env.NEXUS_SMOKE_ORIGIN;
 const ready = AbortSignal.timeout(20_000);
@@ -30,10 +29,16 @@ const frontend = await fetch(origin, { signal });
 assert.equal(frontend.status, 200);
 const asset = (await frontend.text()).match(/src="(\/assets\/[^"]+\.js)"/)?.[1];
 assert.ok(asset);
-const script = await fetch(origin + asset, { signal });
+const script = await fetch(origin + asset, { headers: { 'accept-encoding': 'gzip' }, signal });
 assert.equal(script.status, 200);
 assert.match(script.headers.get('content-type'), /javascript/);
-await script.body.cancel();
+assert.equal(script.headers.get('content-encoding'), 'gzip');
+assert.match(script.headers.get('cache-control'), /immutable/);
+const identity = await fetch(origin + asset, { headers: { 'accept-encoding': 'identity' }, signal });
+assert.equal(identity.status, 200);
+assert.ok(Number(script.headers.get('content-length')) > 0);
+assert.ok(Number(script.headers.get('content-length')) < Number(identity.headers.get('content-length')));
+assert.equal(await script.text(), await identity.text());
 
 const input = JSON.stringify({ username: 'smoke', password: 'fixture-owner' });
 const headers = { 'content-type': 'application/json', origin };
@@ -69,39 +74,12 @@ assert.equal(samePeer.status, 200, await samePeer.clone().text());
 assert.match(samePeer.headers.get('ratelimit') ?? '', /\br=8;/);
 await samePeer.body.cancel();
 
-const settings = { pluginId: '@nexus-terminal/settings', name: 'preferences' };
+const settings = '/api/plugins/' + encodeURIComponent('@nexus-terminal/settings') + '/preferences';
 const marketplace = '/api/plugins/' + encodeURIComponent('@nexus-terminal/marketplace');
-const pluginReady = AbortSignal.timeout(20_000);
-for (const path of [marketplace + '/plugins', '/api/plugins/' + encodeURIComponent(settings.pluginId) + '/preferences']) {
-	// Authentication is available before built-in plugins finish registering their routes.
-	for (;;) {
-		const response = await fetch(origin + path, { headers: { cookie }, signal: pluginReady });
-		if (response.status !== 404) {
-			assert.equal(response.status, 200, path);
-			await response.json();
-			break;
-		}
-		await response.body?.cancel();
-		await setTimeout(100, undefined, { signal: pluginReady });
-	}
-}
-
-const socketSignal = AbortSignal.timeout(5000);
-const socket = new WebSocket(origin.replace('http:', 'ws:') + '/api/state/ws', {
-	headers: { cookie },
-	origin,
-	handshakeTimeout: 5000,
-});
-try {
-	await once(socket, 'open', { signal: socketSignal });
-	const reply = once(socket, 'message', { signal: socketSignal });
-	socket.send(JSON.stringify({ type: 'subscribe', topic: settings }));
-	const [data] = await reply;
-	const snapshot = JSON.parse(String(data));
-	assert.equal(snapshot.type, 'snapshot');
-	assert.deepEqual(snapshot.topic, settings);
-} finally {
-	socket.terminate();
+for (const path of [marketplace + '/plugins', settings]) {
+	const response = await fetch(origin + path, { headers: { cookie }, signal });
+	assert.equal(response.status, 200, path);
+	await response.json();
 }
 JS
 then
@@ -109,29 +87,7 @@ then
 	exit 1
 fi
 
-if ! docker exec -i "$container" node --input-type=module <<'JS'
-import assert from 'node:assert/strict';
-
-// Connecting to Nginx from inside the container uses a different socket peer.
-const response = await fetch('http://127.0.0.1:8080/api/auth/login', {
-	method: 'POST',
-	headers: { 'content-type': 'application/json' },
-	body: JSON.stringify({ username: 'smoke', password: 'fixture-owner' }),
-	signal: AbortSignal.timeout(5000),
-});
-assert.equal(response.status, 200, await response.clone().text());
-assert.match(response.headers.get('ratelimit') ?? '', /\br=9;/);
-await response.body.cancel();
-JS
-then
-	docker logs "$container" >&2
-	exit 1
-fi
-
-if docker logs "$container" 2>&1 | grep -E 'ERR_ERL_(UNEXPECTED_X_FORWARDED_FOR|FORWARDED_HEADER|PERMISSIVE_TRUST_PROXY)'; then
-	exit 1
-fi
-
+docker exec "$container" /nexus healthcheck
 docker stop --time 10 "$container" >/dev/null
 if [[ "$(docker inspect --format '{{.State.ExitCode}}' "$container")" != 0 ]]; then
 	docker logs "$container" >&2

@@ -11,11 +11,13 @@
 		watch,
 		type Component,
 	} from 'vue';
+	import gt from 'semver/functions/gt.js';
 	import { useI18n } from 'vue-i18n';
 	import type { LogApi } from '../../log/browser/log-api.js';
 	import type { z } from 'zod';
 	import type {
 		MarketplaceRetainedDataListSchema,
+		MarketplacePlanInstall,
 		MarketplaceUninstallPlanSchema,
 		MarketplaceRuntimeImpactSchema,
 	} from '../marketplace-http-types.js';
@@ -43,6 +45,7 @@
 	} from '../../ui/browser/ui-components-api.js';
 	import { useUiMotion } from '../../ui/browser/ui-motion-api.js';
 
+	import MarketplaceNotice from './MarketplaceNotice.vue';
 	import MarketplaceActionDialog from './MarketplaceActionDialog.vue';
 	import MarketplaceDependencyResult from './MarketplaceDependencyResult.vue';
 	import MarketplaceDependencyTable from './MarketplaceDependencyTable.vue';
@@ -118,8 +121,10 @@
 	const selectedId = ref<string>();
 	const pluginDialogOpen = ref(false);
 	const plan = shallowRef<MarketplaceInstallPlan>();
-	const installTarget = shallowRef<MarketplaceRepositorySource>();
-	const requireInstallConfirmation = ref(false);
+	const installTarget = shallowRef<MarketplacePlanInstall>();
+	const previewUpgrade = ref(false);
+	const nativeSteps = computed(() => plan.value?.steps.filter((step) => !!step.package.nexus.entry.backend) ?? []);
+	const requireInstallConfirmation = computed(() => previewUpgrade.value || nativeSteps.value.length > 0);
 	const installOperation = shallowRef<MarketplaceOperation>();
 	const installSubmissionFailed = ref(false);
 	const planning = ref(false);
@@ -271,6 +276,7 @@
 			submissionFailed: installSubmissionFailed.value,
 			planning: planning.value,
 			requireConfirmation: requireInstallConfirmation.value,
+			nativeSteps: nativeSteps.value,
 			submitting: submittingIds.value.has(target.pluginId),
 			busy: activeIds.value.has(target.pluginId),
 			installed,
@@ -409,11 +415,15 @@
 		const request = new AbortController();
 		managementRead = request;
 		const signal = AbortSignal.any([scope.signal, request.signal]);
-		const [data, pending] = await Promise.allSettled([api.readRetained(signal), api.readAttempts(signal)]);
+		const [data, pending, cleanup] = await Promise.allSettled([
+			api.readRetained(signal),
+			api.readAttempts(signal),
+			api.readCleanup(signal),
+		]);
 		if (signal.aborted) return;
 		if (data.status === 'fulfilled') retained.value = data.value;
 		if (pending.status === 'fulfilled') attempts.value = pending.value;
-		if (data.status === 'rejected' || pending.status === 'rejected')
+		if (data.status === 'rejected' || pending.status === 'rejected' || cleanup.status === 'rejected')
 			log.report({ source: 'marketplace', code: 'MARKETPLACE_MANAGEMENT_READ_FAILED', level: 'warn' });
 	}
 
@@ -534,8 +544,11 @@
 	}
 
 	async function startInstallation(
-		source: MarketplaceRepositorySource,
-		{ requireConfirmation = false }: { requireConfirmation?: boolean } = {},
+		source: MarketplacePlanInstall,
+		{
+			requireConfirmation = false,
+			requireNewer = false,
+		}: { requireConfirmation?: boolean; requireNewer?: boolean } = {},
 	): Promise<void> {
 		if (planning.value || activeIds.value.has(source.pluginId)) return;
 		resetInstallation();
@@ -544,16 +557,29 @@
 		const signal = AbortSignal.any([request.signal, scope.signal]);
 		selectedId.value = source.pluginId;
 		installTarget.value = source;
-		requireInstallConfirmation.value = requireConfirmation;
+		previewUpgrade.value = requireConfirmation;
 		managedOpen.value = false;
 		pluginDialogOpen.value = true;
 		planning.value = true;
 		let result: MarketplaceInstallPlan;
 		try {
 			result = await api.previewInstall(source, signal);
+			// 预览、提交或校验失败时可能尚无持久化记录。按新计划的安装基线判断，
+			// 避免另一窗口已更新后，重试旧请求会自动提交降级。
+			if (requireNewer) {
+				const previous = result.steps.find((step) => step.package.name === source.pluginId)?.previous;
+				if (previous && !gt(source.version, previous.version))
+					throw new CodedError('MARKETPLACE_INSTALL_PLAN_CHANGED');
+			}
 			if (!result.steps.length && !result.blockers.length)
 				throw new CodedError('MARKETPLACE_INSTALL_PLAN_FAILED');
-		} catch {
+		} catch (error) {
+			if (!signal.aborted && error instanceof CodedError && error.code === 'MARKETPLACE_INSTALL_PLAN_CHANGED') {
+				reportFailure(error);
+				dismissPluginDialog();
+				void readManagement();
+				return;
+			}
 			if (!signal.aborted)
 				log.report({
 					source: 'marketplace',
@@ -570,11 +596,20 @@
 		}
 		if (signal.aborted || minimized || !pluginDialogOpen.value) return;
 		plan.value = result;
-		if (!requireConfirmation && result.steps.length && !result.blockers.length)
+		if (!requireInstallConfirmation.value && result.steps.length && !result.blockers.length)
 			await submit({ action: 'install', plan: result });
 	}
 
-	function confirmUpgrade(): void {
+	function retryInstallation(): void {
+		const target = installTarget.value;
+		if (!target) return;
+		// 下载或注册失败已有持久化记录，重试前也须防止另一窗口已完成升级。
+		const phase = installOperation.value?.step?.phase;
+		const source = phase === 'download' || phase === 'register' ? { ...target, retry: true } : target;
+		void startInstallation(source, { requireConfirmation: previewUpgrade.value, requireNewer: true });
+	}
+
+	function confirmInstall(): void {
 		const candidate = plan.value;
 		if (
 			!pluginDialogOpen.value ||
@@ -615,7 +650,7 @@
 		installOperation.value = undefined;
 		installSubmissionFailed.value = false;
 		installTarget.value = undefined;
-		requireInstallConfirmation.value = false;
+		previewUpgrade.value = false;
 		plan.value = undefined;
 	}
 
@@ -922,6 +957,12 @@
 				@inspect="inspect"
 			/>
 			<template v-else>
+				<MarketplaceNotice
+					v-if="api.restartRequired"
+					class="marketplace-cleanup"
+					role="status"
+					:notice="t('marketplace.restartCleanup')"
+				/>
 				<div>
 					<UiEmptyState
 						v-if="results?.length === 0 && !builtinResults.length"
@@ -1052,7 +1093,7 @@
 									:aria-label="
 										state === 'installing' ? t('marketplace.attemptState.installing') : undefined
 									"
-									@click="startInstallation(target)"
+									@click="startInstallation({ ...target, retry: true })"
 								>
 									{{ t('marketplace.retryInstallation') }}
 								</UiButton>
@@ -1080,10 +1121,8 @@
 			@update:open="!$event && dismissPluginDialog()"
 			@manage="manage"
 			@install="startInstallation"
-			@confirm-upgrade="confirmUpgrade"
-			@retry="
-				installTarget && startInstallation(installTarget, { requireConfirmation: requireInstallConfirmation })
-			"
+			@confirm-install="confirmInstall"
+			@retry="retryInstallation"
 			@configure="openConfiguration"
 			@finish="finishInstallation"
 		/>
@@ -1432,6 +1471,9 @@
 		font-weight: 400;
 		font-variant-numeric: tabular-nums;
 		overflow-wrap: anywhere;
+	}
+	.marketplace-cleanup {
+		margin-block-end: 14px;
 	}
 	.marketplace-management-section {
 		margin-top: 28px;

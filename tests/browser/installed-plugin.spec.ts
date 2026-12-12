@@ -2,10 +2,8 @@ import { version as hostVersion } from '../../package.json' with { type: 'json' 
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 import { create as createArchive } from 'tar';
-import { sql } from 'kysely';
-import { pluginTablePrefix } from '../../src/database/node/database-api.js';
 import { createServer } from 'node:http';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -14,22 +12,19 @@ import type { APIRequestContext, CDPSession } from '@playwright/test';
 import { browserFrontendDirectory, copyTestPluginFrontend } from './frontend-fixture.js';
 import { browserTest as test, expect } from './plugin-host-fixture.js';
 import { preview } from 'vite';
-import { App } from '../../src/app/node/app.js';
+import { GoHost } from '../fixtures/go-host.js';
+import { MarketplaceInstallPlanSchema } from '../../src/marketplace/marketplace-install-types.js';
+import { MarketplaceRepositorySchema } from '../../src/marketplace/marketplace-catalog-types.js';
 import { BackupFileSchema, backupBase } from '../../src/backup/backup-http-types.js';
-import { MarketplaceStorage } from '../../src/marketplace/node/marketplace-storage.js';
 import {
 	MarketplacePluginListSchema,
 	MarketplaceRuntimeImpactSchema,
-	MarketplacePreloginSchema,
-	marketplacePreloginPath,
 } from '../../src/marketplace/marketplace-http-types.js';
 import {
 	MarketplaceFrontendsTopic,
 	MarketplaceOperationSchema,
 	MarketplacePluginId,
 } from '../../src/marketplace/marketplace-types.js';
-import { inspectPluginPackage } from '../../src/plugin/plugin-api.node.js';
-import { PluginScope } from '../../src/plugin/plugin-api.js';
 import { settingsBase, SettingsSnapshotSchema } from '../../src/settings/settings-http-types.js';
 import { SettingsTopic } from '../../src/settings/settings-types.js';
 import { StateCommandSchema, StateMessageSchema, stateTopicKey } from '../../src/state/state-ws-types.js';
@@ -70,7 +65,75 @@ async function buildPlugin(directory: string, version: string): Promise<void> {
 	await mkdir(join(output, 'styles'));
 	await writeFile(join(output, 'styles/demo.css'), ':root { --fixture-color: red; }');
 	await writeFile(join(directory, 'private.js'), '// outside the browser artifact directory');
-	await symlink(join(directory, 'private.js'), join(output, 'external.js'));
+}
+
+/** 仅通过市场 HTTP 契约装入测试包，浏览器测试不访问宿主数据库。 */
+class TestRepository {
+	readonly #packages = new Map<string, Buffer>();
+	readonly #server = createServer((request, response) => {
+		const resource = this.#packages.get(request.url ?? '');
+		if (resource) response.end(resource);
+		else response.writeHead(404).end();
+	});
+	#url = '';
+	#id?: string;
+
+	async open(directory: string): Promise<void> {
+		this.#server.listen(0, '127.0.0.1');
+		await once(this.#server, 'listening');
+		this.#url = 'http://127.0.0.1:' + (this.#server.address() as AddressInfo).port;
+		const versions = [];
+		for (const version of ['1.0.0', '2.0.0']) {
+			const root = join(directory, version);
+			await buildPlugin(root, version);
+			const file = join(root, 'plugin.tgz');
+			await createArchive({ cwd: root, file, gzip: true, prefix: 'package/' }, ['package.json', 'dist']);
+			const archive = await readFile(file);
+			const path = '/' + version + '.tgz';
+			this.#packages.set(path, archive);
+			versions.push({
+				package: JSON.parse(await readFile(join(root, 'package.json'), 'utf8')),
+				distributions: [
+					{
+						tarball: this.#url + path,
+						integrity: 'sha512-' + createHash('sha512').update(archive).digest('base64'),
+					},
+				],
+			});
+		}
+		this.#packages.set('/catalog.json', Buffer.from(JSON.stringify([{ id: pluginId, versions }])));
+	}
+
+	async install(request: APIRequestContext, origin: string, version: string): Promise<void> {
+		if (!this.#id) {
+			const source = await request.post(
+				origin + '/api/plugins/' + encodeURIComponent(MarketplacePluginId) + '/repositories',
+				{
+					data: { url: this.#url + '/catalog.json' },
+				},
+			);
+			this.#id = MarketplaceRepositorySchema.parse(await source.json()).id;
+		}
+		const response = await request.post(origin + marketplace + '/install-plan', {
+			data: { kind: 'repository', repositoryId: this.#id, pluginId, version },
+		});
+		const plan = MarketplaceInstallPlanSchema.parse(await response.json());
+		expect(plan.blockers).toEqual([]);
+		const accepted = await request.post(origin + marketplace + '/install', { data: { plan } });
+		expect(accepted.status()).toBe(202);
+		const { id } = MarketplaceOperationSchema.parse(await accepted.json());
+		await expect
+			.poll(async () => {
+				const operation = await request.get(origin + marketplace + '/operations/' + id);
+				return MarketplaceOperationSchema.parse(await operation.json()).state;
+			})
+			.toBe('succeeded');
+	}
+
+	async close(): Promise<void> {
+		this.#server.closeAllConnections();
+		if (this.#server.listening) await new Promise<void>((resolve) => this.#server.close(() => resolve()));
+	}
 }
 
 async function previewRuntimeImpact(request: APIRequestContext, origin: string) {
@@ -106,7 +169,7 @@ function frontendOrigin(server: Awaited<ReturnType<typeof preview>>) {
 	return 'http://' + bind + ':' + (server.httpServer.address() as AddressInfo).port;
 }
 
-async function serveFrontend(app: App) {
+async function serveFrontend(app: GoHost) {
 	return preview({
 		logLevel: 'error',
 		build: { outDir: browserFrontendDirectory() },
@@ -128,18 +191,15 @@ async function serveFrontend(app: App) {
 				},
 			},
 		],
-		preview: { host: bind, port: 0, proxy: { '/api': backendProxy(app.services.get('http').origin) } },
+		preview: { host: bind, port: 0, proxy: { '/api': backendProxy(await app.start()) } },
 	});
 }
 
 test('Chrome 应用标题栏颜色即时更新，重新打开后保留并支持恢复默认', async ({ page }) => {
 	const directory = await mkdtemp(join(tmpdir(), 'nexus-window-color-'));
-	const app = new App({ dataDirectory: join(directory, 'data'), logLevel: 'fatal' });
+	const app = new GoHost(join(directory, 'data'));
 	let server: Awaited<ReturnType<typeof preview>> | undefined;
 	try {
-		await app.initialize();
-		await app.startBuiltinPlugins();
-		await app.startExternalPlugins();
 		server = await serveFrontend(app);
 		const origin = frontendOrigin(server);
 		await page.goto(origin);
@@ -199,8 +259,8 @@ test('Chrome 应用标题栏颜色即时更新，重新打开后保留并支持�
 test('已安装插件的加载与撤销，以及内置设置和备份恢复', async ({ page, playwright }) => {
 	test.setTimeout(60_000);
 	const directory = await mkdtemp(join(tmpdir(), 'nexus-installed-browser-'));
-	const app = new App({ dataDirectory: join(directory, 'data'), logLevel: 'fatal' });
-	const scope = new PluginScope(() => {});
+	const repository = new TestRepository();
+	const app = new GoHost(join(directory, 'data'));
 	let server: Awaited<ReturnType<typeof preview>> | undefined;
 	let anonymous: APIRequestContext | undefined;
 	let downloadSession: CDPSession | undefined;
@@ -208,18 +268,7 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 	let releaseImports: () => void = () => {};
 
 	try {
-		const first = join(directory, 'first');
-		const second = join(directory, 'second');
-		await buildPlugin(first, '1.0.0');
-		await buildPlugin(second, '2.0.0');
-		await app.initialize();
-		await app.startBuiltinPlugins();
-		const database = app.services.get('database').bind(MarketplacePluginId, scope);
-		const storage = new MarketplaceStorage(database);
-		await storage.register(await inspectPluginPackage(first));
-		await storage.setEnabled(pluginId, true);
-		await app.startExternalPlugins();
-
+		await repository.open(directory);
 		server = await serveFrontend(app);
 		const origin = frontendOrigin(server);
 		anonymous = await playwright.request.newContext();
@@ -227,25 +276,39 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 			(await anonymous.get(`${origin}/api/auth/state`, { headers: { origin: 'http://other.invalid' } })).status(),
 		).toBe(403);
 
+		const operator = await playwright.request.newContext();
+		try {
+			const setup = await operator.post(origin + '/api/auth/initialize', {
+				data: { username: 'owner', password: 'test-password' },
+			});
+			expect(setup.status()).toBe(201);
+			await repository.install(operator, origin, '1.0.0');
+		} finally {
+			await operator.dispose();
+		}
+
 		const isEntry = (response: { url(): string }) => {
 			const path = new URL(response.url()).pathname;
 			return path.includes('/frontends/') && path.endsWith('/index.mjs');
 		};
 
 		const frontendTopic = stateTopicKey(MarketplaceFrontendsTopic);
-		let deliveredGap = false;
+		let snapshots = 0;
 		let resyncs = 0;
 		let settingsSubscriptions = 0;
 		await page.routeWebSocket('**/api/state/ws', (client) => {
 			const host = client.connectToServer();
 			host.onMessage((data) => {
 				const frame = StateMessageSchema.parse(JSON.parse(String(data)));
-				if (!deliveredGap && frame.type === 'patch' && stateTopicKey(frame.topic) === frontendTopic) {
-					deliveredGap = true;
+				// 模拟丢帧后收到增量消息，客户端必须重取当前快照。
+				if (frame.type === 'snapshot' && stateTopicKey(frame.topic) === frontendTopic && ++snapshots === 2) {
 					client.send(
 						JSON.stringify({
-							...frame,
-							baseRevision: frame.baseRevision + 1,
+							type: 'patch',
+							topic: frame.topic,
+							instanceId: frame.instanceId,
+							changes: [],
+							baseRevision: frame.revision,
 							revision: frame.revision + 1,
 						}),
 					);
@@ -271,17 +334,17 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 		await expect(page).toHaveURL(origin + '/login');
 		await page.getByLabel('Password', { exact: true }).fill('test-password');
 		expect(importRequests).toBe(0);
-		const createAccount = page.getByRole('button', { name: 'Create account', exact: true });
+		const login = page.getByRole('button', { name: 'Sign in', exact: true });
 		const signedIn = page.waitForResponse(
 			async (response) =>
 				response.url() === origin + '/api/auth/state' &&
 				response.ok() &&
 				(await response.json()).account?.id === 'owner',
 		);
-		await createAccount.click();
+		await login.click();
 		await signedIn;
 		await expect.poll(() => importRequests).toBe(1);
-		await expect(createAccount).toHaveAttribute('aria-busy', 'true');
+		await expect(login).toHaveAttribute('aria-busy', 'true');
 		await expect(page).toHaveURL(origin + '/login');
 		await expect(page.locator('.app-startup')).toHaveCount(0);
 		await expect(page.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0);
@@ -595,17 +658,7 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 		expect(resyncs).toBe(1);
 		expect((await page.request.get(firstURL)).status()).toBe(404);
 
-		// 市场更新操作尚未接入；禁用后用测试库替换已准备好的安装记录。
-		const replacement = await inspectPluginPackage(second);
-		type TestTables = { plugins: { pluginId: string; version: string; directory: string } };
-		await database.withClient((client) =>
-			client
-				.$extendTables<TestTables>()
-				.updateTable('plugins')
-				.set({ directory: replacement.directory, version: replacement.version })
-				.where('pluginId', '=', pluginId)
-				.execute(),
-		);
+		await repository.install(page.request, origin, '2.0.0');
 		const secondResponse = page.waitForResponse(isEntry);
 		await setEnabled(page.request, origin, true);
 		const installed = await secondResponse;
@@ -636,175 +689,7 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 		await downloadSession?.detach().catch(() => undefined);
 		await page.close();
 		try {
-			await Promise.all([server?.close(), anonymous?.dispose(), scope.close()]);
-		} finally {
-			try {
-				await app.close();
-			} finally {
-				await rm(directory, { recursive: true, force: true });
-			}
-		}
-	}
-});
-
-test('匿名阶段只加载就绪的登录插件和依赖，登录复用实例，注销清理后重建', async ({ page, playwright }) => {
-	const directory = await mkdtemp(join(tmpdir(), 'nexus-prelogin-browser-'));
-	const app = new App({ dataDirectory: join(directory, 'data'), logLevel: 'fatal' });
-	const scope = new PluginScope(() => {});
-	const provider = '@test/login';
-	const dependency = '@test/login-shared';
-	const ordinary = '@test/private';
-	let server: Awaited<ReturnType<typeof preview>> | undefined;
-	let operator: APIRequestContext | undefined;
-
-	try {
-		const zod = JSON.stringify(import.meta.resolve('zod'));
-		await app.initialize();
-		await app.startBuiltinPlugins();
-		const storage = new MarketplaceStorage(app.services.get('database').bind(MarketplacePluginId, scope));
-		for (const [index, name] of [dependency, ordinary, provider].entries()) {
-			const root = join(directory, `plugin-${index}`);
-			await mkdir(join(root, 'browser'), { recursive: true });
-			await writeFile(
-				join(root, 'package.json'),
-				JSON.stringify({
-					name,
-					version: '1.0.0',
-					type: 'module',
-					peerDependencies: { 'nexus-terminal': '^' + hostVersion },
-					nexus: {
-						kind: 'extension',
-						entry: { backend: 'backend.mjs', frontend: 'browser/index.mjs' },
-						...(name === provider && { authMethods: true, dependsOn: { [dependency]: '^1.0.0' } }),
-					},
-				}),
-			);
-			await writeFile(
-				join(root, 'backend.mjs'),
-				name === provider
-					? `
-				import { z } from ${zod};
-				const empty = z.strictObject({});
-				export function activate(ctx) {
-					ctx.authMethods.register({
-						id: 'fixture', label: 'auth.fixture', routes: [{
-							method: 'post', path: '/finish',
-							input: z.strictObject({ proof: z.literal('fixture-only') }), output: empty,
-							async handler(_input, _signal, { completeLogin }) { await completeLogin(); return {}; },
-						}],
-					});
-					ctx.app.http.register([{
-						method: 'post', path: '/pause', input: empty, output: empty,
-						handler() {
-							ctx.self.readiness.set({ state:'pending', reason:{ code:'PLUGIN_CONFIGURATION_REQUIRED' } });
-							return {};
-						},
-					}]);
-					ctx.self.readiness.set({ state:'ready' });
-				}`
-					: "export function activate(ctx) { ctx.self.readiness.set({ state: 'ready' }); }",
-			);
-			await writeFile(
-				join(root, 'browser/index.mjs'),
-				name === provider
-					? `
-				export function activate(ctx) {
-					const root = document.documentElement;
-					root.dataset.loginActivations = String(Number(root.dataset.loginActivations ?? 0) + 1);
-					ctx.contribute({ login: [{
-						id:'fixture', label:'Fixture sign-in',
-						async start({ baseURL, signal, onComplete }) {
-							const reply = await fetch(baseURL + 'finish', {
-								method:'POST', signal, headers:{ 'content-type':'application/json' },
-								body: JSON.stringify({ proof:'fixture-only' }),
-							});
-							if (!reply.ok) throw Error('FIXTURE_LOGIN_FAILED');
-							await onComplete();
-						},
-					}] });
-					ctx.self.readiness.set({ state:'ready' });
-				}`
-					: "export function activate(ctx) { ctx.self.readiness.set({ state: 'ready' }); }",
-			);
-			await storage.register(await inspectPluginPackage(root));
-			await storage.setEnabled(name, true);
-		}
-		await app.startExternalPlugins();
-		server = await serveFrontend(app);
-		const origin = frontendOrigin(server);
-		operator = await playwright.request.newContext({ baseURL: origin });
-		expect(
-			(
-				await operator.post('/api/auth/initialize', { data: { username: 'owner', password: 'test-password' } })
-			).status(),
-		).toBe(201);
-
-		const prelogin = `${origin}/api${marketplacePreloginPath}`;
-		const { items } = MarketplacePreloginSchema.parse(await (await page.request.get(prelogin)).json());
-		expect(items.map(({ pluginId }) => pluginId).sort()).toEqual([provider, dependency].sort());
-		const entry = items.find(({ pluginId }) => pluginId === provider)?.entryURL;
-		expect(entry).toBeTruthy();
-		expect((await page.request.get(origin + entry)).status()).toBe(200);
-
-		await page.goto(origin);
-		const login = page.getByRole('button', { name: 'Fixture sign-in' });
-		await expect(login).toBeVisible();
-		await expect(login.locator('.ui-button__content')).toHaveCSS('justify-content', 'center');
-		const originalViewport = page.viewportSize();
-		await page.setViewportSize({ width: 390, height: 310 });
-		const language = page.getByRole('combobox', { name: 'Language' });
-		const toggle = page.getByRole('button', { name: 'Show password' });
-		await toggle.scrollIntoViewIfNeeded();
-		// On a short viewport a fixed language picker used to cover the password visibility control.
-		const visibleAtCenter = await toggle.evaluate((element) => {
-			const rect = element.getBoundingClientRect();
-			return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
-		});
-		expect(visibleAtCenter).toBe(true);
-		const trigger = (await language.boundingBox())!;
-		await language.click();
-		const options = page.getByRole('listbox');
-		await expect
-			.poll(async () => {
-				const popup = await options.boundingBox();
-				return popup
-					? Math.max(Math.abs(popup.x - trigger.x), Math.abs(popup.width - trigger.width))
-					: Infinity;
-			})
-			.toBeLessThan(1);
-		await page.keyboard.press('Escape');
-		await expect(language).toBeFocused();
-		if (originalViewport) await page.setViewportSize(originalViewport);
-		await expect(page.locator('html')).toHaveAttribute('data-login-activations', '1');
-		await page.getByRole('textbox', { name: 'Username' }).fill('owner');
-		await page.getByLabel('Password', { exact: true }).fill('invalid-password');
-		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-		const toast = page.locator('[data-ui="toast"]');
-		await expect(toast.getByText('The username or password is incorrect.', { exact: true })).toBeVisible();
-		await page.getByRole('combobox', { name: 'Language' }).click();
-		await page.getByRole('option', { name: '简体中文' }).click();
-		await expect(toast.getByText('用户名或密码不正确。', { exact: true })).toBeVisible();
-		await login.click();
-		await page.getByRole('button', { name: '设置', exact: true }).click();
-		await expect(page).toHaveURL(origin + '/');
-		await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible();
-		await expect(page.locator('html')).toHaveAttribute('data-login-activations', '1');
-
-		await page.getByRole('button', { name: '退出登录' }).click();
-		await expect(login).toBeVisible();
-		await expect(page).toHaveURL(origin + '/login');
-		await expect(page.locator('html')).toHaveAttribute('data-login-activations', '2');
-
-		expect((await operator.post(`/api/plugins/${encodeURIComponent(provider)}/pause`, { data: {} })).status()).toBe(
-			200,
-		);
-		expect(MarketplacePreloginSchema.parse(await (await page.request.get(prelogin)).json()).items).toEqual([]);
-		expect((await page.request.get(origin + entry)).status()).toBe(401);
-		await expect(login).toHaveCount(0, { timeout: 8000 });
-	} finally {
-		await page.close();
-		try {
-			await Promise.all([server?.close(), operator?.dispose(), scope.close()]);
+			await Promise.all([server?.close(), anonymous?.dispose(), repository.close()]);
 		} finally {
 			try {
 				await app.close();
@@ -819,7 +704,7 @@ test('插件市场加载真实仓库，刷新失败保留目录，编辑和移�
 	const resources = new AsyncDisposableStack();
 	const directory = await mkdtemp(join(tmpdir(), 'nexus-repository-browser-'));
 	resources.defer(() => rm(directory, { recursive: true, force: true }));
-	const app = new App({ dataDirectory: join(directory, 'data'), logLevel: 'fatal' });
+	const app = new GoHost(join(directory, 'data'));
 	resources.defer(() => app.close());
 	let version = '1.0.0';
 	let valid = true;
@@ -849,7 +734,7 @@ test('插件市场加载真实仓库，刷新失败保留目录，编辑和移�
 											version,
 											type: 'module',
 											peerDependencies: { 'nexus-terminal': '^' + hostVersion },
-											nexus: { kind: 'extension', entry: { backend: 'index.mjs' } },
+											nexus: { kind: 'extension', entry: { frontend: 'index.mjs' } },
 										},
 										distributions: [
 											{
@@ -878,9 +763,6 @@ test('插件市场加载真实仓库，刷新失败保留目录，编辑和移�
 		await once(repository, 'listening');
 		const source = 'http://127.0.0.1:' + (repository.address() as AddressInfo).port;
 
-		await app.initialize();
-		await app.startBuiltinPlugins();
-		await app.startExternalPlugins();
 		const frontend = await serveFrontend(app);
 		resources.defer(() => frontend.close());
 		resources.defer(() => page.close());
@@ -981,13 +863,13 @@ test('插件市场加载真实仓库，刷新失败保留目录，编辑和移�
 	}
 });
 
-test('marketplace installs, updates and uninstalls actual packages with retained data', async ({ page }) => {
+test('插件市场安装、并发升级、停用、重载和卸载浏览器插件及依赖', async ({ page }) => {
 	test.setTimeout(90000);
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await using resources = new AsyncDisposableStack();
 	const directory = await mkdtemp(join(tmpdir(), 'nexus-marketplace-lifecycle-'));
 	resources.defer(() => rm(directory, { recursive: true, force: true }));
-	const app = new App({ dataDirectory: join(directory, 'data'), logLevel: 'fatal' });
+	const app = new GoHost(join(directory, 'data'));
 	resources.defer(() => app.close());
 	const id = '@test/lifecycle';
 	const dependency = '@test/lifecycle-support';
@@ -1028,11 +910,11 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 				displayName: name === id ? 'Lifecycle Fixture' : 'Lifecycle Support',
 				type: 'module',
 				peerDependencies: { 'nexus-terminal': '^' + hostVersion },
-				nexus: { kind: 'extension', entry: { backend: 'index.mjs' }, dependsOn },
+				nexus: { kind: 'extension', entry: { frontend: 'index.mjs' }, dependsOn },
 			}),
 		);
 		await writeFile(join(root, 'index.mjs'), code);
-		const { package: manifest } = await inspectPluginPackage(root);
+		const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
 		const file = join(root, 'artifact.tgz');
 		await createArchive({ cwd: root, file, gzip: true, prefix: 'package/' }, ['package.json', 'index.mjs']);
 		const bytes = await readFile(file);
@@ -1046,16 +928,7 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 		};
 	}
 
-	const code = `
-		export const backup = [{table: 'records', version: 1, keys: ['id'], fields: {id:'plain'}}];
-		export const migrations = {async getMigrations() { return {initial: {async up(db) {
-			await db.schema.createTable('records').addColumn('id', 'text', c => c.primaryKey()).execute();
-		}}}; }};
-		export async function activate(ctx) {
-			await ctx.app.database.withClient(db => db.insertInto('records').values({id:'retained'}).onConflict(c => c.doNothing()).execute());
-			ctx.self.readiness.set({state:'ready'});
-		}
-	`;
+	const code = "export function activate(context) { context.self.readiness.set({state:'ready'}); }";
 	const support = await pack(dependency, '1.0.0', code);
 	const first = await pack(id, '1.0.0', code, { [dependency]: '^1.0.0' });
 	const second = await pack(id, '2.0.0', code, { [dependency]: '^1.0.0' });
@@ -1063,9 +936,6 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 		{ id: dependency, versions: [support] },
 		{ id, versions: [first] },
 	];
-	await app.initialize();
-	await app.startBuiltinPlugins();
-	await app.startExternalPlugins();
 	const frontend = await serveFrontend(app);
 	resources.defer(() => frontend.close());
 	resources.defer(() => page.close());
@@ -1109,19 +979,6 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 	await expect(manageCard).toBeFocused();
 	await market.getByRole('searchbox', { name: 'Search plugins' }).fill('');
 	expect(downloads).toHaveLength(2);
-	const table = pluginTablePrefix(id) + 'records';
-	const database = app.services.get('database');
-
-	const records = () => database.withClient((db) => sql`select id from ${sql.id(table)}`.execute(db));
-
-	const recordTables = (pluginId: string) =>
-		database.withClient((db) =>
-			sql`select name from sqlite_schema where name = ${pluginTablePrefix(pluginId) + 'records'}`.execute(db),
-		);
-
-	expect((await records()).rows).toEqual([{ id: 'retained' }]);
-	await database.withClient((db) => sql`insert into ${sql.id(table)} (id) values ('user-fixture')`.execute(db));
-
 	catalog = [
 		{ id: dependency, versions: [support] },
 		{ id, versions: [first, second] },
@@ -1147,7 +1004,6 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 		version: '1.0.0',
 		enabled: true,
 	});
-	expect((await records()).rows).toEqual([{ id: 'retained' }, { id: 'user-fixture' }]);
 	rejectedPath = undefined;
 	const secondTab = await page.context().newPage();
 	resources.defer(() => secondTab.close());
@@ -1225,7 +1081,6 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 
 	await expect(card).toContainText('2.0.0');
 	expect(downloads).toHaveLength(3);
-	expect((await records()).rows).toEqual([{ id: 'retained' }, { id: 'user-fixture' }]);
 
 	await market.getByRole('button', { name: 'Manage Lifecycle Support', exact: true }).click();
 	const detail = page.getByRole('dialog', { name: 'Manage installed plugin', exact: true });
@@ -1271,7 +1126,6 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 		)
 		.toBe('succeeded');
 	await expect(card).toHaveAttribute('data-status', 'available');
-	expect((await records()).rows).toHaveLength(2);
 	await detail.getByRole('button', { name: 'Uninstall', exact: true }).click();
 	const uninstall = page.getByRole('dialog', { name: 'Uninstall', exact: true });
 	const permanent = uninstall.getByRole('switch', { name: 'Permanently clear plugin data' });
@@ -1282,7 +1136,6 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 	await uninstall.getByRole('button', { name: 'Cancel', exact: true }).click();
 	await expect(uninstall).toHaveCount(0);
 	await expect(detail).toBeVisible();
-	expect((await records()).rows).toHaveLength(2);
 	await detail.getByRole('button', { name: 'Uninstall', exact: true }).click();
 	await expect(permanent).toBeChecked();
 	await permanent.click();
@@ -1292,28 +1145,23 @@ test('marketplace installs, updates and uninstalls actual packages with retained
 	await expect(card).toHaveCount(0);
 	const retained = market.getByText(id, { exact: true });
 	await expect(retained).toBeVisible();
-	expect((await records()).rows).toHaveLength(2);
 	await market.getByRole('button', { name: 'Clear data', exact: true }).click();
 	const clear = page.getByRole('dialog', { name: 'Clear data', exact: true });
 	await clear.getByRole('button', { name: 'Cancel', exact: true }).click();
 	await expect(clear).toHaveCount(0);
 	await expect(retained).toBeVisible();
-	expect((await records()).rows).toHaveLength(2);
 	await market.getByRole('button', { name: 'Clear data', exact: true }).click();
 	await clear.getByRole('contentinfo').getByRole('button', { name: 'Clear data', exact: true }).click();
 	await expect(clear).toHaveCount(0);
 	await expect(retained).toHaveCount(0);
-	await expect.poll(async () => (await recordTables(id)).rows).toEqual([]);
 
 	const manageSupport = page.getByRole('button', { name: 'Manage Lifecycle Support', exact: true });
 	const supportCard = market.getByRole('article').filter({ has: manageSupport });
 	await expect(supportCard).toHaveAttribute('data-status', 'available');
 	await expect(supportCard.getByRole('status')).toHaveCount(0);
-	expect((await recordTables(dependency)).rows).toHaveLength(1);
 	await manageSupport.click();
 	await detail.getByRole('button', { name: 'Uninstall', exact: true }).click();
 	await expect(permanent).toBeChecked();
 	await confirmUninstall.click();
 	await expect(manageSupport).toHaveCount(0);
-	await expect.poll(async () => (await recordTables(dependency)).rows).toEqual([]);
 });

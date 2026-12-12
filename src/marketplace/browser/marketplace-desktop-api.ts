@@ -14,18 +14,17 @@ import {
 import {
 	MarketplaceCatalogListSchema,
 	MarketplaceInstallAttemptsSchema,
+	type MarketplacePlanInstall,
 	MarketplaceOperationListSchema,
 	MarketplaceRepositoryListSchema,
 	MarketplaceRetainedDataListSchema,
 	MarketplaceUninstallPlanSchema,
 	MarketplaceRuntimeImpactSchema,
 } from '../marketplace-http-types.js';
+import { MarketplaceInstallPlanSchema, type MarketplaceInstallPlan } from '../marketplace-install-types.js';
 import {
-	MarketplaceInstallPlanSchema,
-	type MarketplaceInstallPlan,
-	type MarketplaceRepositorySource,
-} from '../marketplace-install-types.js';
-import {
+	MarketplaceCleanupSchema,
+	MarketplaceCleanupTopic,
 	MarketplaceOperationsSchema,
 	MarketplaceOperationsTopic,
 	MarketplaceOperationSchema,
@@ -89,6 +88,8 @@ export class MarketplaceDesktopApi {
 	readonly #signal: AbortSignal;
 	readonly #log: Pick<LogApi, 'report'>;
 	readonly #owned = new Set<string>();
+	readonly #restartRequired = shallowRef(false);
+	#cleanupRevision = 0;
 	readonly #operations = shallowRef<readonly MarketplaceOperation[]>([]);
 	readonly #catalog = shallowRef<readonly MarketplaceCatalogPlugin[]>();
 	readonly #repositories = shallowRef<readonly MarketplaceRepository[]>([]);
@@ -104,13 +105,45 @@ export class MarketplaceDesktopApi {
 	}
 
 	connect(state: Pick<StateClient, 'subscribe'>): () => void {
-		return state.subscribe(MarketplaceOperationsTopic, MarketplaceOperationsSchema, {
+		const releaseOperations = state.subscribe(MarketplaceOperationsTopic, MarketplaceOperationsSchema, {
 			updated: (operations) => this.#accept(operations),
 
 			unconfirmed: () => {
 				if (!this.#signal.aborted) void this.readOperations().catch(() => undefined);
 			},
 		});
+
+		try {
+			const releaseCleanup = state.subscribe(MarketplaceCleanupTopic, MarketplaceCleanupSchema, {
+				updated: ({ restartRequired }) => {
+					this.#cleanupRevision++;
+					this.#restartRequired.value = restartRequired;
+				},
+
+				unconfirmed: () => {
+					if (!this.#signal.aborted) void this.readCleanup(this.#signal).catch(() => undefined);
+				},
+			});
+			return () => {
+				this.#cleanupRevision++;
+				releaseCleanup();
+				releaseOperations();
+			};
+		} catch (cause) {
+			releaseOperations();
+			throw cause;
+		}
+	}
+
+	get restartRequired(): boolean {
+		return this.#restartRequired.value;
+	}
+
+	async readCleanup(signal: AbortSignal): Promise<void> {
+		const revision = ++this.#cleanupRevision;
+		const result = await request('/manager/cleanup', MarketplaceCleanupSchema, signal);
+		if (!this.#signal.aborted && !signal.aborted && revision === this.#cleanupRevision)
+			this.#restartRequired.value = result.restartRequired;
 	}
 
 	async readOperations(): Promise<readonly MarketplaceOperation[]> {
@@ -174,7 +207,7 @@ export class MarketplaceDesktopApi {
 		return repositoryChange('/manager/install-attempts/' + encodeURIComponent(pluginId), 'DELETE', this.#signal);
 	}
 
-	previewInstall(source: MarketplaceRepositorySource, signal: AbortSignal): Promise<MarketplaceInstallPlan> {
+	previewInstall(source: MarketplacePlanInstall, signal: AbortSignal): Promise<MarketplaceInstallPlan> {
 		return request('/manager/install-plan', MarketplaceInstallPlanSchema, signal, 'POST', source);
 	}
 

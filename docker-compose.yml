@@ -1,16 +1,19 @@
 services:
   nexus-terminal:
-    image: ${NEXUS_IMAGE_REPOSITORY:-ghcr.io/0honus0/nexus-terminal}:${NEXUS_IMAGE_TAG:-latest}
+    build: .
+    image: nexus-terminal:go-local
     restart: unless-stopped
     ports:
-      - '${NEXUS_HTTP_PORT:-18111}:8080'
+      - '127.0.0.1:${NEXUS_HTTP_PORT:-18111}:8080'
     environment:
-      NEXUS_GUACD_HOST: ${NEXUS_GUACD_HOST:-}
-      NEXUS_GUACD_PORT: ${NEXUS_GUACD_PORT:-4822}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
     volumes:
-      - ./data:/app/data
+      - nexus-go-data:/app/data
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
 
-  # 启用本例时，取消 Guacd 服务的注释，并在 .env 中设置 NEXUS_GUACD_HOST=guacd。
-  # guacd:
-  #     image: ${NEXUS_GUACD_IMAGE:-guacamole/guacd:1.6.0}
-  #     restart: unless-stopped
+volumes:
+  nexus-go-data:

@@ -5,8 +5,9 @@
 	import type { WindowApi } from './window-api.js';
 	import WindowFrame from './WindowFrame.vue';
 
-	const { windows, log, escapeAction } = defineProps<{
+	const { windows, log, escapeAction, compact } = defineProps<{
 		windows: WindowApi;
+		compact: boolean;
 		log: Pick<LogApi, 'report'>;
 		escapeAction: 'minimize' | 'close';
 	}>();
@@ -50,6 +51,7 @@
 	<div
 		ref="layer"
 		class="window-layer"
+		:class="{ 'is-compact': compact }"
 		:style="{ '--visible-viewport-top': viewportTop + 'px', '--visible-viewport-bottom': viewportBottom + 'px' }"
 	>
 		<WindowFrame
@@ -73,9 +75,7 @@
 		z-index: 20;
 		pointer-events: none;
 	}
-	@media (max-width: 699px) {
-		.window-layer {
-			inset: var(--visible-viewport-top) 0 var(--visible-viewport-bottom);
-		}
+	.window-layer.is-compact {
+		inset: var(--visible-viewport-top) 0 var(--visible-viewport-bottom);
 	}
 </style>

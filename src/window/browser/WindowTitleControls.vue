@@ -7,7 +7,7 @@
 	import { useUiMotion } from '../../ui/browser/ui-motion-api.js';
 	import type { WindowChrome } from './window-chrome.js';
 
-	const { chrome, title } = defineProps<{ chrome: WindowChrome; title: string }>();
+	const { chrome, title, compact } = defineProps<{ chrome: WindowChrome; title: string; compact: boolean }>();
 	const { t } = useI18n({ useScope: 'global' });
 	const { fadeIn } = useUiMotion();
 	const tabs = computed(() => chrome.tabs.value);
@@ -25,8 +25,8 @@
 		},
 	);
 
-	// The titlebar disables native touch gestures for window dragging. Handle
-	// horizontal movement here for mouse, touch and pen at every viewport size.
+	// Fullscreen touch tabs use native momentum scrolling. Draggable windows
+	// disable touch gestures and need pointer-based scrolling instead.
 	let gesture:
 		| { list: HTMLElement; id: number; x: number; y: number; left: number; scaleX: number; dragging: boolean }
 		| undefined;
@@ -36,6 +36,7 @@
 		if (!event.isPrimary || event.button !== 0) return;
 		endScroll();
 		suppressClick = false;
+		if (compact && event.pointerType === 'touch') return;
 		const list = event.currentTarget as HTMLElement;
 		if (list.scrollWidth <= list.clientWidth) return;
 		const width = list.getBoundingClientRect().width;
@@ -109,6 +110,7 @@
 		:model-value="tabs.activeId"
 		activation-mode="manual"
 		class="window-tabs"
+		:class="{ 'is-compact': compact }"
 		@update:model-value="(value) => chrome.tab(tabs!.id, 'select', String(value))"
 	>
 		<TabsList
@@ -450,5 +452,36 @@
 		place-items: center;
 		inline-size: var(--_titlebar-action-icon);
 		block-size: var(--_titlebar-action-icon);
+	}
+	.window-tabs.is-compact .window-tabs__list {
+		--_tab-top-radius: 10px;
+		--_tab-bottom-radius: 3px;
+		--_tab-hover-inset: 0px;
+		--_tab-gap: 4px;
+		touch-action: pan-x;
+	}
+	.window-tabs.is-compact .window-tab {
+		align-items: center;
+	}
+	.window-tabs.is-compact .window-tab:has([data-state='active']) {
+		border-radius: 0;
+		background: transparent;
+		box-shadow: inset 0 -2px var(--_tab-tone, var(--ui-primary));
+	}
+	.window-tabs.is-compact .window-tab:has([data-state='active'])::before,
+	.window-tabs.is-compact .window-tab:has([data-state='active'])::after {
+		content: none;
+	}
+	.window-tabs.is-compact .window-tab__trigger {
+		padding-inline: 7px;
+		font-size: 15px;
+	}
+	.window-tabs.is-compact .window-tab__trigger[data-state='active'] {
+		font-weight: 600;
+	}
+	.window-tabs.is-compact .window-tab > :deep([data-ui='button'] svg),
+	.window-tabs.is-compact > :deep([data-ui='button'] svg) {
+		width: 17px;
+		height: 17px;
 	}
 </style>

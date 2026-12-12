@@ -10,6 +10,7 @@ export default [
 			'**/node_modules/**',
 			'**/dist/**',
 			'**/dist-components/**',
+			'**/target/**',
 			'**/coverage/**',
 			'**/playwright-report/**',
 			'**/test-results/**',

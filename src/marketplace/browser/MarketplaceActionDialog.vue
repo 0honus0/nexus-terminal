@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { CircleAlert } from '@lucide/vue';
+	import MarketplaceNotice from './MarketplaceNotice.vue';
 	import { useId, type Component } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { UiDialog } from '../../ui/browser/ui-components-api.js';
@@ -37,12 +37,7 @@
 		:size="compact ? 'sm' : 'md'"
 	>
 		<MarketplaceOperationDetails :name="name" :plugin-id="pluginId" :version="version" :icon="icon">
-			<div class="marketplace-action-notice" :data-tone="tone">
-				<CircleAlert :size="16" aria-hidden="true" />
-				<p :id="noticeId">
-					{{ notice }}<span v-if="noticeHint">{{ ' ' }}{{ noticeHint }}</span>
-				</p>
-			</div>
+			<MarketplaceNotice :id="noticeId" :tone="tone" :notice="notice" :hint="noticeHint" />
 			<slot />
 		</MarketplaceOperationDetails>
 		<template #footer><slot name="footer" /></template>
@@ -71,38 +66,5 @@
 
 	:global(.marketplace-action-dialog--compact .ui-dialog__footer > [data-ui='button']) {
 		--ui-button-radius: 6px;
-	}
-
-	.marketplace-action-notice {
-		--_notice-tone: var(--ui-warning);
-		display: grid;
-		grid-template-columns: auto minmax(0, 1fr);
-		min-block-size: 52px;
-		align-items: center;
-		gap: 10px;
-		padding: 10px 12px;
-		border: 1px solid color-mix(in srgb, var(--_notice-tone) 28%, var(--ui-border));
-		border-radius: 10px;
-		background: color-mix(in srgb, var(--_notice-tone) 7%, var(--ui-surface));
-	}
-
-	.marketplace-action-notice[data-tone='danger'] {
-		--_notice-tone: var(--ui-danger);
-	}
-
-	.marketplace-action-notice svg {
-		color: var(--_notice-tone);
-	}
-
-	.marketplace-action-notice p {
-		margin: 0;
-		color: var(--ui-text);
-		font-size: 13px;
-		font-weight: 560;
-		line-height: 1.45;
-		overflow-wrap: anywhere;
-	}
-	.marketplace-action-notice p span {
-		display: inline-block;
 	}
 </style>

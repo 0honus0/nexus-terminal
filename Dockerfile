@@ -1,35 +1,48 @@
 # syntax=docker/dockerfile:1
-FROM node:26.13.1-bookworm-slim AS dependencies
+FROM --platform=$BUILDPLATFORM node:26.13.1-bookworm-slim AS web
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY scripts/format ./scripts/format
 RUN npm install --global "$(node -p "require('./package.json').packageManager")" \
     && pnpm config set store-dir /pnpm/store
-
-FROM dependencies AS frontend
+RUN --mount=type=cache,target=/pnpm/store pnpm install --frozen-lockfile
 COPY src ./src
 COPY tsconfig.json vite.config.ts ./
-RUN --mount=type=cache,target=/pnpm/store \
-    pnpm install --frozen-lockfile \
-    && pnpm build:frontend
+COPY scripts/bundle.mjs ./scripts/bundle.mjs
+RUN pnpm build:frontend && node scripts/bundle.mjs
 
-FROM dependencies AS backend
-RUN --mount=type=cache,target=/pnpm/store \
-    pnpm install --prod --frozen-lockfile
-
-FROM node:26.13.1-bookworm-slim AS runtime
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends bash gosu nginx tini \
-    && find /var/lib/apt/lists -mindepth 1 -delete \
-    && install -d -o node -g node /app/data
+FROM golang:1.27.5-bookworm AS build
 WORKDIR /app
-ENV NODE_ENV=production DATA_DIRECTORY=/app/data
-COPY --from=frontend --chown=node:node /app/dist/frontend ./frontend
-COPY --from=backend /app/node_modules ./node_modules
-COPY package.json ./
-COPY src ./src
-COPY scripts/docker/nginx.conf /etc/nexus-nginx.conf
-COPY --chmod=755 scripts/docker/entrypoint.sh /usr/local/bin/nexus-terminal
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY *.go ./
+COPY cmd ./cmd
+COPY internal ./internal
+COPY sdk/native/nexus.h ./sdk/native/
+COPY --from=web /app/dist/bundle ./dist/bundle
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=1 \
+    go build -trimpath -tags bundled,netgo,osusergo -ldflags="-s -w" -o /nexus ./cmd/nexus \
+    && mkdir -m 700 /data
+
+# Keep only the glibc loader and the shared libraries needed by the host
+# and the official native plugins. Build on the target architecture for cgo.
+RUN set -eu; \
+    arch="$(gcc -print-multiarch)"; \
+    mkdir /runtime; \
+    for lib in libc.so.6 libgcc_s.so.1 libm.so.6; do \
+        cp --parents -L "/lib/$arch/$lib" /runtime; \
+    done; \
+    loader="$(readelf -l /nexus | sed -n 's/.*interpreter: \([^]]*\).*/\1/p')"; \
+    cp --parents -L "$loader" /runtime
+
+FROM scratch
+COPY --from=build /runtime/ /
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=build --chown=1000:1000 /data /app/data
+COPY --from=build /nexus /nexus
+ENV HOST=0.0.0.0 PORT=8080 DATA_DIRECTORY=/app/data
+USER 1000:1000
 EXPOSE 8080
-HEALTHCHECK --interval=10s --timeout=3s --start-period=10s CMD node -e "fetch('http://127.0.0.1:8080/api/auth/state').then(r => { if (!r.ok) process.exitCode = 1 }).catch(() => { process.exitCode = 1 })"
-ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/nexus-terminal"]
+HEALTHCHECK --interval=15s --timeout=3s --start-period=5s CMD ["/nexus", "healthcheck"]
+ENTRYPOINT ["/nexus"]

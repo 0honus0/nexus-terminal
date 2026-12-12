@@ -1,6 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { MarketplaceDesktopApi } from '../../../src/marketplace/browser/marketplace-desktop-api.js';
-import type { MarketplaceOperation } from '../../../src/marketplace/marketplace-types.js';
+import {
+	MarketplaceCleanupTopic,
+	MarketplaceOperationsTopic,
+	type MarketplaceOperation,
+} from '../../../src/marketplace/marketplace-types.js';
 import type { StateClient } from '../../../src/state/browser/state-api.js';
 
 const clearData = { action: 'clear-data', pluginId: '@test/plugin' } as const;
@@ -137,7 +141,8 @@ it('keeps a terminal update received over the state connection while an older HT
 	const api = new MarketplaceDesktopApi(new AbortController().signal, { report: vi.fn() });
 	let publish!: (operations: MarketplaceOperation[]) => void;
 	const state: Pick<StateClient, 'subscribe'> = {
-		subscribe(_topic, schema, observer) {
+		subscribe(topic, schema, observer) {
+			if (topic.name !== MarketplaceOperationsTopic.name) return () => {};
 			publish = (operations) => observer.updated(schema.parse(operations));
 			return () => {};
 		},
@@ -173,7 +178,8 @@ it.each(['before the response fails', 'during reconciliation'] as const)(
 		const api = new MarketplaceDesktopApi(new AbortController().signal, { report });
 		let publish!: (operations: MarketplaceOperation[]) => void;
 		const release = api.connect({
-			subscribe(_topic, schema, observer) {
+			subscribe(topic, schema, observer) {
+				if (topic.name !== MarketplaceOperationsTopic.name) return () => {};
 				publish = (operations) => observer.updated(schema.parse(operations));
 				return () => {};
 			},
@@ -199,3 +205,35 @@ it.each(['before the response fails', 'during reconciliation'] as const)(
 		}
 	},
 );
+
+it('清理状态优先使用较新的主题快照，退出时取消两个订阅', async () => {
+	const pending = Promise.withResolvers<Response>();
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(() => pending.promise),
+	);
+	const scope = new AbortController();
+	const api = new MarketplaceDesktopApi(scope.signal, { report: vi.fn() });
+	const released = vi.fn();
+	let publish!: (restartRequired: boolean) => void;
+	const release = api.connect({
+		subscribe(topic, schema, observer) {
+			if (topic.name === MarketplaceCleanupTopic.name)
+				publish = (restartRequired) => observer.updated(schema.parse({ restartRequired }));
+			return () => released(topic.name);
+		},
+	});
+	try {
+		const reading = api.readCleanup(scope.signal);
+		publish(true);
+		pending.resolve(Response.json({ restartRequired: false }));
+		await reading;
+		expect(api.restartRequired).toBe(true);
+		publish(false);
+		expect(api.restartRequired).toBe(false);
+	} finally {
+		release();
+	}
+	expect(released).toHaveBeenCalledWith(MarketplaceCleanupTopic.name);
+	expect(released).toHaveBeenCalledWith(MarketplaceOperationsTopic.name);
+});

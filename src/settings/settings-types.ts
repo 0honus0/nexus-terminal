@@ -12,7 +12,7 @@ export const DefaultTitlebarSize = 'standard';
 
 export const WindowTitlebarHeights = { compact: 36, standard: 44, comfortable: 52 } as const;
 
-export const CompactWindowTitlebarHeights = { compact: 30, standard: 36, comfortable: 42 } as const;
+export const CompactWindowTitlebarHeights = { compact: 44, standard: 48, comfortable: 52 } as const;
 
 export const DefaultWindowThemeColor = '#343a40';
 
@@ -25,11 +25,11 @@ export const SettingsPreferencesSchema = z.strictObject({
 	animationSpeed: AnimationSpeedSchema,
 	escapeAction: z.enum(['minimize', 'close']),
 	windowTitlebarSize: TitlebarSizeSchema,
-	dialogTitlebarSize: TitlebarSizeSchema.optional(),
+	dialogTitlebarSize: TitlebarSizeSchema,
 	windowThemeColor: z
 		.string()
 		.regex(/^#[0-9a-f]{6}$/iu)
-		.nullish(),
+		.nullable(),
 });
 
 export type SettingsPreferences = z.infer<typeof SettingsPreferencesSchema>;

@@ -1,0 +1,72 @@
+# Nexus Rust SDK
+
+本 SDK 面向受信任的原生 HTTP 后端。它封装 [Nexus C ABI v1](../native/nexus.h)，在 `cdylib` 中导出 `nexus_plugin_init`。可参考[文件管理器](../../../plugin/plugins/file-manager/README.md)的构建、打包与测试方法。
+
+在插件 Cargo.toml 中设置 `crate-type = ["cdylib"]` 并依赖此目录的 `nexus-plugin` 和 `serde_json`。插件通过一个函数处理 HTTP 请求。
+
+```rust
+use nexus_plugin::{export_http, Host, Request, Response, NOT_FOUND};
+use serde_json::json;
+
+export_http!("@example/info", handle);
+
+fn handle(_host: &dyn Host, req: Request) -> Response {
+    match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/info") => Ok((200, json!({"version":env!("CARGO_PKG_VERSION")}))),
+        _ => Err(NOT_FOUND),
+    }
+}
+```
+
+- 宏注册 `http.handle`，提供插件 ID、Cargo 版本和协议版本。插件 ID 和版本必须与包清单一致。
+- 请求含方法、插件内路径、单值查询参数与 JSON 正文。无正文时为 null。业务错误使用 `Problem(HTTP 状态码, 稳定错误标识)`。
+- 在请求回调内使用 `Host::get`、`Host::set` 和 `Host::uuid`。存储键限 1 到 128 个 ASCII 字母、数字、下划线、点或连字符，缺失键返回 null。写请求 JSON 上限 1 MiB，ABI 缓冲区上限 4 MiB。
+- 每个库实例串行调用处理函数。调用结束前完成所有宿主回调。SDK 按分配方释放缓冲区，关闭时清除保存的宿主回调。库映射的回收由宿主生命周期管理。
+- Rust 默认展开模式下，处理函数 panic 会终止本次调用并阻止继续使用该实例。原生插件共享宿主地址空间，进程级故障仍可能导致宿主退出。
+
+## 多事件插件
+
+需要流式 HTTP、WebSocket、插件间调用或生命周期回调时，改用 `export_plugin!`。同一个动态库只使用一个导出宏。SDK 处理注册与内存释放，事件处理函数按宿主约定返回完整 JSON 对象。
+
+```rust
+use nexus_plugin::{export_plugin, Host, Problem, Request, INVALID, NOT_FOUND};
+use serde_json::{json, Value};
+
+export_plugin!("@example/info", &["http.handle", "plugin.stop"], dispatch);
+
+fn dispatch(_host: &dyn Host, method: &str, input: Value) -> Result<Value, Problem> {
+    match method {
+        "http.handle" => {
+            let req: Request = serde_json::from_value(input).map_err(|_| INVALID)?;
+            match (req.method.as_str(), req.path.as_str()) {
+                ("GET", "/info") => Ok(json!({"status":200,"body":{"version":env!("CARGO_PKG_VERSION")}})),
+                _ => Err(NOT_FOUND),
+            }
+        }
+        "plugin.stop" => Ok(json!({})),
+        _ => Err(NOT_FOUND),
+    }
+}
+```
+
+- `Request` 还提供宿主传入的 origin、登录会话标识 session、已筛选的小写 headers、Base64 编码的 data 和流式上传标识 upload。用 `host.invoke(c"upload.read", json!({"id":req.upload}))` 读取分块，直到 done 为 true。声明 `stream.handle` 的插件还会通过 upload 收到超过 1 MiB 的 JSON 正文，需在回调内读取并校验。
+- HTTP 返回 stream 标识后，宿主通过 `stream.handle` 发送 read 和 close 事件。每次读取返回 Base64 编码的 data 和 done。处理完毕或关闭后释放该流。
+- `ws.handle` 接收 open、message、poll 和 close 事件，按 id 跟踪连接。返回 frames 数组或 close 状态码。poll 无输出时立即返回空对象。
+- `rpc.handle` 接收 method 和 input，返回 status 与 body。调用已声明依赖的公开方法使用 `host.invoke(c"plugin.call", json!({"pluginId":id,"method":name,"input":args}))`，需检查返回的业务状态。
+- `plugin.tick` 用于分步推进任务与清理过期状态。`plugin.stop` 用于清理插件持有的资源，跨插件调用仅允许关闭操作。绝不能在回调返回后保存或继续使用宿主句柄。
+
+## 在等待依赖时让出执行权
+
+同时注册 `http.handle` 和 `http.resume` 的插件可以在一次 HTTP 请求中让宿主代为等待一次依赖调用。例如工作区创建会话时，`http.handle` 返回以下内部对象。
+
+```json
+{
+	"rpc": { "pluginId": "@nexus-terminal/connections", "method": "dial", "input": { "id": "…" } },
+	"state": { "connectionId": "…" },
+	"discard": { "pluginId": "@nexus-terminal/ssh", "method": "ssh.close" }
+}
+```
+
+宿主释放调用槽位，按 `plugin.call` 的依赖和请求作用域规则执行 RPC。原实例收到 `http.resume` 的 `{state, reply}`，其中 reply 是完整的 RPC 响应。处理函数须复核会话是否仍有效，接管或释放返回的资源，并给出最终 HTTP 响应。state 仅在本次请求内保留，不会发送给浏览器。调用未完成时不保证触发恢复事件，因此不要在等待前保留需要显式释放的资源。
+
+若依赖返回成功后无法向原实例交付结果，宿主会执行可选的 discard，用成功响应的 body 作为 input。它只能调用已声明依赖的 `.close` 方法。恢复事件一旦交付，即使返回业务错误也由插件负责清理。

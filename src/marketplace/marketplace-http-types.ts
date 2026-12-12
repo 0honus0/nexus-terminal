@@ -69,7 +69,9 @@ export const MarketplaceUpdateRepositorySchema = MarketplaceRepositoryParamsSche
 
 export const MarketplaceCatalogListSchema = z.strictObject({ items: z.array(MarketplaceCatalogPluginSchema) });
 
-export const MarketplacePlanInstallSchema = MarketplaceRepositorySourceSchema;
+export const MarketplacePlanInstallSchema = MarketplaceRepositorySourceSchema.extend({ retry: z.boolean().optional() });
+
+export type MarketplacePlanInstall = z.infer<typeof MarketplacePlanInstallSchema>;
 
 export const MarketplaceConfirmInstallSchema = z.strictObject({
 	plan: MarketplaceInstallPlanSchema,

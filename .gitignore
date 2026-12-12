@@ -1,4 +1,6 @@
 node_modules/
+target/
+__pycache__/
 dist/
 dist-components/
 coverage/

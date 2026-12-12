@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { PluginManifestSchema } from '../plugin/plugin-manifest-types.js';
-import { MarketplaceRepositorySchema, PluginDistributionSchema } from './marketplace-catalog-types.js';
+import {
+	MarketplaceRepositorySchema,
+	NativePluginPlatformSchema,
+	PluginDistributionSchema,
+} from './marketplace-catalog-types.js';
 import { MarketplacePluginSourceSchema, MarketplaceRepositorySourceSchema } from './marketplace-types.js';
 
 export { MarketplaceRepositorySourceSchema, type MarketplaceRepositorySource } from './marketplace-types.js';
@@ -28,21 +32,30 @@ export const MarketplaceInstallIssueSchema = z.strictObject({
 
 export type MarketplaceInstallIssue = z.infer<typeof MarketplaceInstallIssueSchema>;
 
-const MarketplaceInstallStepSchema = z.strictObject({
-	package: PluginManifestSchema,
-	source: MarketplacePluginSourceSchema,
-	repository: MarketplaceRepositorySchema.optional(),
-	distribution: PluginDistributionSchema.optional(),
-	action: z.enum(['install', 'reuse', 'update']),
-	previous: z
-		.strictObject({
-			source: MarketplacePluginSourceSchema,
-			version: z.string(),
-			enabled: z.boolean(),
-			revision: z.string(),
-		})
-		.optional(),
-});
+const MarketplaceInstallStepSchema = z
+	.strictObject({
+		package: PluginManifestSchema,
+		source: MarketplacePluginSourceSchema,
+		repository: MarketplaceRepositorySchema.optional(),
+		distribution: PluginDistributionSchema.optional(),
+		action: z.enum(['install', 'reuse', 'update']),
+		enabled: z.boolean(),
+		previous: z
+			.strictObject({
+				source: MarketplacePluginSourceSchema,
+				version: z.string(),
+				enabled: z.boolean(),
+				revision: z.string(),
+			})
+			.optional(),
+	})
+	.refine(({ package: manifest, action, distribution }) => {
+		const { backend } = manifest.nexus.entry;
+		if (backend === undefined) return distribution?.platform === undefined;
+		if (backend !== 'native/backend.so') return false;
+		if (action === 'reuse') return distribution === undefined;
+		return NativePluginPlatformSchema.safeParse(distribution?.platform).success;
+	});
 
 export type MarketplaceInstallStep = z.infer<typeof MarketplaceInstallStepSchema>;
 

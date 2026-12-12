@@ -12,7 +12,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const directory = join(root, 'dist/sdk');
 const declarations = join(root, 'dist/sdk-declarations');
 const host = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
-// Browser dependencies are needed by the SDK build even though Node does not install them in production.
+// 插件与网页共用同一套浏览器运行时版本。
 const versions = { ...host.devDependencies, ...host.dependencies };
 const entries = Object.entries(host.exports).map(([key, value]) => [key.slice(2), value]);
 const exports = Object.fromEntries(
@@ -101,10 +101,7 @@ for (const file of files) {
 	}
 	for (const { fileName } of importedFiles) {
 		if (!external(fileName)) continue;
-		if (fileName.startsWith('node:')) {
-			definitions.add('@types/node');
-			continue;
-		}
+		if (fileName.startsWith('node:')) throw new Error('Browser SDK contains a Node dependency: ' + fileName);
 		const name = fileName
 			.split('/')
 			.slice(0, fileName.startsWith('@') ? 2 : 1)

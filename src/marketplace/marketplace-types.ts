@@ -25,6 +25,10 @@ export const MarketplaceFrontendsSchema = z.array(MarketplaceFrontendSchema);
 
 export const MarketplaceFrontendsTopic = { name: 'marketplace.frontends', pluginId: MarketplacePluginId } as const;
 
+export const MarketplaceCleanupSchema = z.strictObject({ restartRequired: z.boolean() });
+
+export const MarketplaceCleanupTopic = { name: 'marketplace.cleanup', pluginId: MarketplacePluginId } as const;
+
 export const MarketplaceRepositorySourceSchema = z.strictObject({
 	kind: z.literal('repository'),
 	repositoryId: z.uuid(),
@@ -49,11 +53,13 @@ export const MarketplacePluginIssueSchema = z.enum([
 	'MARKETPLACE_PLUGIN_START_FAILED',
 	'MARKETPLACE_PLUGIN_STOP_FAILED',
 	'MARKETPLACE_FRONTEND_INVALID',
+	'MARKETPLACE_BACKEND_INVALID',
 	'MARKETPLACE_INSTALL_PLAN_CHANGED',
 	'MARKETPLACE_PLUGIN_FETCH_FAILED',
 	'MARKETPLACE_PLUGIN_REQUIRED',
 	'MARKETPLACE_PLUGIN_DISABLED',
 	'MARKETPLACE_PLUGIN_DATA_CLEAR_FAILED',
+	'MARKETPLACE_PLUGIN_DATA_REFERENCED',
 ]);
 
 export type MarketplacePluginIssue = z.infer<typeof MarketplacePluginIssueSchema>;

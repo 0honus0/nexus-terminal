@@ -9,7 +9,6 @@
   "nexus": {
     "kind": "extension",
     "entry": {
-      "backend": "src/index.ts",
       "frontend": "src/browser/index.ts"
     }
   }

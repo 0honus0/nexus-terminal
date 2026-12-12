@@ -1,0 +1,131 @@
+# 原生后端插件
+
+Nexus 在 Linux glibc 上通过 CGO 加载原生动态库。接口参考了 [CLIProxyAPI 的原生加载器](https://github.com/router-for-me/CLIProxyAPI/blob/60c4f9a7395c20c140d244740a766158137efbae/internal/pluginhost/loader_unix.go)，入口、注册消息和业务方法由 Nexus 定义。现成的 CPA 插件需要适配。原生库和浏览器资源可以在同一个安装包内交付，也可以只交付后端。
+
+**原生代码以宿主进程权限执行。** 动态库的初始化代码可能在注册验证前运行，崩溃或阻塞可能影响整个服务。只安装来自可信维护者和仓库的代码。SRI 校验下载内容是否和仓库清单一致，不能证明发布者身份。面向公网的仓库和下载地址应使用 HTTPS。
+
+## 构建和安装
+
+本体可独立运行。市场按清单规划依赖，安装工作区会同时安装文件管理器、连接、凭据、SSH 和远程工具。官方插件在同级的 [plugin 仓库](../../plugin/README.md)。每个插件用一份清单声明前端、后端和依赖。以下命令从宿主仓库根目录执行。
+
+| 插件                                                      | 后端 | 功能                                 |
+| --------------------------------------------------------- | ---- | ------------------------------------ |
+| [SSH](../../plugin/plugins/ssh/README.md)                 | Rust | 私有连接、指纹校验、PTY 和 SFTP 通道 |
+| [远程工具](../../plugin/plugins/remote-tools/README.md)   | Rust | 私有文件操作、压缩解压和状态采样     |
+| [凭据](../../plugin/plugins/credentials/README.md)        | Rust | 密码和密钥管理、引用检查             |
+| [连接](../../plugin/plugins/connections/README.md)        | Rust | 连接档案、标签、跳板和代理           |
+| [工作区](../../plugin/plugins/workspace/README.md)        | Rust | 终端、挂起恢复、命令、布局、外观     |
+| [文件管理器](../../plugin/plugins/file-manager/README.md) | Rust | 浏览、预览、编辑、传输、收藏、历史   |
+| [远程桌面](../../plugin/plugins/remote-desktop/README.md) | Rust | RDP、VNC、可选 guacd                 |
+| [OIDC](../../plugin/plugins/oidc/README.md)               | Rust | 身份绑定、授权登录                   |
+| [通行密钥](../../plugin/plugins/passkey/README.md)        | Rust | WebAuthn 登记与登录                  |
+| [主题](../../plugin/plugins/theme/README.md)              | 无   | 浏览器外观                           |
+
+九个后端各自生成一个 Rust `cdylib`。连接和凭据共同使用的 [document](../../plugin/shared/rust/document/README.md) 库在编译时链接，市场中无需单独安装。第三方插件也可使用 [Go SDK](../sdk/go/README.md) 或其他支持 C ABI 的语言。
+
+在 Linux glibc amd64 或 arm64 上使用本机架构构建。构建机需要 C 编译器、glibc 开发文件、Rust 1.89 或更高版本、Cargo、Python 3、Bash、Node.js 26.13.1 和 pnpm 12.18.0。宿主构建和联调另需 Go 1.27.5。宿主和插件分别编译，运行时无需 Node。选择与部署环境兼容的 glibc 版本。
+
+```sh
+pnpm install --frozen-lockfile
+bash ../plugin/scripts/package-all.sh http://127.0.0.1:8765 "$PWD/../plugin/dist/native"
+python3 ../plugin/scripts/check-packages.py ../plugin/dist/native/catalog.json
+python3 -m http.server 8765 --bind 127.0.0.1 --directory ../plugin/dist/native
+```
+
+单独构建工作区的六个后端可执行 `bash ../plugin/scripts/package-native.sh http://127.0.0.1:8765 ../plugin/dist/headless`。在命令末尾加上插件目录名可以只生成指定后端包。该模式用于开发测试，登录插件安装时需要完整的前端入口。
+
+同机原生宿主在市场添加 `http://127.0.0.1:8765/catalog.json`，核对来源、依赖和权限后安装。容器内的回环地址指向容器本身，需用容器可访问的仓库地址重新打包。项目镜像提供 glibc 加载器、libc、libm、libgcc_s 和证书。原生桌面模式下，浏览器会接收该连接的凭据，请使用 HTTPS 并禁用敏感请求日志。Guacamole 模式需要额外部署 guacd。
+
+## 包与协议
+
+- 清单使用 `type: "module"` 和 `nexus.entry.backend: "native/backend.so"`。可选的 `nexus.entry.frontend` 放在独立目录，如 `web/index.js`。市场按当前平台匹配发行包，示例为 `{"os":"linux","arch":"amd64","libc":"glibc","abi":"1"}`。纯浏览器包继续使用无平台信息的发行包。
+- [C 头文件](../sdk/native/nexus.h) 定义 ABI 1。库导出 `nexus_plugin_init`，初始化时拷贝宿主回调表并返回 `call`、`free_buffer` 和可选的 `shutdown`。方法名上限 128 字节，单次请求和响应各限 4 MiB。返回缓冲区由分配方的 `free_buffer` 释放。禁止保留借用的内存或在调用结束后继续使用请求资源。
+- 宿主先调用 `plugin.register`，发送 `{}`，核对插件标识、版本和方法。业务协议版本独立于 ABI 版本。首版注册结果示例如下。
+
+```json
+{
+	"schemaVersion": 1,
+	"pluginId": "@nexus-terminal/file-manager",
+	"version": "0.0.2",
+	"methods": ["http.handle", "ws.handle", "stream.handle", "plugin.tick", "plugin.stop"]
+}
+```
+
+通过会话认证的请求使用 `/api/plugins/{编码后的插件名}/{路径}`。宿主保留内置路由的优先级，按活动实例分发 `http.handle`。宿主传递方法、相对路径、不重复的查询参数、外部源、会话摘要以及允许的文件请求头。浏览器 Cookie 和授权头不会传给插件。不超过 1 MiB 的 JSON 正文使用 `body` 对象。声明 `stream.handle` 的插件通过 `upload` 接收更大的 JSON 并校验内容。小型二进制使用 Base64 的 `data`。较大的二进制或未知长度的上传使用请求内的 `upload` 句柄。
+
+- `http.handle` 返回 `{status, body?, headers?, data?, stream?}`。允许 2xx，204 无正文。错误使用 4xx 或 5xx 和 `{"code":"稳定标识"}`。宿主过滤响应头和内容类型，禁止插件设置会话 Cookie。
+- 注册 `http.resume` 后，`http.handle` 可返回 `{rpc,state,discard?}`，让宿主在实例外等待一次依赖调用。原实例在恢复时复核会话归属并处理结果。取消、暂停或替换导致结果无法交付时，宿主按声明调用依赖的关闭方法。详见 [Rust SDK](../sdk/rust/README.md)。
+- `stream.handle` 按 `{id,event}` 处理 read、close，返回 `{data?,done,error?}`。宿主写完一块再读下一块。上传通过 `upload.read` 逐块消费，单次最多 256 KiB。请求取消、注销和停用会中断等待，实例替换后旧流不能转发到新实例。
+- `ws.handle` 处理 open、message、poll 和 close。事件含连接 ID、路径、查询参数、来源、会话摘要和可选二进制帧。返回有序帧数组与可选关闭码。每次 poll 立即返回，空闲时降低轮询频率。
+- `rpc.handle` 接收 `{method,input}`，返回 `{status,body}`。仅可调用清单声明的直接依赖。依赖图拒绝环路。宿主对凭据解析和引用变更加以限制。私有方法没有浏览器路由。
+- 每个实例串行接收调用。可选 `plugin.tick` 每 250 ms 处理后台任务，`plugin.stop` 在排空后调用，仅允许通过依赖关闭资源。注册时无法写入存储。业务方法返回后不能继续使用宿主回调。暂停或停用会取消在途定时任务及下游调用，进入原生库后需要插件检查 `request.cancelled` 并主动返回。被占用或暂停的实例保留 WebSocket 和流的关闭事件，恢复后先清理。定时任务和停止事件成功时返回 `{}`，业务错误返回 `{status,body:{code}}`。宿主仅记录插件标识、事件和稳定错误码。
+- OIDC 和通行密钥需声明 `authMethods` 且通过 `auth.status` 就绪检查。公开的登录步骤通过宿主认证模块调用，挑战与浏览器绑定。配置、注册和绑定仍须登录。
+
+| 宿主回调                           | 输入                               | 返回                     |
+| ---------------------------------- | ---------------------------------- | ------------------------ |
+| `storage.get`                      | `{key}`                            | `{value}`，缺失值为 null |
+| `storage.set`、`storage.delete`    | `{key,value}` 或 `{key}`           | `{}`                     |
+| `host.uuid`                        | `{}`                               | `{id}`                   |
+| `plugin.call`                      | `{pluginId,method,input}`          | `{status,body}`          |
+| `request.cancelled`                | `{}`                               | `{cancelled}`            |
+| `upload.read`                      | `{id}`                             | `{data,done}`            |
+| `state.publish`                    | `{name,state}`                     | `{}`                     |
+| `crypto.seal`、`crypto.open`       | `{value}`                          | `{value}`                |
+| `references.get`、`references.set` | `{consumer}` 或 `{consumer,value}` | `{value}` 或 `{}`        |
+| `auth.account`                     | `{}`，仅通行密钥                   | `{username}`             |
+
+宿主按插件 ID 隔离 SQLite 数据。凭据与连接将大文档按 512 KiB 分块写入备用槽，完整写入后切换索引，备份仅保存当前槽。键由 1 至 128 个 ASCII 字母、数字、点、下划线或连字符组成。单次存储请求含键和值的上限为 1 MiB。密文使用 AES-GCM 绑定插件 ID，主密钥位于数据目录的 `backend.key`。直接复制数据目录时需一并保护该文件，丢失它将无法解开原密文。插件停用时撤销其状态主题。凭据引用分为 SSH 目标（`targets`）、代理（`proxies`）和桌面（`desktops`），代理和桌面仅可关联密码凭据。引用仍存在时市场会阻止清除被引用的数据。
+
+## 升级、卸载与空间回收
+
+安装包原件位于数据目录下的 `packages/`。每次加载前校验原件摘要，并创建独立的 `.shadow/nx-<UUID>.so`。支持 reflink 的文件系统会共享未改变的数据块，其他文件系统会复制整个库。升级包即使处于停用或依赖受阻状态也要通过加载和注册校验。安装预览中每一步的 `enabled` 表示最终启用意图。新实例注册通过后，市场暂停旧实例并等待调用结束，然后提交数据库变更。提交失败会恢复旧实例。停用保留原件，升级成功或卸载后删除旧原件。卸载时可保留或清除插件数据。
+
+已加载的原生库在进程退出前保持映射。停用会撤销回调并调用关闭函数，宿主不会强制调用 `dlclose`。即使注册失败，已经映射的副本也可能占用空间。管理后台通过 `marketplace.cleanup` 主题和 `GET /api/plugins/%40nexus-terminal%2Fmarketplace/manager/cleanup` 获取 `{"restartRequired":true}` 时提示「重启 Nexus 可释放空间」。管理员自行选择重启时间。进程退出释放映射，下次启动时清理旧副本，再为启用的插件生成新副本。请勿手动删除正在使用的影子目录。
+
+## Linux amd64 实测
+
+2026-12-12 在同一台 Linux amd64 机器上以 Rust 1.100.1 构建。Go 宿主含前端共 17,872,192 字节，Docker 报告镜像占用 33,663,444 字节。用镜像中的程序从临时回环仓库安装，重启后统计 `packages/` 和 `.shadow/` 内的实际文件长度。表中使用十进制 MB。
+
+| 安装范围         | 插件压缩包 | 安装原件 | 活跃影子 | 镜像加插件 |
+| ---------------- | ---------: | -------: | -------: | ---------: |
+| 仅本体           |          0 |        0 |        0 |      33.66 |
+| 工作区及五个依赖 |       8.48 |    21.11 |     5.86 |      60.64 |
+| 全部十个包       |      12.83 |    31.22 |    11.47 |      76.36 |
+
+对照使用同一镜像和上一轮混合插件包，七个 Go 后端、两个 Rust 后端和纯前端主题。两套浏览器资源总长度相同。混合版全装下载 25.06 MB，安装原件 63.33 MB，影子 43.58 MB，合计占用 140.57 MB。全部官方后端迁移后，动态库合计缩小 73.7%，全装节省 64.21 MB，约 45.7%。
+
+宿主安装后删除压缩包。总占用只计镜像、安装文件和影子，不计自建仓库、数据库、用户文件、块对齐、可选 guacd 或构建缓存。支持 reflink 的文件系统可能占用更少物理空间。表中数字不表示内存占用。
+
+全装后连续重载 SSH 三次，依赖它的插件也会重载。影子从 9 份增加到 30 份，占用 34.77 MB。重启后回到 9 份和 11.47 MB，工作区仍可读取。使用下方的 `TestNativeFootprint` 可复查。
+
+## 验证范围和限制
+
+- 回环 SSH 使用隔离的回显终端和内存文件系统。终端保留最近 128 KiB 输出并跟踪常见控制序列，全屏编辑器未保证逐字符还原。自定义提示符无法可靠识别时，工作区拒绝自动切换目录。
+- 跨连接可选 SFTP 中转、SCP（OpenSSH `-O`）、rsync 或自动选择。直传需要源机已有访问目标的独立公钥授权，并核对目标会话的主机公钥。目标密码、私钥和 SSH agent 不转交源机。只有预检确认未派发且已清理时才允许回退。执行失败或结果未知时先核对两端文件。
+- ZIP、加密 ZIP、tar.gz、tar.bz2 由 SSH 服务器上的工具处理，缺少依赖时需手动安装。远端归档没有固定的整包容量或项数上限。解压检查路径、重名、覆盖和文件类型，仅接受普通文件和目录。取消时已发布的文件可能保留。工具要求与暂存空间见[远程工具](../../plugin/plugins/remote-tools/README.md)。插件市场安装包另有独立的[下载与解包规则](plugin-architecture.md)。
+- OIDC 使用回环 HTTPS 身份服务，通行密钥使用本地签名和注册流程测试。桌面测试覆盖 noVNC 画面、Guacamole 与 IronRDP 证书和 TLS 握手。真实 Windows 登录、外部 guacd、实体认证器和 arm64 运行仍需对应环境验证。
+- 仅使用本版宿主和插件数据格式。跨机恢复范围及预装要求见[部署说明](host-guide.md#数据与功能范围)。
+
+## 回归测试
+
+```sh
+export NEXUS_TEST_CATALOG="$PWD/../plugin/dist/native/catalog.json"
+(cd sdk/go && go vet ./... && go test -race ./...)
+(cd cmd/nexus/testdata/ssh && go vet ./... && go build ./...)
+bash ../plugin/scripts/check-rust.sh
+pnpm --dir ../plugin test:unit
+go test -count=1 -v -run '^TestNativeFootprint$' ./cmd/nexus
+cargo test --manifest-path sdk/rust/Cargo.toml
+go test -race -count=1 ./...
+pnpm exec playwright install --with-deps --only-shell chromium
+pnpm build:frontend && pnpm build:backend
+NEXUS_TEST_PASSKEY_CATALOG="$NEXUS_TEST_CATALOG" NEXUS_TEST_OIDC_BROWSER=1 go test -count=1 -run '^(TestNativeOIDC|TestPasskeyLogin)$' ./cmd/nexus
+node ../plugin/plugins/workspace/tests/browser.mjs
+node ../plugin/plugins/remote-desktop/tests/browser.mjs
+docker build -t nexus-terminal:go-local .
+NEXUS_TEST_IMAGE=nexus-terminal:go-local go test -count=1 -run '^TestNativeImage$' ./cmd/nexus
+```
+
+测试只使用可信的本地构建目录、临时账号和随机回环端口。容器测试需要 Linux Docker，使用 host 网络从临时仓库安装全部十个包，验证读写与重载，结束时删除测试容器及其数据卷。
+
+直传与远端归档另有[隔离集成用例](../cmd/nexus/direct_linux_test.go)，需要 Linux 测试机、回环专用网络命名空间和创建临时 chroot 的权限。依赖和命令见测试文件开头。两个对端均使用临时账户、密钥和目录。

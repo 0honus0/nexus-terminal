@@ -1,30 +1,41 @@
 # 本体与插件架构
 
-## 本体
+## 宿主
 
-浏览器端使用 Vue 管理登录页、桌面、窗口和应用贡献。Node.js 端管理认证会话、HTTP、WebSocket、状态分发、日志、加密和数据备份。插件通过 Kysely 操作所属作用域内的 SQLite 表。
+[Host.Serve](../host.go) 接收 context 和已绑定的监听器，由调用方指定数据目录与静态文件系统。独立程序在 [cmd/nexus](../cmd/nexus/main.go) 处理环境变量和退出信号。服务启动后监听器归宿主管理。关闭时取消 HTTP 请求、停止市场任务、关闭已登记资源并释放数据库。
 
-本体提供 `nexus-terminal/browser`、`nexus-terminal/browser/ui` 和 `nexus-terminal/node` 三个 SDK 入口。SDK 压缩包与本体同版本发布，浏览器运行时由宿主提供 Vue、Vue I18n 和公共 UI。 [本体发布](https://github.com/0honus0/nexus-terminal/releases)
+本体在同一个 Go 进程里装配以下模块。Go 业务模块通过具体依赖共享服务，SQLite 使用 modernc.org/sqlite。Linux 原生插件加载器使用 CGO。
 
-公共 `UiCard` 支持用 `description` 属性显示文字。需要在描述中分别排布连接类型和地址等信息时，可使用 `description` 插槽。此时 `description` 属性可提供完整文本作为描述区域的悬停提示。
+| 模块                 | 职责                                                                  |
+| -------------------- | --------------------------------------------------------------------- |
+| internal/web         | JSON 与 problem 响应、来源校验、静态资源和缓存。JSON 请求默认限 1 MiB |
+| internal/auth        | 单管理员、密码派生、登录限流、HTTP 与 WS 会话撤销                     |
+| internal/state       | 认证 WebSocket、按主题订阅、重同步、慢连接回收                        |
+| internal/preferences | 偏好存储、合并和发布、设置与插件备份、预览与异步恢复                  |
+| internal/catalog     | 仓库、目录缓存、版本和依赖计划                                        |
+| internal/assets      | 校验 tarball、临时解包、资源授权、按安装记录清理文件                  |
+| internal/market      | 安装与变更队列、SQLite 事务、前端清单和操作状态发布                   |
+| internal/backend     | 注册、HTTP、WebSocket、流、依赖调用、加密存储和资源回收               |
+| internal/native      | Linux 共享库、C ABI、影子副本和重启清理                               |
 
-公共 `UiFormRow` 的 `--ui-form-label-basis` 和 `--ui-form-control-width` 可在表单行上设置，分别控制标签的弹性基准和控件宽度。单行布局可以将标签的弹性基准设为 `0%`。
+初始契约直接建表，不在用户目录上执行历史迁移。版本常量与 package.json 由测试核对。浏览器通过 Zod 校验 HTTP 和 WebSocket 数据。Go 单元测试与真实浏览器、SDK 安装测试共同验证跨语言契约。
 
-## 插件
+## 插件交付
 
-插件的清单声明浏览器和后端入口，以及所需的插件版本。应用可向桌面和窗口贡献界面，认证插件可登记登录方式，扩展可提供其他插件调用的服务。市场按清单规划依赖安装和更新。
+浏览器侧提供 `nexus-terminal/browser` 和 `nexus-terminal/browser/ui` 两个 SDK 入口。运行时通过页面 import map 共享 Vue、Vue I18n、SDK 和基础 UI。共享控件可以通过已有的插件服务交付，详见[独立升级示例](ui-distribution.md)。账号、市场、设置、备份和桌面必须在空插件目录下可用。
 
-使用整页跳转的登录方式可在浏览器贡献中提供 `resume`。本体在 `/login/<方式 ID>/callback` 加载公开插件，再调用对应登录方式处理回跳参数。插件建立服务端会话后调用 `onComplete`，本体刷新会话并在当前页面打开桌面。
+外部插件在 `package.json` 中声明 `type: "module"`、`peerDependencies.nexus-terminal`、`nexus.kind` 和至少一个入口（`nexus.entry.frontend` 或 `nexus.entry.backend`）。插件依赖由 `nexus.dependsOn` 声明。纯浏览器包与 Linux 原生包可分别安装，原生包也可以附带浏览器入口。宿主不执行 npm 脚本。SSH、终端、文件传输、远程桌面或第三方认证由独立插件提供。
 
-插件在 `activate` 中登记能力，通过 `ctx.provide` 暴露服务，通过 `ctx.use` 在依赖作用域中获取服务。停用时宿主撤销插件实例的能力和贡献，窗口关闭时释放视图资源。浏览器插件共享页面运行环境，Node 插件运行于宿主信任的执行环境。
+1. 仓库目录响应上限 8 MiB，超时 15 秒。预览时按来源、版本和依赖生成计划，包含受影响的消费者和阻塞原因。每个计划步骤的 `enabled` 表示提交后的启用意图。新装目标默认启用，升级或主动降级保留目标的启用状态。计划内已启用的消费者会同时启用所需依赖和配套扩展，无论复用还是更新。
+2. 受理安装后由宿主管理任务和状态。下载的 tgz 使用 `package/` 前缀，要求 SHA-256、384 或 512 的 SRI 摘要。限制压缩 32 MiB、解包 128 MiB 和 4096 项。只保留清单、允许发布的浏览器资源和声明的原生库。
+3. 提交前复核仓库和安装基线，批量事务提交成功后发布 `marketplace.frontends`。依赖若已从任一仓库装入相同或更高版本，在同一事务内清除过期失败记录。未完成安装通过 `POST /manager/install-plan` 的 `retry: true` 重新预览，已失效的记录返回 409。尚未写入记录的失败重试也会核对新计划中的已装版本，直接指定版本仍可主动降级。启动时根据安装记录恢复启用状态，清理未提交文件。停用保留已安装包，卸载删除包。保留数据选项记录插件版本，本体不删除浏览器本地存储。
+4. Vue 插件在 `activate` 中登记贡献，通过 `ctx.provide` 暴露服务，并在 `ctx.use` 的作用域获取依赖。停用或替换时释放绑定与视图，依赖恢复后重新绑定。完整性摘要用于校验下载内容，无法证明仓库可信。插件与桌面共享页面权限。
 
-必需依赖停用或卸载时，本体暂停受影响应用的桌面、工具栏和窗口入口。已打开窗口释放视图资源并显示依赖恢复操作。已安装清单仍保留应用的启用设置，依赖恢复后自动恢复入口。
+## 后端插件的停用与卸载
 
-插件可为 HTTP 流路由声明 `body: 'multipart'`。宿主检查带 boundary 的 `multipart/form-data`，保留原始 `Content-Type` 和请求体流，并用请求取消信号管理传输。各插件负责表单字段、文件数量及大小校验。
+[原生插件接口](native-plugins.md) 采用统一的 C ABI，官方后端使用 Rust。保留独立的 Go SDK 供第三方插件使用。更新时先在独立影子副本中验证新版本的注册信息，再排空旧实例的请求，提交安装记录后切换。停用或依赖受阻的原生插件也要验证新库，验证实例随即关闭。停用时关闭实例并保留安装包，卸载或升级完成后删除旧原件。管理员可选择保留或清除插件数据。
 
-HTTP JSON 路由可用 `maxJsonBodyBytes` 指定该请求体的字节上限。默认额度为 2 MiB。
-
-独立浏览器产物目录内与入口同层的 `*.wasm.worker.mjs` 可通过同源模块 Worker 编译 WebAssembly。Worker 的网络请求和动态脚本加载仍受限制，配套资源由插件浏览器入口从本包读取。
+进程运行期间保留已加载库的映射。有待回收的副本时，市场提示「重启 Nexus 可释放空间」。退出时由操作系统释放映射，下次启动清理旧副本。
 
 ## 主题插件
 

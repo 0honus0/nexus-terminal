@@ -1,0 +1,53 @@
+#ifndef NEXUS_PLUGIN_H
+#define NEXUS_PLUGIN_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define NEXUS_ABI_VERSION 1
+#define NEXUS_METHOD_MAX 128
+#define NEXUS_BUFFER_MAX (4 * 1024 * 1024)
+
+/* Bytes are borrowed for the duration of a call. Return 0 for a valid
+ * response. The caller releases any non-NULL result using the supplying
+ * side's free_buffer, even on error. A method is a NUL-terminated string. */
+typedef struct {
+    void *ptr;
+    size_t len;
+} nexus_buffer;
+
+typedef int (*nexus_host_call_fn)(void *, const char *, const uint8_t *, size_t, nexus_buffer *);
+typedef void (*nexus_host_free_fn)(void *, size_t);
+
+typedef struct {
+    uint32_t abi_version;
+    void *host_ctx;
+    nexus_host_call_fn call;
+    nexus_host_free_fn free_buffer;
+} nexus_host_api;
+
+typedef int (*nexus_plugin_call_fn)(const char *, const uint8_t *, size_t, nexus_buffer *);
+typedef void (*nexus_plugin_free_fn)(void *, size_t);
+typedef void (*nexus_plugin_shutdown_fn)(void);
+
+typedef struct {
+    uint32_t abi_version;
+    nexus_plugin_call_fn call;
+    nexus_plugin_free_fn free_buffer;
+    nexus_plugin_shutdown_fn shutdown;
+} nexus_plugin_api;
+
+/* Both tables are borrowed during initialization. Copy the host table by
+ * value and pass its opaque host_ctx back unchanged. Calls may be concurrent.
+ * If initialization fails the plugin releases its own resources. The optional
+ * shutdown runs once after calls drain and callbacks are disabled. */
+int nexus_plugin_init(const nexus_host_api *host, nexus_plugin_api *plugin);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

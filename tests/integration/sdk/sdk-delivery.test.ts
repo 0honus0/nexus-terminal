@@ -17,8 +17,7 @@ import { build, preview } from 'vite';
 import vuePackage from 'vue/package.json' with { type: 'json' };
 import vueI18nPackage from 'vue-i18n/package.json' with { type: 'json' };
 import pkg from '../../../package.json' with { type: 'json' };
-import { App } from '../../../src/app/node/app.js';
-import { HttpProblemSchema } from '../../../src/http/http-problem-http-types.js';
+import { GoHost } from '../../fixtures/go-host.js';
 import { MarketplaceRepositorySchema } from '../../../src/marketplace/marketplace-catalog-types.js';
 import {
 	MarketplacePluginListSchema,
@@ -27,7 +26,6 @@ import {
 } from '../../../src/marketplace/marketplace-http-types.js';
 import { MarketplaceInstallPlanSchema } from '../../../src/marketplace/marketplace-install-types.js';
 import { MarketplaceOperationSchema, MarketplacePluginId } from '../../../src/marketplace/marketplace-types.js';
-import { inspectPluginPackage } from '../../../src/plugin/plugin-api.node.js';
 
 import fixture from '../../fixtures/plugins/test/package.json' with { type: 'json' };
 import { backendProxy } from '../../../vite.config.js';
@@ -37,7 +35,6 @@ const root = fileURLToPath(new URL('../../../', import.meta.url));
 const pluginId = fixture.name;
 const marketplace = `/api/plugins/${encodeURIComponent(MarketplacePluginId)}`;
 const manager = marketplace + '/manager';
-const pluginPath = `/api/plugins/${encodeURIComponent(pluginId)}`;
 const publicEntries = Object.keys(pkg.exports).map((name) => 'nexus-terminal/' + name.slice(2));
 
 test('SDK 归档仅包含可解析的公开入口、类型与共享编译产物', async () => {
@@ -87,10 +84,9 @@ async function buildPlugin(directory: string): Promise<{ archive: Buffer; manife
 			typescript: pkg.devDependencies.typescript,
 			vue: vuePackage.version,
 			'vue-i18n': vueI18nPackage.version,
-			kysely: pkg.dependencies.kysely,
 			zod: pkg.dependencies.zod,
 		},
-		nexus: { kind: 'application', entry: { backend: 'dist/node/index.js', frontend: 'dist/browser/index.js' } },
+		nexus: { kind: 'application', entry: { frontend: 'dist/browser/index.js' } },
 	};
 	const compilerOptions = {
 		target: 'ES2022',
@@ -158,44 +154,32 @@ import { UiLoadingTiles } from 'nexus-terminal/browser/ui';
 		'--eval',
 		`
 		import assert from 'node:assert/strict';
-		import { PluginLogInputSchema } from 'nexus-terminal/node';
 		import { PluginHttpError } from 'nexus-terminal/browser';
 		import { UiButton } from 'nexus-terminal/browser/ui';
-		assert.ok(PluginLogInputSchema && PluginHttpError && UiButton);
-		await assert.rejects(import('nexus-terminal/src/app/node/app.ts'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
+		assert.ok(PluginHttpError && UiButton);
+		await assert.rejects(import('nexus-terminal/node'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
 	`,
 	);
 
-	// 浏览器资源单独交付，避免和 Node 入口或其依赖共享可下载目录。
-	const sources = { node: 'src/index.ts', browser: 'src/browser/index.ts' };
-	for (const [target, source] of Object.entries(sources)) {
-		await build({
-			root: directory,
-			configFile: false,
-			publicDir: false,
-			logLevel: 'error',
-			plugins: target === 'browser' ? [vue()] : [],
-			build: {
-				outDir: 'dist/' + target,
-				target: 'es2022',
-				lib: {
-					entry: join(directory, source),
-					formats: ['es'],
-					fileName: 'index',
-				},
-				rolldownOptions: { external: [...publicEntries, 'vue', 'vue-i18n'] },
+	await build({
+		root: directory,
+		configFile: false,
+		publicDir: false,
+		logLevel: 'error',
+		plugins: [vue()],
+		build: {
+			outDir: 'dist/browser',
+			target: 'es2022',
+			lib: {
+				entry: join(directory, 'src/browser/index.ts'),
+				formats: ['es'],
+				fileName: 'index',
 			},
-		});
-	}
-	for (const [file, entry] of [
-		['node', 'node'],
-		['browser', 'browser'],
-		['browser', 'browser/ui'],
-	]) {
-		assert.ok(
-			(await readFile(join(directory, 'dist', file, 'index.js'), 'utf8')).includes('nexus-terminal/' + entry),
-		);
-	}
+			rolldownOptions: { external: [...publicEntries, 'vue', 'vue-i18n'] },
+		},
+	});
+	const bundle = await readFile(join(directory, 'dist/browser/index.js'), 'utf8');
+	for (const entry of publicEntries) assert.ok(bundle.includes(entry));
 	const archivePath = join(directory, `nexus-terminal-test-${fixture.version}.tgz`);
 	await command(directory, 'pnpm', 'pack');
 	const contents: string[] = [];
@@ -205,18 +189,17 @@ import { UiLoadingTiles } from 'nexus-terminal/browser/ui';
 		onentry: (entry) => contents.push(entry.path),
 	});
 	assert.ok(contents.includes('package/dist/browser/index.js'));
-	assert.ok(contents.includes('package/dist/node/index.js'));
 	assert.ok(contents.every((name) => name === 'package/package.json' || name.startsWith('package/dist/')));
-	return { archive: await readFile(archivePath), manifest: (await inspectPluginPackage(directory)).package };
+	return { archive: await readFile(archivePath), manifest };
 }
 
-test('独立项目使用 SDK 包编译前后端，经市场安装、启停和卸载', { timeout: 120_000 }, async (t) => {
+test('独立项目使用浏览器 SDK 编译插件，经 Go 宿主市场安装、启停和卸载', { timeout: 120_000 }, async (t) => {
 	const resources = new AsyncDisposableStack();
 	t.after(() => resources.disposeAsync());
 
 	const directory = await mkdtemp(join(tmpdir(), 'nexus-sdk-delivery-'));
 	resources.defer(() => rm(directory, { recursive: true, force: true }));
-	const app = new App({ dataDirectory: join(directory, 'host'), logLevel: 'fatal' });
+	const app = new GoHost(join(directory, 'host'));
 	resources.defer(() => app.close());
 
 	const { archive, manifest } = await buildPlugin(join(directory, 'consumer'));
@@ -252,10 +235,7 @@ test('独立项目使用 SDK 包编译前后端，经市场安装、启停和卸
 		},
 	];
 
-	await app.initialize();
-	await app.startBuiltinPlugins();
-	await app.startExternalPlugins();
-	const origin = app.services.get('http').origin;
+	const origin = await app.start();
 	const auth = await fetch(origin + '/api/auth/initialize', {
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
@@ -305,14 +285,6 @@ test('独立项目使用 SDK 包编译前后端，经市场安装、启停和卸
 	);
 	assert.deepEqual(plan.blockers, []);
 	await operation(manager + '/install', { plan });
-	assert.deepEqual(await (await call(pluginPath + '/items')).json(), { items: [{ id: 'sample', label: 'sample' }] });
-	const crypto = await call(pluginPath + '/crypto', { value: '加密往返' });
-	assert.equal(crypto.status, 200);
-	assert.deepEqual(await crypto.json(), { value: '加密往返' });
-	const problem = await call(pluginPath + '/conflict');
-	assert.equal(problem.status, 409);
-	assert.equal(HttpProblemSchema.parse(await problem.json()).code, 'TEST_PLUGIN_CONFLICT');
-
 	// 从真实宿主读取已安装的前端 ESM，验证 Vue 和两个浏览器入口由 import map 供给。
 	const outDir = join(directory, 'frontend');
 	await build({ configFile: join(root, 'vite.config.ts'), logLevel: 'error', build: { outDir, emptyOutDir: true } });
@@ -339,21 +311,15 @@ test('独立项目使用 SDK 包编译前后端，经市场安装、启停和卸
 	});
 	const [name, value] = cookie.split('=');
 	await page.context().addCookies([{ name, value: decodeURIComponent(value), url: browserOrigin }]);
-	await page.goto(browserOrigin + '/?host-controls');
+	await page.goto(browserOrigin + '/');
 	const launcher = page.getByRole('button', { name: 'Counter', exact: true });
 	await launcher.click();
 	const counter = page.getByRole('region', { name: 'Counter', exact: true });
-	await expect(counter.getByText('1', { exact: true })).toBeVisible();
+	await expect(counter.getByText('Count: 0', { exact: true })).toBeVisible();
 	await counter.getByRole('button', { name: 'Increment' }).click();
-	const socket = page.waitForEvent('websocket', { predicate: (socket) => socket.url().endsWith('/echo') });
-	await counter.getByRole('button', { name: 'Probe host' }).click();
-	const connected = await socket;
-	await expect(counter.getByText(/sample.*fixture-frame · 0,255/)).toBeVisible();
-	await expect(counter.getByText('TEST_PLUGIN_CONFLICT')).toBeVisible();
-	const closed = connected.waitForEvent('close', { timeout: 8000 });
+	await expect(counter.getByText('Count: 1', { exact: true })).toBeVisible();
 	await counter.getByRole('button', { name: 'Close application' }).click();
 	await expect(counter).toHaveCount(0);
-	await closed;
 	await expect(page.locator('html')).toHaveAttribute('data-phases', 'activated,view-disposed');
 	await page.getByRole('button', { name: 'Logs', exact: true }).click();
 	const logs = page.getByRole('region', { name: 'Logs', exact: true });
@@ -365,9 +331,6 @@ test('独立项目使用 SDK 包编译前后端，经市场安装、启停和卸
 	assert.equal(impactResponse.status, 200);
 	const impact = MarketplaceRuntimeImpactSchema.parse(await impactResponse.json());
 	await operation(endpoint, { enabled: false, impactRevision: impact.revision }, 'PATCH');
-	const stopped = await call(pluginPath + '/items');
-	assert.equal(stopped.status, 404);
-	await stopped.body?.cancel();
 	await expect(launcher).toHaveCount(0);
 	await expect(page.locator('html')).toHaveAttribute(
 		'data-phases',
@@ -375,7 +338,6 @@ test('独立项目使用 SDK 包编译前后端，经市场安装、启停和卸
 	);
 	await operation(endpoint, { enabled: true }, 'PATCH');
 	await expect(launcher).toBeVisible();
-	assert.deepEqual(await (await call(pluginPath + '/items')).json(), { items: [{ id: 'sample', label: 'sample' }] });
 	const removal = MarketplaceUninstallPlanSchema.parse(await (await call(endpoint + '/uninstall-plan')).json());
 	await operation(manager + '/uninstall', { pluginId, data: 'keep', revision: removal.revision });
 	assert.deepEqual(MarketplacePluginListSchema.parse(await (await call(manager + '/plugins')).json()).items, []);

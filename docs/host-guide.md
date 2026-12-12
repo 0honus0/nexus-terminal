@@ -1,76 +1,85 @@
 # Nexus Terminal 本体
 
-## 简介
+## 使用开发镜像
 
-Nexus Terminal 在浏览器中提供桌面、窗口和插件市场。SSH 终端、文件管理、远程桌面和扩展登录方式通过插件安装。 [插件仓库](https://github.com/0honus0/nexus-plugin)
-
-## 功能
-
-- **桌面与窗口**。排列、固定和调整应用卡片，在窗口中打开应用与标签页。编辑桌面时，把卡片拖到左右边缘稍作停留即可翻到相邻页，松手后放到对应格位附近。聚焦移动按钮后也可以用 `Page Up`、`Page Down` 跨页移动。
-- **账户与设置**。设置管理员密码，选择界面语言和主题，保存桌面偏好。窗口与弹窗的标题栏高度可分别调节。通行密钥与 OpenID Connect 由插件提供。
-- **插件市场**。浏览官方或自定义仓库，按清单预览安装、更新及其依赖，管理已安装插件的启用状态。
-- **备份与恢复**。使用密码导出插件声明的数据，预览涉及的数据表和待安装插件，再确认恢复。内置设置和已安装插件可以跨包版本恢复兼容的数据。
-- **日志**。浏览和筛选当前浏览器会话的日志。宿主负责显示操作通知。
-
-## 部署与开发
-
-使用 Docker Compose 启动正式镜像。默认端口为 `18111`，数据存放在 `./data`。首次打开页面时创建管理员账户。通过支持 WebSocket 的 HTTPS 反向代理对外提供服务。当前首版部署使用空数据目录。 [Compose 配置](../docker-compose.yml)
+在 Go 工作树根目录执行，默认从本地源码构建。浏览器打开 <http://127.0.0.1:18111>，首次访问创建管理员。先在可信网络完成初始化。
 
 ```sh
-docker compose up -d
+docker compose up --build -d
+docker compose logs -f nexus-terminal
 ```
 
-自定义镜像或端口时，将 `.env.example` 复制为 `.env` 后修改对应变量。 [环境变量示例](../.env.example)
+[Compose](../docker-compose.yml) 默认仅绑定回环地址，数据存放在独立的 `nexus-go-data` 命名卷。停止并保留数据可执行 `docker compose down`。容器使用 UID/GID 1000，挂载自有目录时需保证可写。**使用新的数据目录，每个目录仅运行一个宿主**。宿主不会迁移原 Node 实例的数据，检测到 `nexus.sqlite` 会拒绝启动。
 
-启用远程桌面插件的 Guacd 模式时，取消 Compose 文件中 `guacd` 服务的注释，在 `.env` 中设置 `NEXUS_GUACD_HOST=guacd`，再执行 `docker compose up -d`。Guacd 通过 Compose 网络提供 `4822` 端口。接入已有 Guacd 时，在 `.env` 中填写 Nexus 容器可访问的 `NEXUS_GUACD_HOST` 和 `NEXUS_GUACD_PORT`。
+镜像最后一层使用 scratch，交付程序、glibc 加载器和必要的共享库、CA 证书与数据目录。前端由 Go 内嵌，JS、CSS 等文本只存 gzip 副本，浏览器不接受压缩时由服务器流式解压。编译阶段需要 Node 和 Go，运行阶段无需安装 Node、Nginx 或 SQLite 服务。认证采用 scrypt，一次计算约需 128 MiB 工作内存，设置容器内存限制时请预留额外空间。
 
-本地开发使用 Node.js 26.13.1 和 pnpm 12.18.0。安装依赖后，在两个终端分别启动后端和前端，默认端口为 `9999` 和 `9998`。
+## 本地开发
+
+使用 Go 1.27.5、Node.js 26.13.1 和 pnpm 12.18.0。Go 模块的最低语言版本由 `go.mod` 声明。另行[打包官方插件](native-plugins.md#构建和安装)需要 Rust、Cargo、本机 C 工具链、Bash 和 Python 3。Rust 工具链只在构建插件时使用。分开启动后端和 Vite，浏览器访问 <http://127.0.0.1:9998>。Vite 开发代理转发 API 和 WebSocket。
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm start:backend
+# 在另一个终端执行
 pnpm start:frontend
 ```
 
-两仓使用同一套 Prettier 和 ESLint 规则。运行 `pnpm check` 进行类型和格式检查，修改公共规则后用 `pnpm pack:format` 更新插件仓的工具包。
-
-### 本地目录插件
-
-测试 Node 插件时，先构建插件，再通过 `PLUGIN_DIRECTORIES` 启动后端。该变量是插件目录的 JSON 数组。目录可用绝对路径或相对于后端工作目录的路径，目录中的 `package.json` 声明 `nexus.entry.backend`。
+构建完整程序时，前端资源随编译嵌入。下面的命令用于安装了 C 编译器和 glibc 开发文件的 Linux。使用 `CGO_ENABLED=0` 构建时仍可运行本体和纯浏览器插件，原生后端不可用。
 
 ```sh
-pnpm --dir ../nexus-plugin/plugins/passkey build
-DATA_DIRECTORY=.data/passkey-dev \
-  PLUGIN_DIRECTORIES='["../nexus-plugin/plugins/passkey"]' \
-  pnpm start:backend
+CGO_ENABLED=1 pnpm build:host
+DATA_DIRECTORY=.data/local ./dist/nexus
 ```
 
-示例使用独立数据目录和默认端口 `9999`。后端接口、状态和插件间依赖可直接用开发目录验证。把待测插件及所需依赖的目录一并传入，改动后重新构建并重启后端。
+| 变量            | 本地默认值 | 用途                                                             |
+| --------------- | ---------- | ---------------------------------------------------------------- |
+| HOST            | 127.0.0.1  | Go 监听地址                                                      |
+| PORT            | 9999       | 设为 0 时操作系统分配端口，日志 HTTP_LISTENING 给出实际地址      |
+| DATA_DIRECTORY  | .data      | SQLite 和已安装包根目录                                          |
+| PUBLIC_ORIGIN   | 空         | 反向代理的外部源，包含协议、主机以及非默认端口，不带路径和尾斜杠 |
+| NEXUS_HTTP_PORT | 18111      | Compose 在宿主机上绑定的端口                                     |
 
-验证桌面应用或登录界面时，将本地构建产物打成插件包，通过本地测试仓库在市场安装。宿主根据安装记录发布浏览器入口。
+外部访问时使用 HTTPS 反向代理，配置 `PUBLIC_ORIGIN=https://nexus.example.com`，保留浏览器的 Host 和 Origin，并转发 `/api/state/ws` 及 `/api/plugins/` 下的 WebSocket 升级请求。启用 HTTPS 外部源时会话 Cookie 使用 Secure。宿主按直接连接的对端限流，共用反向代理的客户端也会共享限额。健康检查使用 `GET /healthz`，应用接受请求后返回 204。
 
-### 插件所需宿主版本
+## 数据与功能范围
 
-插件在 `peerDependencies.nexus-terminal` 声明最低宿主版本。例如需要 `0.0.2` SDK 能力时写 `>=0.0.2`。安装计划和加载插件都使用这个下限。已发布的 `^0.0.1` 声明解析为最低 `0.0.1`，因此宿主升级后可以继续加载旧插件。插件间的依赖范围由各插件的 `nexus.dependsOn` 声明。 [插件开发与发布](https://github.com/0honus0/nexus-plugin/blob/dev/DEVELOPMENT.md)
+- 修改密码会撤销旧会话。退出登录会断开对应的 WebSocket。设置写入后通过修订号发布到其他页面，重新连接先收取完整快照。
+- 桌面与窗口支持卡片布局、拖动、缩放、切换和最小化。内置日志只保留本次网页会话最近 500 条，刷新即清空。浏览器使用 Pino，Go 服务使用标准库 slog 输出结构化 JSON。
+- 市场可以刷新官方源或增加自定义源。安装前先解析依赖并预览。支持有完整性摘要的纯浏览器包和 [Linux 原生插件](native-plugins.md)。原生代码与宿主共享进程权限，停用或升级后可按提示重启释放空间。带 Node 后端的旧包不可安装。浏览器插件在页面内执行，只安装可信来源。
+- 加密备份包含本体设置以及已安装的凭据、连接、工作区、文件管理器和远程桌面数据。归档使用独立密码、scrypt 和 AES-GCM，凭据转换后的归档解压上限为 16 MiB。读取本地快照时单独按 32 MiB 控制占用。跨机恢复时凭据使用目标实例的主密钥重新加密。请妥善保管备份密码。
+- 恢复前需在目标机安装对应版本的插件和依赖。预览后确认将覆盖归档列出的数据并重载相关插件和依赖它们的应用，远程会话会断开。目标机的账户、通行密钥、OIDC 配置、会话身份、主密钥及插件启用状态保持不变。归档不包含插件包、浏览器本地数据和第三方插件数据。
+- 整个数据目录备份应在停机后进行，包含 `host.sqlite`、`backend.key` 和 `packages/`，无需保存可重建的 `.shadow/`。请勿将旧 Node 数据库复制到本体数据目录。
 
-### 插件备份
+## 验证
 
-备份按解压后的归档数据计量，最多 16 MiB。导出文件和导入请求的额度包含压缩、加密及 Base64 编码所需空间。
+Go 宿主的进程测试会在本机回环地址分配随机端口，使用临时目录、独立测试账户和本地插件仓库。测试会主动终止并重启自己的子进程，无需启动开发服务。
 
-插件通过 Node 入口的 `backup` 导出声明可恢复的数据表。宿主以表的 `version`、主键和字段声明判断兼容性，并使用目标已安装的插件版本核对依赖。已声明字段的格式或含义发生不兼容变化时，提升表版本。备份格式兼容时，插件发布新版本后仍可恢复旧备份。缺少的插件按归档中的仓库来源和包版本补装。 [备份声明](../src/backup/backup-types.ts)
+```sh
+go test -count=1 -v ./cmd/nexus
+go test -shuffle=on -count=10 ./...
+```
 
-恢复已安装但尚未准备存储的插件时，宿主在确认后先读取当前包的备份声明，检查通过后执行该包的存储准备。正式写入前再次校验，然后用一个事务应用归档数据。
+第一条命令单独验证启动参数、健康检查、停机和以下恢复场景。第二条命令打乱测试顺序并重复执行全套 Go 测试，便于排查偶发失败。
 
-插件在停用期间升级时，导出会保留已登记的备份表和数据。归档缺少对应版本的安装信息时，在目标宿主先安装插件，再恢复兼容的数据。
+- 两个客户端并发写入不同设置，核对每次推送的修订号和内容。一个客户端退出后，另一个仍可写入，重启后能读到最后提交的设置。
+- 浏览器插件升级包下载到一半时终止宿主。重启后旧版本资源仍可读取，市场记录中断状态，重试成功后清理旧包和中断记录。
+- 备份预览后重启宿主，确认旧预览失效且设置未变。重新预览并恢复后，再次重启核对持久化结果。
 
-### 窗口操作提示
+完整检查还包括竞态检测、前端、SDK 和容器测试。
 
-通过 `view.registerActions` 登记顶栏按钮时，可以为说明按钮提供 `tooltip.text`。本体在悬停、键盘聚焦或点击时展示文字，按换行分隔多项信息，并使用 `label` 作为无障碍名称。鼠标从按钮移向提示时，提示保持可见。插件可通过 `tooltip.onOpenChange` 跟随提示的可见状态更新数据。 [SDK 契约](../src/window/browser/window-plugin-api.ts)
+```sh
+gofmt -l cmd internal *.go
+go vet ./...
+go test ./...
+go test -race ./...
+pnpm check
+pnpm test:unit
+pnpm test:component
+pnpm exec playwright install --with-deps --only-shell chromium
+pnpm test:browser
+pnpm test:sdk
+docker build -t nexus-terminal:go-local .
+bash scripts/docker/smoke.sh nexus-terminal:go-local
+```
 
-可自动收起的工具栏可在容器上声明 `data-ui-tooltip-region`。容器内的提示可见期间，宿主为该容器设置 `data-ui-tooltip-open`，并在可见状态变化时向容器发送 `ui-tooltip-open-change` 事件。
-
-### 浏览器恢复
-
-`ctx.app.lifecycle.state` 提供只读的前台与联网状态。用 `ctx.app.lifecycle.onResume(恢复函数, view.signal)` 订阅页面回到前台且联网的时机。关闭窗口或停用插件会解除订阅。插件根据自己的会话状态决定恢复动作。 [SDK 契约](../src/app/browser/app-lifecycle-api.ts)
-
-浏览器插件可以在 `ctx.app.log.report` 的可见读取失败事件中传入 `retry: { signal, run }`。由本体通知显示「重试」，每次点击执行一次 `run`，再次读取失败时抛出异常即可重新显示通知。使用本次读取所属的视图或依赖信号，释放后通知会自动撤下。 [SDK 契约](../src/log/browser/log-api.ts)
+竞态检测需要支持 CGO 的 C 工具链。浏览器和 SDK 集成测试为每个宿主创建临时目录，使用随机端口。容器检查验证静态文件、同源、认证、限流、内置接口、健康检查和退出。浏览器测试还覆盖订阅、插件装卸、设置及恢复。

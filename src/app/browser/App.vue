@@ -8,11 +8,7 @@
 	import { LogNotices, type LogApi } from '../../log/browser/log-api.js';
 	import type { MarketplacePlugin } from '../../marketplace/marketplace-types.js';
 	import { SettingsPreferencesApi } from '../../settings/browser/settings-preferences-api.js';
-	import {
-		DefaultTitlebarSize,
-		DefaultWindowThemeColor,
-		type SettingsPreferences,
-	} from '../../settings/settings-types.js';
+	import { DefaultWindowThemeColor, type SettingsPreferences } from '../../settings/settings-types.js';
 	import type { PluginContributionList, PluginThemeEntry } from '../../plugin/plugin-api.browser.js';
 	import type { PluginRuntimeInfo } from '../../plugin/plugin-state-types.js';
 	import { UiSelect, UiTooltipLayer, UiTransition } from '../../ui/browser/ui-base-api.js';
@@ -254,7 +250,7 @@
 	watch(
 		() => displayedSettings.value.dialogTitlebarSize,
 		(size) => {
-			document.documentElement.dataset.uiDialogTitlebarSize = size ?? DefaultTitlebarSize;
+			document.documentElement.dataset.uiDialogTitlebarSize = size;
 		},
 		{ immediate: true },
 	);

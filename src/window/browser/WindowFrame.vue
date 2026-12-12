@@ -241,7 +241,7 @@
 			:class="{ 'is-focused': focused, 'is-maximized': item.maximized, 'is-compact': compact }"
 			:style="geometry"
 			:data-window-id="item.id"
-			:inert="item.minimized || item.closing"
+			:inert="item.minimized || item.closing || (compact && !focused)"
 			role="region"
 			:aria-label="title"
 			tabindex="-1"
@@ -257,7 +257,12 @@
 							(item.maximized = !item.maximized)
 					"
 				>
-					<WindowTitleControls v-if="item.pluginView" :chrome="item.pluginView.chrome" :title="title">
+					<WindowTitleControls
+						v-if="item.pluginView"
+						:chrome="item.pluginView.chrome"
+						:title="title"
+						:compact="compact"
+					>
 						<div class="application-window__identity">
 							<component
 								:is="item.application.icon"
@@ -534,17 +539,45 @@
 		box-shadow: none;
 	}
 	.is-compact .application-window__titlebar {
-		--_titlebar-height: var(--ui-compact-window-titlebar-height, 36px);
+		--_titlebar-height: var(--ui-compact-window-titlebar-height, 48px);
 		--_titlebar-safe-top: env(safe-area-inset-top);
-		--ui-button-height: min(34px, calc(var(--_titlebar-height) - 4px));
-		padding-left: max(14px, env(safe-area-inset-left));
-		padding-right: max(10px, env(safe-area-inset-right));
+		--_titlebar-action-size: 44px;
+		--_titlebar-action-circle: 32px;
+		--_titlebar-action-icon: 18px;
+		--ui-button-height: 44px;
+		padding-inline: max(12px, env(safe-area-inset-left)) max(4px, env(safe-area-inset-right));
+		gap: 4px;
+		touch-action: pan-x;
+		border-bottom: 0;
+		box-shadow: inset 0 -1px var(--ui-border);
+	}
+	.is-compact .application-window__identity {
+		font-size: 15px;
+		font-weight: 600;
 	}
 	.is-compact .application-window__titlebar:has(.window-tabs) {
-		--_window-tab-close-height: min(28px, calc(var(--_titlebar-height) - 6px));
-		--_window-tab-top-inset: 3px;
-		gap: 3px;
-		padding-inline: max(3px, env(safe-area-inset-left)) max(3px, env(safe-area-inset-right));
+		--_window-tab-close-height: 40px;
+		--_titlebar-tab-inset: 0px;
+		--ui-button-height: 44px;
+		padding-inline-start: max(4px, env(safe-area-inset-left));
+		background: var(--ui-window-header, var(--ui-surface));
+	}
+	.is-compact .application-window__titlebar :deep(.window-titlebar-actions) {
+		gap: 0;
+	}
+	.is-compact
+		.application-window__titlebar
+		:deep(.window-titlebar-actions > .ui-button--icon-only:not([data-state='open'])) {
+		--ui-button-background: transparent;
+	}
+	.is-compact .application-window__titlebar :deep(.window-actions) {
+		max-width: 34%;
+		overflow-x: auto;
+		scrollbar-width: none;
+		overscroll-behavior-x: contain;
+	}
+	.is-compact .application-window__controls {
+		border-inline-start: 1px solid var(--ui-border);
 	}
 	.is-compact .application-window__body {
 		padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);

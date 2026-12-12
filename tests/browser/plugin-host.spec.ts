@@ -506,6 +506,146 @@ async function expectMarketplaceOperationLayout(dialog: Locator, buttonCount: nu
 	expect(layout.rightInset).toBeCloseTo(0, 0);
 }
 
+for (const failure of ['preview', 'submit', 'validate']) {
+	test(`安装在 ${failure} 失败后重试不会自动降级另一个窗口已更新的纯前端插件`, async ({ page, host }) => {
+		host.setPluginVersion(null);
+		const repositoryId = randomUUID();
+		const target = { kind: 'repository', repositoryId, pluginId: '@test/view', version: '1.0.0' };
+		const view = {
+			name: target.pluginId,
+			displayName: 'Fixture View',
+			version: target.version,
+			type: 'module',
+			peerDependencies: { 'nexus-terminal': '^' + hostVersion },
+			nexus: { kind: 'application', entry: { frontend: 'view.js' } },
+		};
+		await page.route('**/api/plugins/*/plugins', (route) =>
+			route.fulfill({
+				json: {
+					items: [{ id: target.pluginId, versions: [{ package: view, distributions: [], repositoryId }] }],
+				},
+			}),
+		);
+		let previews = 0;
+		let submissions = 0;
+		await page.route('**/api/plugins/*/manager/install-plan', (route) => {
+			previews++;
+			if (failure === 'preview' && previews === 1) return route.fulfill({ status: 503 });
+			const previous =
+				previews > 1
+					? {
+							source: { ...target, version: '1.1.0' },
+							version: '1.1.0',
+							enabled: true,
+							revision: 'a'.repeat(64),
+						}
+					: undefined;
+			const step = {
+				package: view,
+				source: target,
+				action: previous ? 'update' : 'install',
+				enabled: true,
+				previous,
+			};
+			return route.fulfill({ json: { target, steps: [step], blockers: [] } });
+		});
+		await page.route('**/api/plugins/*/manager/install', (route) => {
+			submissions++;
+			if (failure !== 'validate') return route.fulfill({ status: 503 });
+			return route.fulfill({
+				status: 202,
+				json: {
+					id: randomUUID(),
+					observationId: route.request().postDataJSON().observationId,
+					change: { action: 'install', pluginId: target.pluginId, target, revision: 'b'.repeat(64) },
+					state: 'failed',
+					step: { phase: 'validate', pluginId: target.pluginId },
+					error: 'MARKETPLACE_INSTALL_PLAN_CHANGED',
+					createdAt: new Date().toISOString(),
+					committed: false,
+				},
+			});
+		});
+		await page.goto('/');
+		await page.getByRole('button', { name: 'Plugin Marketplace', exact: true }).click();
+		await page.getByRole('button', { name: 'View Fixture View', exact: true }).click();
+		const details = page.getByRole('dialog', { name: 'Plugin details' });
+		await details.getByRole('button', { name: 'Install', exact: true }).click();
+		const dialog = page.getByRole('dialog', { name: 'Plugin installation' });
+		await dialog.getByRole('button', { name: 'Retry installation', exact: true }).click();
+		await expect(dialog).toHaveCount(0);
+		expect(previews).toBe(2);
+		expect(submissions).toBe(failure === 'preview' ? 0 : 1);
+	});
+}
+
+test('纯前端插件引入原生依赖时，窄屏也须明确确认后才会提交', async ({ page, host }) => {
+	host.setPluginVersion(null);
+	const repositoryId = randomUUID();
+	const version = '1.0.0';
+	const target = { kind: 'repository', repositoryId, pluginId: '@test/view', version };
+	const dependency = { ...target, pluginId: '@test/native' };
+	const manifest = { version, type: 'module', peerDependencies: { 'nexus-terminal': '^' + hostVersion } };
+	const view = {
+		...manifest,
+		name: target.pluginId,
+		displayName: 'Fixture View',
+		nexus: { kind: 'application', entry: { frontend: 'view.js' }, dependsOn: { [dependency.pluginId]: version } },
+	};
+	const native = {
+		...manifest,
+		name: dependency.pluginId,
+		nexus: { kind: 'extension', entry: { backend: 'native/backend.so' } },
+	};
+	const distribution = {
+		tarball: 'https://native.example/plugin.tgz',
+		platform: { os: 'linux', arch: 'arm64', libc: 'glibc', abi: '1' },
+		integrity: 'sha256-' + Buffer.alloc(32).toString('base64'),
+	};
+	await page.route('**/api/plugins/*/plugins', (route) =>
+		route.fulfill({
+			json: { items: [{ id: target.pluginId, versions: [{ package: view, distributions: [], repositoryId }] }] },
+		}),
+	);
+	await page.route('**/api/plugins/*/manager/install-plan', (route) =>
+		route.fulfill({
+			json: {
+				target,
+				steps: [
+					{ package: native, source: dependency, distribution, action: 'install', enabled: true },
+					{ package: view, source: target, action: 'install', enabled: true },
+				],
+				blockers: [],
+			},
+		}),
+	);
+	let submissions = 0;
+	await page.route('**/api/plugins/*/manager/install', (route) => {
+		submissions++;
+		return route.fulfill({ status: 503 });
+	});
+	await page.setViewportSize({ width: 320, height: 740 });
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Plugin Marketplace', exact: true }).click();
+	const card = page.getByRole('button', { name: 'View Fixture View', exact: true });
+	const details = page.getByRole('dialog', { name: 'Plugin details' });
+	const preview = page.getByRole('dialog', { name: 'Plugin installation' });
+	for (const cancel of [true, false]) {
+		await card.click();
+		await details.getByRole('button', { name: 'Install', exact: true }).click();
+		await expect(preview.getByRole('alert')).toContainText(dependency.pluginId);
+		const confirm = preview.getByRole('button', { name: 'Confirm install', exact: true });
+		await expect(confirm).toBeInViewport({ ratio: 1 });
+		expect(await confirm.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+		expect(submissions).toBe(0);
+		if (cancel) {
+			await preview.getByRole('button', { name: 'Cancel', exact: true }).click();
+			await expect(preview).toHaveCount(0);
+		} else await confirm.click();
+	}
+	await expect.poll(() => submissions).toBe(1);
+});
+
 test('联动更新先预览版本变更，确认后提交整个计划，遇到阻塞或受理失败可重试', async ({ page, host }) => {
 	host.setPluginVersion(null);
 	const repository = { id: randomUUID(), url: 'https://example.com/catalog.json', label: 'Official', official: true };
@@ -523,11 +663,25 @@ test('联动更新先预览版本变更，确认后提交整个计划，遇到�
 				version: next,
 				type: 'module',
 				peerDependencies: { 'nexus-terminal': '^' + hostVersion },
-				nexus: { kind: 'application', entry: { frontend: 'index.js' } },
+				nexus: {
+					kind: 'application',
+					entry:
+						id === entries[0].id
+							? { backend: 'native/backend.so', frontend: 'dist/browser/index.js' }
+							: { frontend: 'index.js' },
+				},
 			},
 			source,
 			repository,
 			action: 'update',
+			enabled: true,
+			...(id === entries[0].id && {
+				distribution: {
+					tarball: 'https://native.example/transport.tgz',
+					platform: { os: 'linux', arch: 'arm64', libc: 'glibc', abi: '1' },
+					integrity: 'sha256-' + Buffer.alloc(32).toString('base64'),
+				},
+			}),
 			previous: { source: { ...source, version: old }, version: old, enabled: true, revision: 'a'.repeat(64) },
 		} satisfies MarketplaceInstallPlan['steps'][number];
 	});
@@ -630,6 +784,9 @@ test('联动更新先预览版本变更，确认后提交整个计划，遇到�
 	blocked = false;
 	await retry.click();
 	const changes = preview.getByRole('table', { name: 'Version change', exact: true });
+	await expect(preview.getByRole('alert')).toContainText('Only install plugins from sources you trust.');
+	await expect(preview.getByRole('alert')).toContainText('@example/transport');
+	await expect(preview.getByRole('alert')).toContainText('native.example');
 	await expect(changes.locator('tbody tr th')).toHaveText(['Workspace', 'Transport', 'Consumer']);
 	await expect(changes.getByText('v1.5.0', { exact: true })).toBeVisible();
 	expect(submissions).toHaveLength(0);
@@ -1704,7 +1861,7 @@ test('全局标题栏高度同时调整系统窗口与插件标签栏', async ({
 	await expect(settingsBar).toHaveCSS('height', '52px');
 
 	await page.setViewportSize({ width: 320, height: 800 });
-	await expect(settingsBar).toHaveCSS('height', '42px');
+	await expect(settingsBar).toHaveCSS('height', '52px');
 	await expect(control).toHaveCSS('text-align', 'center');
 	const selectedLabel = control.locator('.ui-select__value');
 	await expect.poll(() => selectedLabel.evaluate((label) => label.scrollWidth - label.clientWidth)).toBe(0);
@@ -1746,7 +1903,7 @@ test('弹窗标题栏高度独立保存并在宽屏和手机布局生效', async
 	await page.setViewportSize({ width: 320, height: 800 });
 	await changePassword.click();
 	await expect(dialogBar).toHaveCSS('height', '54px');
-	await expect(windowBar).toHaveCSS('height', '36px');
+	await expect(windowBar).toHaveCSS('height', '48px');
 });
 
 test('窗口布局只读取当前分档的位置', async ({ page, host: _host }) => {
@@ -2880,6 +3037,7 @@ test('刷新显示可更新版本，确认版本变更后开始更新', async ({
 						package: { ...manifest, version: newVersion },
 						source: target,
 						action: 'update',
+						enabled: true,
 						previous: {
 							source: { ...target, version: installedVersion },
 							version: installedVersion,
@@ -2992,7 +3150,7 @@ test('刷新显示可更新版本，确认版本变更后开始更新', async ({
 	}
 });
 
-test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖计划', async ({ page, host: _host }) => {
+test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖计划', async ({ page, host }) => {
 	const pluginId = '@test/remote-tools';
 	const sourceId = '123e4567-e89b-42d3-a456-426614174000';
 	const alternateId = '123e4567-e89b-42d3-a456-426614174001';
@@ -3005,7 +3163,7 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 		nexus: {
 			kind: 'extension',
 			icon: 'wrench',
-			entry: { backend: 'index.mjs' },
+			entry: { backend: 'native/backend.so' },
 			dependsOn: { '@test/ssh': '^2.0.0', '@test/file-transfer-helper-with-long-package-name': '~1.2.0' },
 			i18n: { zh: { description: '管理远程文件和进程。' } },
 		},
@@ -3017,7 +3175,13 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 	const versions = repositories.map(({ id, url }) => ({
 		package: manifest,
 		repositoryId: id,
-		distributions: [{ tarball: new URL(`remote-tools-${manifest.version}.tgz`, url).href }],
+		distributions: [
+			{
+				tarball: new URL(`remote-tools-${manifest.version}.tgz`, url).href,
+				platform: { os: 'linux', arch: 'amd64', libc: 'glibc', abi: '1' },
+				integrity: 'sha256-' + Buffer.alloc(32).toString('base64'),
+			},
+		],
 	}));
 
 	let activeRepositories: readonly { id: string; label: string; url: string; official: boolean }[] = repositories;
@@ -3057,6 +3221,7 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 					{
 						package: manifest,
 						action: 'install',
+						enabled: true,
 						source,
 						repository: repositories[1],
 						distribution: versions[1].distributions[0],
@@ -3099,7 +3264,7 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 								pluginId,
 								version: manifest.version,
 								kind: manifest.nexus.kind,
-								hasBackend: false,
+								hasBackend: true,
 								dependsOn: {},
 								source: {
 									kind: 'repository',
@@ -3109,7 +3274,13 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 								},
 								enabled: true,
 								issue: null,
-								runtime: null,
+								runtime: {
+									pluginId,
+									version: manifest.version,
+									runtime: 'running',
+									readiness: { state: 'ready' },
+									issues: [],
+								},
 							},
 						]
 					: [],
@@ -3172,6 +3343,10 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 	await page.setViewportSize(viewport);
 	await details.getByRole('button', { name: '安装', exact: true }).click();
 	const installation = page.getByRole('dialog', { name: '插件安装' });
+	await expect(installation.getByRole('alert')).toContainText('原生代码将以 Nexus 宿主的权限运行');
+	await expect(installation.getByRole('alert')).toContainText('two.example');
+	expect(accepted).toBe(false);
+	await installation.getByRole('button', { name: '确认安装', exact: true }).click();
 	await installation.getByRole('button', { name: '完成', exact: true }).click();
 	await expect(market.getByRole('button', { name: '管理已安装插件' })).toHaveAttribute('aria-pressed', 'true');
 	await expect(market.getByRole('button', { name: '管理Remote Tools', exact: true })).toBeVisible();
@@ -3180,6 +3355,12 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 	await expect(card).toHaveCount(0);
 	await market.getByRole('button', { name: '管理已安装插件', exact: true }).click();
 
+	const cleanup = market.getByText('重启 Nexus 可释放空间', { exact: true });
+	await expect(cleanup).toHaveCount(0);
+	host.setRestartRequired(true);
+	await expect(cleanup).toBeVisible();
+	host.setRestartRequired(false);
+	await expect(cleanup).toHaveCount(0);
 	const repositoriesSection = market.getByRole('region', { name: '插件仓库' });
 	await page.setViewportSize({ width: 320, height: 740 });
 	const repositoryURL = repositoriesSection.getByRole('textbox', { name: '仓库目录地址' });
@@ -4186,8 +4367,13 @@ for (const later of [false, true]) {
 				json: {
 					target,
 					steps: [
-						{ package: support, source: { ...target, pluginId: dependency }, action: 'install' },
-						{ package: pack, source: target, action: 'install' },
+						{
+							package: support,
+							source: { ...target, pluginId: dependency },
+							action: 'install',
+							enabled: true,
+						},
+						{ package: pack, source: target, action: 'install', enabled: true },
 					],
 					blockers: [],
 					affected: Array.from({ length: 8 }, (_, index) => `@example/affected-${index}`),

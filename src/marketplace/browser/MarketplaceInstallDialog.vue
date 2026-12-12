@@ -17,6 +17,7 @@
 		UiSection,
 		UiTransition,
 	} from '../../ui/browser/ui-components-api.js';
+	import MarketplaceNotice from './MarketplaceNotice.vue';
 	import MarketplaceDependencyResult from './MarketplaceDependencyResult.vue';
 	import MarketplaceOperationButton from './MarketplaceOperationButton.vue';
 	import MarketplaceStatusBadge from './MarketplaceStatusBadge.vue';
@@ -36,7 +37,7 @@
 		previewVersion?: string;
 	}>();
 	const open = defineModel<boolean>('open', { required: true });
-	const emit = defineEmits<{ confirmUpgrade: []; retry: []; configure: [key: string]; finish: [] }>();
+	const emit = defineEmits<{ confirmInstall: []; retry: []; configure: [key: string]; finish: [] }>();
 	const { t, locale } = useI18n({ useScope: 'global' });
 	const plan = computed(() => installation?.plan);
 	const planning = computed(() => !!installation?.planning);
@@ -93,11 +94,11 @@
 		if (succeeded.value) return holdingProgress.value ? 'install' : 'configure';
 		return failed.value || progressVisible.value ? 'install' : 'resolve';
 	});
-	const upgradePreview = computed(
+	const confirmation = computed(
 		() => installation?.requireConfirmation && stage.value === 'resolve' && !installing.value,
 	);
 	const dialogTitle = computed(() => {
-		if (upgradePreview.value) return t('marketplace.installFlow.upgradePreview');
+		if (confirmation.value && update.value) return t('marketplace.installFlow.upgradePreview');
 		return t(stage.value === 'details' ? 'marketplace.pluginDetails' : 'marketplace.installFlow.title');
 	});
 	const pendingResolution = computed(() => stage.value === 'resolve' && (planning.value || installing.value));
@@ -111,10 +112,17 @@
 		if (reviewingPlan.value && stage.value === 'configure') return 'resolve';
 		if (!pendingResolution.value) return stage.value;
 		const matchesDetails = previewPackage?.name === targetId.value && previewVersion === targetVersion.value;
-		return !upgradePreview.value && keepDetails.value && matchesDetails && !showResolution.value
+		return !confirmation.value && keepDetails.value && matchesDetails && !showResolution.value
 			? 'details'
 			: 'loading';
 	});
+	const nativePackages = computed(
+		() =>
+			installation?.nativeSteps.map((step) => {
+				const source = step.distribution?.tarball ?? step.repository?.url;
+				return { id: step.package.name, source: source && new URL(source).host };
+			}) ?? [],
+	);
 	const stageScroll = ref<HTMLElement>();
 	const secondaryAction = ref<InstanceType<typeof UiButton>>();
 	watch(
@@ -128,7 +136,7 @@
 	);
 	watch(bodyStage, () => stageScroll.value?.scrollTo({ top: 0 }), { flush: 'post' });
 	const hasInstallablePlan = computed(() => !!plan.value?.steps.length && !plan.value.blockers.length);
-	const canConfirmUpgrade = computed(() => upgradePreview.value && !planning.value && hasInstallablePlan.value);
+	const canConfirmInstall = computed(() => confirmation.value && !planning.value && hasInstallablePlan.value);
 	const canRetry = computed(
 		() => failed.value || (stage.value === 'resolve' && !planning.value && !hasInstallablePlan.value),
 	);
@@ -136,7 +144,7 @@
 	const changes = computed(() => plan.value?.steps.filter(({ action }) => action !== 'reuse') ?? []);
 	const hasUpdates = computed(() => changes.value.some(({ action }) => action === 'update'));
 	const groupedUpdate = computed(() => hasUpdates.value && changes.value.length > 1);
-	const compareVersions = computed(() => !!installation?.requireConfirmation);
+	const compareVersions = computed(() => !!installation?.requireConfirmation && update.value);
 	const resolutionRows = computed(() => {
 		const steps = plan.value?.steps ?? [];
 		const rows =
@@ -213,6 +221,7 @@
 		if (canRetry.value) return t('marketplace.retryInstallation');
 		if (stage.value === 'configure')
 			return t(configured.value ? 'marketplace.installFlow.done' : 'marketplace.installFlow.later');
+		if (canConfirmInstall.value && !update.value) return t('marketplace.installFlow.confirmNative');
 		return t(update.value ? 'marketplace.confirmUpdate' : 'marketplace.confirmInstall');
 	});
 
@@ -223,7 +232,7 @@
 
 	function primary() {
 		if (canRetry.value && !installation?.busy) emit('retry');
-		else if (canConfirmUpgrade.value && !installation?.busy) emit('confirmUpgrade');
+		else if (canConfirmInstall.value && !installation?.busy) emit('confirmInstall');
 		else if (stage.value === 'configure') emit('finish');
 	}
 </script>
@@ -317,6 +326,17 @@
 												)
 											}}
 										</h3>
+										<MarketplaceNotice
+											v-if="nativePackages.length && hasInstallablePlan"
+											role="alert"
+											:notice="t('marketplace.installFlow.nativeWarning')"
+										>
+											<ul class="native-packages" data-ui-selection="text">
+												<li v-for="item in nativePackages" :key="item.id">
+													{{ item.id }}<span v-if="item.source"> · {{ item.source }}</span>
+												</li>
+											</ul>
+										</MarketplaceNotice>
 										<UiSection v-if="plan.blockers.length" :title="t('marketplace.blockers')">
 											<UiList>
 												<UiListItem
@@ -524,10 +544,10 @@
 					:class="{ 'install-retry': canRetry }"
 					:tone="stage !== 'configure' || configured ? 'primary' : 'neutral'"
 					:appearance="stage !== 'configure' || configured ? 'solid' : 'soft'"
-					:pending="stage !== 'configure' && !canRetry && !canConfirmUpgrade"
-					:disabled="(canRetry || canConfirmUpgrade) && installation?.busy"
+					:pending="stage !== 'configure' && !canRetry && !canConfirmInstall"
+					:disabled="(canRetry || canConfirmInstall) && installation?.busy"
 					:aria-label="
-						canConfirmUpgrade && targetVersion
+						canConfirmInstall && update && targetVersion
 							? t('marketplace.updateVersion', { version: targetVersion })
 							: undefined
 					"
@@ -543,6 +563,14 @@
 <style scoped>
 	:global(.marketplace-install-dialog) {
 		--ui-dialog-footer-min-content-height: var(--ui-dialog-action-height, 40px);
+	}
+
+	.native-packages {
+		margin: 6px 0 0;
+		padding: 0;
+		list-style: none;
+		overflow-wrap: anywhere;
+		font-size: 12px;
 	}
 
 	.install-body {

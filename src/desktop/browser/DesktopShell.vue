@@ -761,7 +761,7 @@
 				</PaginationRoot>
 			</footer>
 		</main>
-		<WindowLayer :windows="windows" :log="log" :escape-action="escapeAction">
+		<WindowLayer :compact="profile === 'compact'" :windows="windows" :log="log" :escape-action="escapeAction">
 			<template #blocked="{ application }">
 				<slot name="blocked-window" :application="application" :open-application="openApplication" />
 			</template>

@@ -1,0 +1,19 @@
+# Go 原生插件 SDK
+
+第三方 Go 插件可使用独立 Go 模块，依赖本目录并通过 `replace` 指向本地源码。官方原生后端使用 [Rust SDK](../rust/README.md)。SDK 引用相邻的 [ABI 1 头文件](../native/nexus.h)，插件和 SDK 都与宿主模块分开编译。
+
+插件使用 `package main`、空的 `main()` 和 `//go:embed package.json`。在 `init()` 中调用一次 `nexus.RegisterHTTP(manifest, handle)`，再以 `CGO_ENABLED=1 go build -buildmode=c-shared` 生成动态库。注册响应从清单读取插件标识和版本，声明 `http.handle`。
+
+- `handle(nexus.Storage, nexus.Request) nexus.Response` 同步处理一次请求。路径已去掉插件前缀。请求体为 JSON 对象或空值，数字按 `float64` 解码。响应使用 HTTP 状态和可序列化的正文，错误通过 `nexus.Problem(status, code)` 返回稳定标识。
+- `Storage.Get(key)` 读取当前插件的 JSON 数据，缺失返回 `nil`。`Storage.Set(key, value)` 覆盖写入。键限 1 至 128 个 ASCII 字母、数字、点、下划线和连字符。单次存储请求包含键和值的 JSON 总计最多 1 MiB。
+- 同一实例串行处理调用。存储能力只在当前处理函数运行期间有效，禁止留给后台协程继续使用。SDK 在请求结束时收回存储能力，并按 ABI 约定向分配方归还缓冲区。
+
+共享库含独立 Go 运行时，与宿主共享进程权限。只安装可信来源的代码。停用后宿主撤销调用能力，已映射的共享库需在进程重启后才能彻底释放。
+
+## 其他入口
+
+仅提供内部服务时用 `RegisterHTTP(manifest, nil)` 声明身份，并用 `RegisterRPC` 接收依赖调用。调用方在插件清单中声明直接依赖，通过 `nexus.Call(store, pluginID, method, input)` 获取响应。依赖未运行或访问被拒绝时返回 503。宿主能力经 `nexus.Host(store, method, input, output)` 调用，具体参数见[插件接口](../../docs/native-plugins.md)。
+
+- `RegisterWS` 处理 open、message、poll、close，通过 `SocketResponse` 返回有序帧和可选关闭码。
+- `RegisterStream` 以 `Response.Stream` 标识已打开的数据流，按 read、close 事件读取或释放。请求的二进制正文使用 `Request.Data` 或 `Request.Upload`，后者通过 `upload.read` 逐块读取。注册流处理后，超过 1 MiB 的 JSON 也走 `Request.Upload`，由插件读取并校验。
+- `RegisterTick` 注册定时处理。停用时 `OnStop` 可以关闭依赖持有的资源，随后 `OnShutdown` 释放本地资源。后台协程不能保留已结束请求的存储或回调。

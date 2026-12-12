@@ -29,7 +29,6 @@
 	import { useUiThemes } from '../../ui/browser/ui-theme-api.js';
 	import {
 		AnimationSpeedSchema,
-		DefaultTitlebarSize,
 		DefaultWindowThemeColor,
 		TitlebarSizeSchema,
 		type DesktopWallpaper,
@@ -227,7 +226,7 @@
 							:aria-label="t('desktop.' + control.field)"
 							text-align="center"
 							appearance="filled"
-							:model-value="state[control.field] ?? DefaultTitlebarSize"
+							:model-value="state[control.field]"
 							:options="titlebarSizes"
 							@update:model-value="
 								(value) => {

@@ -1,0 +1,80 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"maps"
+	"testing"
+	"time"
+)
+
+func TestRestoreAcrossRestart(t *testing.T) {
+	const backup = "/api/plugins/%40nexus-terminal%2Fbackup"
+	const status = "backup.status"
+	type job struct{ ID, State string }
+	type notification struct{ Job *job }
+
+	var h hostProcess
+	var client device
+	dir := t.TempDir()
+	h.start(t, dir)
+	client.connect(t, &h, true)
+
+	var saved preferences
+	client.call(t, "PATCH", settingsPath, `{"theme":"dark","wallpaper":"dunes"}`, 200, &saved)
+	const password = "fixture-archive"
+	var file json.RawMessage
+	client.call(t, "POST", backup+"/export", encode(t, map[string]string{"password": password}), 200, &file)
+	input := map[string]any{"file": file, "password": password}
+	preview := func() string {
+		t.Helper()
+		var plan struct{ Token string }
+		client.call(t, "POST", backup+"/preview", encode(t, input), 200, &plan)
+		if plan.Token == "" {
+			t.Fatal("missing preview token")
+		}
+		return encode(t, map[string]any{"file": file, "password": password, "token": plan.Token})
+	}
+	expired := preview()
+	var changed preferences
+	client.call(t, "PATCH", settingsPath, `{"theme":"light"}`, 200, &changed)
+	h.crash(t)
+	h.start(t, dir)
+	var problem struct{ Code string }
+	client.call(t, "POST", backup+"/restore", expired, 409, &problem)
+	if problem.Code != "BACKUP_PREVIEW_EXPIRED" {
+		t.Fatalf("unexpected problem: %s", problem.Code)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	ws := client.subscribe(t, ctx, "@nexus-terminal/backup", status)
+	read := func() *job { return snapshot[notification](t, ctx, ws, status).Job }
+	if read() != nil {
+		t.Fatal("unexpected job before restore")
+	}
+	settings := client.subscribe(t, ctx, "@nexus-terminal/settings", "preferences")
+	before := snapshot[preferences](t, ctx, settings, "preferences")
+	if before.Revision != changed.Revision || !maps.Equal(before.Preferences, changed.Preferences) {
+		t.Fatal("expired confirmation modified preferences")
+	}
+	var accepted job
+	client.call(t, "POST", backup+"/restore", preview(), 202, &accepted)
+	for _, want := range []string{"restoring", "succeeded"} {
+		got := read()
+		if got == nil || got.ID != accepted.ID || got.State != want {
+			t.Fatalf("want %s, got %+v", want, got)
+		}
+	}
+	after := snapshot[preferences](t, ctx, settings, "preferences")
+	if after.Revision != changed.Revision+1 || !maps.Equal(after.Preferences, saved.Preferences) {
+		t.Fatal("unexpected restore snapshot")
+	}
+	h.crash(t)
+	h.start(t, dir)
+	var persisted preferences
+	client.call(t, "GET", settingsPath, "", 200, &persisted)
+	if persisted.Revision != after.Revision || !maps.Equal(persisted.Preferences, saved.Preferences) {
+		t.Fatal("successful restore was lost on restart")
+	}
+}

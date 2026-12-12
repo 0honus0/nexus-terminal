@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { chromium, test as base, type WebSocketRoute } from '@playwright/test';
 import { marketplaceFrontendBase } from '../../src/marketplace/marketplace-http-types.js';
 import {
+	MarketplaceCleanupTopic,
 	MarketplaceFrontendsTopic,
 	MarketplaceOperationsTopic,
 	MarketplacePluginId,
@@ -17,6 +18,7 @@ import { testPluginEntry } from './frontend-fixture.js';
 export { expect } from '@playwright/test';
 
 interface HostFixture {
+	setRestartRequired(value: boolean): void;
 	setPluginVersion(version: string | null): void;
 	setOperations(operations: MarketplaceOperation[]): void;
 	setRuntime(runtime: PluginRuntimeInfo[]): void;
@@ -47,6 +49,7 @@ export const test = browserTest.extend<{ host: HostFixture }>({
 		let preferences = { revision: 1, preferences: { ...defaultSettings } };
 		let version: string | null = manifest.version;
 		let operations: MarketplaceOperation[] = [];
+		let restartRequired = false;
 		let runtime: PluginRuntimeInfo[] = [];
 		let socket: WebSocketRoute | undefined;
 		const subscribed = new Set<string>();
@@ -102,6 +105,8 @@ export const test = browserTest.extend<{ host: HostFixture }>({
 		])
 			await page.route('**' + market + path, (route) => route.fulfill({ json: { items: [] } }));
 
+		await page.route('**' + market + '/manager/cleanup', (route) => route.fulfill({ json: { restartRequired } }));
+
 		await page.route('**' + entry + '/*/index.js', (route) =>
 			route.fulfill({
 				contentType: 'text/javascript',
@@ -122,10 +127,16 @@ export const test = browserTest.extend<{ host: HostFixture }>({
 				if (key === stateTopicKey(MarketplaceFrontendsTopic)) publishPlugins();
 				else if (key === stateTopicKey(SettingsTopic)) publish(topic, preferences);
 				else if (key === stateTopicKey(PluginRuntimeStateTopic)) publish(topic, runtime);
+				else if (key === stateTopicKey(MarketplaceCleanupTopic)) publish(topic, { restartRequired });
 				else if (key === stateTopicKey(MarketplaceOperationsTopic)) publish(topic, operations);
 			});
 		});
 		await use({
+			setRestartRequired(value) {
+				restartRequired = value;
+				publish(MarketplaceCleanupTopic, { restartRequired });
+			},
+
 			setPluginVersion(next) {
 				version = next;
 				publishPlugins();

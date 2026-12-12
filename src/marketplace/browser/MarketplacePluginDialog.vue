@@ -27,7 +27,7 @@
 	const emit = defineEmits<{
 		manage: [id: string];
 		install: [source: MarketplaceRepositorySource];
-		confirmUpgrade: [];
+		confirmInstall: [];
 		retry: [];
 		configure: [key: string];
 		finish: [];
@@ -112,7 +112,7 @@
 		:installation="installation"
 		:preview-package="displayPackage"
 		:preview-version="selected?.package.version"
-		@confirm-upgrade="emit('confirmUpgrade')"
+		@confirm-install="emit('confirmInstall')"
 		@retry="emit('retry')"
 		@configure="emit('configure', $event)"
 		@finish="emit('finish')"
