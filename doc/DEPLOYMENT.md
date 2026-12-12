@@ -158,7 +158,7 @@ scripts/build/build.sh docker
 
 ## 仓库手动清理
 
-GitHub Actions 的 `Clean old Actions and container versions`（`.github/workflows/cleanup-history.yml`） 仅支持手动 Run workflow，不随推送、发布或定时任务执行。镜像清理仅限当前仓库关联的 `nexus-terminal` 和 `nexus-terminal-e2e-runner` 两个 GHCR 包；逐包核对仓库归属，分别保留现有 `main`、`dev`、`latest` 标签对应版本及其递归引用的平台和证明 manifest。其余旧发布版本、sha 标签版本和无标签版本均为清理候选；与保留版本共用 digest 的其它标签随版本保留。允许部分保护标签尚未发布（runner只发布`latest`）；有版本却没有任何保护标签的包会使清理停止，不整包盲删。
+GitHub Actions 的 `Clean old Actions and container versions`（`.github/workflows/cleanup-history.yml`） 仅支持手动 Run workflow，不随推送、发布或定时任务执行。镜像清理仅限当前仓库关联的 `nexus-terminal` 和 `nexus-terminal/e2e-runner` 两个 GHCR 包；逐包核对仓库归属，分别保留现有 `main`、`dev`、`latest` 标签对应版本及其递归引用的平台和证明 manifest。其余旧发布版本、sha 标签版本和无标签版本均为清理候选；与保留版本共用 digest 的其它标签随版本保留。允许部分保护标签尚未发布（runner只发布`latest`）；有版本却没有任何保护标签的包会使清理停止，不整包盲删。
 
 同时清理旧 Actions 运行及产物、全部 Actions 缓存；保留上述镜像源码对应的成功记录、最近任意分支成功E2E、默认分支成功完整E2E及本次清理记录；同时保留成功main的Host构建、环境产物和环境中观测的runner manifest闭包，避免latest变化破坏插件独立验收。环境ZIP摘要、来源或manifest无法确认时停止，先重跑main完整E2E。其它包、GitHub Releases、Git 标签、运行中的服务和实例数据不在镜像清理范围内。清理时保留排队、运行中及重新启动的 Actions 和所属产物；有其它活跃任务时，本次保留镜像版本及 Actions 缓存，待任务结束后手动重跑。
 

@@ -4,7 +4,7 @@
 
 ## 1. 职责与范围
 
-`cleanup-history.mjs` 是仓库维护策略和删除执行的唯一 owner，仅面向当前仓库 Actions，以及归属核对通过的两个固定容器包 `nexus-terminal`、`nexus-terminal-e2e-runner`。不涉及产品数据、GitHub Release 或 Git 标签删除。
+`cleanup-history.mjs` 是仓库维护策略和删除执行的唯一 owner，仅面向当前仓库 Actions，以及归属核对通过的两个固定容器包 `nexus-terminal`、`nexus-terminal/e2e-runner`。不涉及产品数据、GitHub Release 或 Git 标签删除。
 
 ## 2. 子功能与目录
 

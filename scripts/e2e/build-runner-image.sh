@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-image="${E2E_RUNNER_REPOSITORY:-ghcr.io/0honus0/nexus-terminal-e2e-runner}"
+image="${E2E_RUNNER_REPOSITORY:-ghcr.io/0honus0/nexus-terminal/e2e-runner}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in

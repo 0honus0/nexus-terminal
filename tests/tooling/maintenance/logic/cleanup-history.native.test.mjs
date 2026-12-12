@@ -42,7 +42,7 @@ function fixture(
 	];
 	const environment = {
 		sha: 'b'.repeat(40),
-		image: 'ghcr.io/fixture/nexus-terminal-e2e-runner:latest',
+		image: 'ghcr.io/fixture/nexus-terminal/e2e-runner:latest',
 		observedDigest: digest('a'),
 		fingerprint: '1'.repeat(64),
 	};
@@ -79,7 +79,7 @@ function fixture(
 			{ id: 15, name: digest('6'), metadata: { container: { tags: ['main'] } } },
 			{ id: 16, name: digest('7'), metadata: { container: { tags: [] } } },
 		],
-		'nexus-terminal-e2e-runner': [
+		'nexus-terminal/e2e-runner': [
 			{ id: 20, name: digest('0'), metadata: { container: { tags: [] } } },
 			{ id: 21, name: digest('a'), metadata: { container: { tags: ['latest'] } } },
 			{ id: 22, name: digest('b'), metadata: { container: { tags: ['main'] } } },
@@ -94,7 +94,7 @@ function fixture(
 			new Map(versions.flatMap((version) => version.metadata.container.tags.map((tag) => [tag, version.name]))),
 		]),
 	);
-	const packageRepositories = { 'nexus-terminal': 1, 'nexus-terminal-e2e-runner': 1 };
+	const packageRepositories = { 'nexus-terminal': 1, 'nexus-terminal/e2e-runner': 1 };
 	const packageRequests = [];
 
 	const remove = async (key) => {
@@ -252,7 +252,7 @@ function fixture(
 	t.mock.method(globalThis, 'fetch', async (value, options) => {
 		const url = new URL(value);
 		if (url.pathname === '/token') return Response.json({ token: 'fixture-token' });
-		const packageName = url.pathname.split('/')[3];
+		const packageName = url.pathname.split('/').slice(3, -2).join('/');
 		assert.ok(Object.hasOwn(catalogs, packageName));
 		const id = url.pathname.split('/').at(-1);
 		if (options.method === 'HEAD') {
@@ -355,16 +355,16 @@ test('channel movement still stops before any package version deletion', async (
 
 test('both fixed packages keep main/dev/latest roots and only their own manifest closure', async (t) => {
 	const f = fixture(t);
-	f.catalogs['nexus-terminal-e2e-runner'].push({
+	f.catalogs['nexus-terminal/e2e-runner'].push({
 		id: 26,
 		name: digest('4'),
 		metadata: { container: { tags: ['sha-obsolete'] } },
 	});
 	await cleanup(f.args);
 	assert.deepEqual(f.calls, ['artifact:30', 'run:3', 'cache:40', 'image:14', 'image:20', 'image:26']);
-	assert.deepEqual(new Set(f.packageRequests), new Set(['nexus-terminal', 'nexus-terminal-e2e-runner']));
+	assert.deepEqual(new Set(f.packageRequests), new Set(['nexus-terminal', 'nexus-terminal/e2e-runner']));
 	assert.equal(f.count('Runner image versions'), '2');
-	for (const packageName of ['nexus-terminal', 'nexus-terminal-e2e-runner']) {
+	for (const packageName of ['nexus-terminal', 'nexus-terminal/e2e-runner']) {
 		for (const tag of ['main', 'dev', 'latest']) {
 			assert.ok(f.logs.some((line) => line.startsWith(`Keep ${packageName}:${tag}: `)));
 		}
@@ -373,7 +373,7 @@ test('both fixed packages keep main/dev/latest roots and only their own manifest
 
 test('an optional protected tag need not have been published in either package', async (t) => {
 	const f = fixture(t);
-	for (const packageName of ['nexus-terminal', 'nexus-terminal-e2e-runner']) {
+	for (const packageName of ['nexus-terminal', 'nexus-terminal/e2e-runner']) {
 		f.catalogs[packageName] = f.catalogs[packageName].filter(
 			(version) => !version.metadata.container.tags.includes('main'),
 		);
@@ -385,7 +385,7 @@ test('an optional protected tag need not have been published in either package',
 
 test('a main-only package keeps its current image while other old versions remain eligible', async (t) => {
 	const f = fixture(t);
-	const name = 'nexus-terminal-e2e-runner';
+	const name = 'nexus-terminal/e2e-runner';
 	f.environment.observedDigest = digest('b');
 	for (const version of f.catalogs[name]) {
 		version.metadata.container.tags = version.metadata.container.tags.filter((tag) => tag === 'main');
@@ -416,7 +416,7 @@ test('multiple protected tags sharing one digest retain that version and its ali
 	assert.ok(f.calls.includes('image:16'));
 });
 
-for (const packageName of ['nexus-terminal', 'nexus-terminal-e2e-runner']) {
+for (const packageName of ['nexus-terminal', 'nexus-terminal/e2e-runner']) {
 	test(`a package linked to another repository stops all deletion: ${packageName}`, async (t) => {
 		const f = fixture(t);
 		f.packageRepositories[packageName] = 2;
@@ -439,13 +439,13 @@ test('organization packages use their scoped package endpoints', async (t) => {
 });
 
 test('a missing runner package referenced by successful main stops all deletion', async (t) => {
-	const f = fixture(t, { absent: ['package:nexus-terminal-e2e-runner'] });
+	const f = fixture(t, { absent: ['package:nexus-terminal/e2e-runner'] });
 	await assert.rejects(cleanup(f.args), /runner package is missing/);
 	assert.deepEqual(f.calls, []);
 });
 
 test('runner channel movement stops deletion before any package version is removed', async (t) => {
-	const f = fixture(t, { moved: true, movedPackage: 'nexus-terminal-e2e-runner' });
+	const f = fixture(t, { moved: true, movedPackage: 'nexus-terminal/e2e-runner' });
 	await assert.rejects(cleanup(f.args), /A channel moved/);
 	assert.deepEqual(f.calls, ['artifact:30', 'run:3', 'cache:40']);
 });
@@ -469,7 +469,7 @@ test('failure to inspect a retained runner manifest stops all deletion', async (
 	const f = fixture(t);
 	const registryFetch = globalThis.fetch;
 	t.mock.method(globalThis, 'fetch', (value, options) => {
-		if (new URL(value).pathname.endsWith('/nexus-terminal-e2e-runner/manifests/' + digest('d'))) {
+		if (new URL(value).pathname.endsWith('/nexus-terminal/e2e-runner/manifests/' + digest('d'))) {
 			return Promise.resolve(new Response(null, { status: 503 }));
 		}
 		return registryFetch(value, options);
@@ -481,7 +481,7 @@ test('failure to inspect a retained runner manifest stops all deletion', async (
 test('successful main retains its observed untagged runner and child manifests after latest moves', async (t) => {
 	const f = fixture(t);
 	f.environment.observedDigest = digest('0');
-	f.catalogs['nexus-terminal-e2e-runner'].push({ id: 26, name: digest('f'), metadata: { container: { tags: [] } } });
+	f.catalogs['nexus-terminal/e2e-runner'].push({ id: 26, name: digest('f'), metadata: { container: { tags: [] } } });
 	await cleanup(f.args);
 	assert.deepEqual(f.calls, ['artifact:30', 'run:3', 'cache:40', 'image:14']);
 	assert.ok(f.logs.some((line) => line.includes('Keep runner for successful main E2E 2:')));
@@ -525,7 +525,7 @@ for (const [name, change] of [
 	[
 		'non-latest tag',
 		(f) => {
-			f.environment.image = 'ghcr.io/fixture/nexus-terminal-e2e-runner:main';
+			f.environment.image = 'ghcr.io/fixture/nexus-terminal/e2e-runner:main';
 		},
 	],
 	[

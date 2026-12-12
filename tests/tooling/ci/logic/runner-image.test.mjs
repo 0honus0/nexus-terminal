@@ -106,7 +106,7 @@ fs.appendFileSync(process.env.RUNNER_DOCKER_CALLS, JSON.stringify(process.argv.s
 		'fixture',
 	]);
 	const refreshWeek = getRunnerImageInfo({ root, now: 0 }).refreshWeek;
-	const image = 'ghcr.io/fixture/nexus-terminal-e2e-runner';
+	const image = 'ghcr.io/fixture/nexus-terminal/e2e-runner';
 	await execute('bash', [join(root, 'scripts/e2e/build-runner-image.sh'), '--image', image], {
 		env: {
 			...process.env,

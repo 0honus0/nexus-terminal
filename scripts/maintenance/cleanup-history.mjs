@@ -137,7 +137,7 @@ export default async function cleanup({ github, context, core }) {
 			});
 		} catch (error) {
 			if (error.status === 404) {
-				if (packageName === 'nexus-terminal-e2e-runner' && testEnvironment) {
+				if (packageName === 'nexus-terminal/e2e-runner' && testEnvironment) {
 					throw new Error('The successful main test runner package is missing; rerun E2E before cleanup.');
 				}
 				core.info(`Skip package ${packageName}: not published.`);
@@ -154,7 +154,7 @@ export default async function cleanup({ github, context, core }) {
 			per_page: 100,
 		});
 		if (!versions.length) {
-			if (packageName === 'nexus-terminal-e2e-runner' && testEnvironment) {
+			if (packageName === 'nexus-terminal/e2e-runner' && testEnvironment) {
 				throw new Error('The successful main test runner package is empty; rerun E2E before cleanup.');
 			}
 			core.info(`Skip package ${packageName}: no versions.`);
@@ -209,7 +209,7 @@ export default async function cleanup({ github, context, core }) {
 		}
 
 		for (const version of channels.values()) await retainManifest(version.name);
-		if (packageName === 'nexus-terminal-e2e-runner' && testEnvironment) {
+		if (packageName === 'nexus-terminal/e2e-runner' && testEnvironment) {
 			if (!versions.some((version) => version.name === testEnvironment.digest)) {
 				throw new Error('The successful main test runner is missing; rerun E2E before cleanup.');
 			}
@@ -245,7 +245,7 @@ export default async function cleanup({ github, context, core }) {
 
 	const packages = await phase('Inspect protected images', async () => {
 		const inspectedPackages = [];
-		for (const name of ['nexus-terminal', 'nexus-terminal-e2e-runner']) {
+		for (const name of ['nexus-terminal', 'nexus-terminal/e2e-runner']) {
 			const inspected = await inspectPackage(name);
 			if (inspected) {
 				inspectedPackages.push(inspected);
@@ -305,7 +305,7 @@ export default async function cleanup({ github, context, core }) {
 	);
 	const obsoleteImages = packages.find((item) => item.name === 'nexus-terminal')?.obsoleteVersions ?? [];
 	const obsoleteRunnerVersions =
-		packages.find((item) => item.name === 'nexus-terminal-e2e-runner')?.obsoleteVersions ?? [];
+		packages.find((item) => item.name === 'nexus-terminal/e2e-runner')?.obsoleteVersions ?? [];
 	const obsoleteRuns = runs.filter((run) => !retainedRuns.has(run.id));
 	const obsoleteArtifacts = artifacts.filter((artifact) => !retainedRuns.has(artifact.workflow_run?.id));
 	core.info(
@@ -461,7 +461,7 @@ export default async function cleanup({ github, context, core }) {
 		logDeletedCounts();
 		for (const [packageName, candidates] of [
 			['nexus-terminal', removableImages],
-			['nexus-terminal-e2e-runner', removableRunnerVersions],
+			['nexus-terminal/e2e-runner', removableRunnerVersions],
 		]) {
 			await phase(`Clean image versions: ${packageName}`, async () => {
 				for (const [index, version] of candidates.entries()) {

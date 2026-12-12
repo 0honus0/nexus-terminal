@@ -41,7 +41,7 @@ export async function readTestEnvironment({ github, owner, repo, run }) {
 		assert.match(environment.fingerprint, /^[a-f0-9]{64}$/, 'Invalid test environment fingerprint');
 		assert.equal(
 			environment.image,
-			`ghcr.io/${owner.toLowerCase()}/nexus-terminal-e2e-runner:latest`,
+			`ghcr.io/${owner.toLowerCase()}/nexus-terminal/e2e-runner:latest`,
 			'Test environment image belongs to another package or tag',
 		);
 		const digest = environment.observedDigest;

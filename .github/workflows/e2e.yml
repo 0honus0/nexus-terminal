@@ -99,7 +99,7 @@ jobs:
       - name: Resolve runner image
         id: image
         env:
-          E2E_RUNNER_REPOSITORY: ghcr.io/${{ github.repository_owner }}/nexus-terminal-e2e-runner
+          E2E_RUNNER_REPOSITORY: ghcr.io/${{ github.repository_owner }}/nexus-terminal/e2e-runner
         run: |
           node --input-type=module <<'JS'
           import fs from 'node:fs';
@@ -121,6 +121,13 @@ jobs:
           const include = Array.from({ length: total }, (_, index) => ({ shard: index + 1, shards: total }));
           appendFileSync(process.env.GITHUB_OUTPUT, `value=${JSON.stringify({ include })}\n`);
           JS
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
 
       - name: Check for runner image update
         id: check
@@ -146,18 +153,10 @@ jobs:
             echo "E2E runner image is missing or outdated; building latest now."
           fi
 
-      - name: Log in to GHCR
-        if: steps.check.outputs.build == 'true'
-        uses: docker/login-action@v4.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-
       - name: Build and push updated runner image
         if: steps.check.outputs.build == 'true'
         env:
-          E2E_RUNNER_REPOSITORY: ghcr.io/${{ github.repository_owner }}/nexus-terminal-e2e-runner
+          E2E_RUNNER_REPOSITORY: ghcr.io/${{ github.repository_owner }}/nexus-terminal/e2e-runner
           E2E_RUNNER_REFRESH_WEEK: ${{ steps.image.outputs.refresh-week }}
         run: scripts/e2e/build-runner-image.sh
 
