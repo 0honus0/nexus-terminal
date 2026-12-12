@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/0honus0/nexus-terminal/internal/catalog"
+	"github.com/0honus0/nexus-terminal/internal/native"
 )
 
 const stagingPrefix = ".staging-"
@@ -245,42 +246,42 @@ func (s *Store) openPackage(key string, manifest catalog.Manifest) (*os.Root, er
 	return dir, nil
 }
 
-// BackendPath verifies the installed library against the digest kept in the
+// BackendSource verifies the installed library against the digest kept in the
 // marketplace database. The market serializes loading with package removal.
-func (s *Store) BackendPath(key string, manifest catalog.Manifest) (string, error) {
+func (s *Store) BackendSource(key string, manifest catalog.Manifest) (native.Source, error) {
 	if !manifest.Native() {
-		return "", errPackage
+		return native.Source{}, errPackage
 	}
 	s.mu.Lock()
 	dir, err := s.openPackage(key, manifest)
 	s.mu.Unlock()
 	if err != nil {
-		return "", err
+		return native.Source{}, err
 	}
 	defer dir.Close()
 	name := filepath.FromSlash(manifest.Nexus.Entry.Backend)
 	file, err := dir.Open(name)
 	if err != nil {
-		return "", errPackage
+		return native.Source{}, errPackage
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxArchive || info.Mode().Perm()&0222 != 0 {
-		return "", errPackage
+		return native.Source{}, errPackage
 	}
 	sum := sha256.New()
 	_, expected, _ := strings.Cut(key, ".")
 	n, err := io.Copy(sum, io.LimitReader(file, maxArchive+1))
 	if err != nil || n != info.Size() || hex.EncodeToString(sum.Sum(nil)) != expected {
-		return "", errPackage
+		return native.Source{}, errPackage
 	}
 
 	filename := filepath.Join(s.root.Name(), key, name)
 	current, err := os.Lstat(filename)
 	if err != nil || !os.SameFile(info, current) {
-		return "", errPackage
+		return native.Source{}, errPackage
 	}
-	return filename, nil
+	return native.Source{Path: filename, SHA256: expected}, nil
 }
 
 func (s *Store) Remove(key string) error {

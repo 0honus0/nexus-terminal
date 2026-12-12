@@ -11,7 +11,6 @@ import {
 	MarketplaceInstallAttemptSchema,
 	MarketplaceOperationsSchema,
 	MarketplaceRetainedDataSchema,
-	MarketplaceReloadChangeSchema,
 	MarketplaceUninstallChangeSchema,
 	MarketplaceFrontendSchema,
 	MarketplacePluginSchema,
@@ -99,7 +98,3 @@ export const MarketplaceClearDataSchema = MarketplaceClearDataChangeSchema.omit(
 export const MarketplaceRetainedDataListSchema = z.strictObject({ items: z.array(MarketplaceRetainedDataSchema) });
 
 export const MarketplaceInstallAttemptsSchema = z.strictObject({ items: z.array(MarketplaceInstallAttemptSchema) });
-
-export const MarketplaceReloadSchema = MarketplaceReloadChangeSchema.omit({ action: true }).extend({
-	observationId: z.uuid().optional(),
-});

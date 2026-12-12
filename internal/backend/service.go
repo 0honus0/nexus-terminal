@@ -51,6 +51,7 @@ type Instance struct {
 	done        chan struct{}
 	pauseSignal chan struct{}
 	once        sync.Once
+	registered  bool
 	activated   bool
 	// A single call at a time owns the plugin's read-modify-write sequence.
 	// A waiting request can still be cancelled before entering native code.
@@ -117,7 +118,7 @@ func (s *Service) publishCleanup() {
 	}
 }
 
-func (s *Service) Prepare(ctx context.Context, source string, m catalog.Manifest) (*Instance, error) {
+func (s *Service) Prepare(ctx context.Context, source native.Source, m catalog.Manifest) (*Instance, error) {
 	if !m.Native() || !m.Supported() || m.Validate() != nil {
 		return nil, errInvalid
 	}
@@ -164,6 +165,7 @@ func (s *Service) Prepare(ctx context.Context, source string, m catalog.Manifest
 		inst.Close()
 		return nil, errInvalid
 	}
+	inst.registered = true
 	return inst, nil
 }
 
@@ -177,18 +179,23 @@ func (inst *Instance) Close() {
 		inst.service.mu.Unlock()
 		inst.slot <- struct{}{}
 		defer func() { <-inst.slot }()
+		reusable := inst.registered
 		if inst.activated && inst.methods["plugin.stop"] {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			data, err := inst.dispatch(context.WithValue(ctx, stopKey{}, true), "plugin.stop", []byte("{}"))
+			reusable = inst.reportLifecycle("PLUGIN_STOP_FAILED", data, err) && ctx.Err() == nil
 			cancel()
-			inst.reportLifecycle("PLUGIN_STOP_FAILED", data, err)
 		}
 		if inst.service.Revoke != nil {
 			for name := range inst.topics {
 				inst.service.Revoke(inst.id, name)
 			}
 		}
-		inst.lib.Close()
+		if reusable {
+			inst.lib.Close()
+		} else {
+			inst.lib.Discard()
+		}
 		inst.service.publishCleanup()
 	})
 }

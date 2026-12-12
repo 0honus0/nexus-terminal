@@ -47,6 +47,12 @@ typedef struct {
  * shutdown runs once after calls drain and callbacks are disabled. */
 int nexus_plugin_init(const nexus_host_api *host, nexus_plugin_api *plugin);
 
+/* Optional export for reusable images. Called only after shutdown, without
+ * host callbacks. Return 0 ONLY after all workers have terminated and all
+ * instance state has been cleared. The loader may then initialize the same
+ * image with a new host table. Absence or any failure retires this image. */
+int nexus_plugin_reset(void);
+
 #ifdef __cplusplus
 }
 #endif

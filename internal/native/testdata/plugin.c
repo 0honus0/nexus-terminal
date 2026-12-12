@@ -54,3 +54,16 @@ int nexus_plugin_init(const nexus_host_api *host, nexus_plugin_api *plugin) {
     return 0;
 }
 #endif
+
+#ifdef REUSABLE
+int nexus_plugin_reset(void) {
+    if (initialized != 1) return 1;
+    memset(&api, 0, sizeof(api));
+#ifdef FAIL_RESET
+    return 1;
+#elif !defined(FAIL_REINIT)
+    initialized = 0;
+#endif
+    return 0;
+}
+#endif

@@ -4,7 +4,7 @@ package native
 
 /*
 #cgo LDFLAGS: -ldl
-#cgo CFLAGS: -I${SRCDIR}/../../sdk/native
+#cgo CFLAGS: -D_GNU_SOURCE -I${SRCDIR}/../../sdk/native
 #include <dlfcn.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,15 +30,30 @@ static void host_free(void *ptr, size_t len) {
 	free(ptr);
 }
 
-static int open_plugin(const char *path, uintptr_t id, nexus_plugin_api *api) {
+typedef struct {
+	int (*init)(const nexus_host_api *, nexus_plugin_api *);
+	int (*reset)(void);
+} entry_points;
+
+static int load_plugin(const char *path, entry_points *entry) {
 	void *handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
 	if (!handle) return 1;
 	// Never dlclose, even on failure: a Go c-shared runtime may already
 	// have installed threads and signal handlers in its constructors.
-	int (*init)(const nexus_host_api *, nexus_plugin_api *) = dlsym(handle, "nexus_plugin_init");
-	if (!init) return 2;
+	entry->init = dlsym(handle, "nexus_plugin_init");
+	if (!entry->init) return 2;
+	entry->reset = dlsym(handle, "nexus_plugin_reset");
+	// dlsym also searches dependencies. Only the plugin can opt into reuse.
+	Dl_info init_info, reset_info;
+	if (entry->reset && (!dladdr(entry->init, &init_info) ||
+	    !dladdr(entry->reset, &reset_info) || init_info.dli_fbase != reset_info.dli_fbase))
+		entry->reset = NULL;
+	return 0;
+}
+
+static int init_plugin(entry_points entry, uintptr_t id, nexus_plugin_api *api) {
 	const nexus_host_api host = {NEXUS_ABI_VERSION, (void *)id, host_call, host_free};
-	if (init(&host, api) != 0) return 3;
+	if (entry.init(&host, api) != 0) return 3;
 	if (api->abi_version != NEXUS_ABI_VERSION) return 4;
 	if (!api->call || !api->free_buffer) return 5;
 	return 0;
@@ -50,6 +65,10 @@ static int call_plugin(nexus_plugin_api *api, const char *method, uint8_t *data,
 
 static void free_result(nexus_plugin_api *api, nexus_buffer out) {
 	api->free_buffer(out.ptr, out.len);
+}
+
+static int reset_plugin(entry_points entry, nexus_plugin_api *api) {
+	return api->shutdown && entry.reset && entry.reset() == 0;
 }
 
 static void stop_plugin(nexus_plugin_api *api) {
@@ -76,7 +95,27 @@ var (
 	errBuffer = errors.New("NATIVE_BUFFER_INVALID")
 )
 
+// A mapped image owns only the entry points, never a previous host callback.
+type image struct {
+	digest string
+	entry  C.entry_points
+}
+
+func (img *image) load(path string) (bool, error) {
+	name := C.CString(path)
+	defer C.free(unsafe.Pointer(name))
+	switch C.load_plugin(name, &img.entry) {
+	case 0:
+		return true, nil
+	case 1:
+		return false, errors.New("NATIVE_LOAD_FAILED")
+	default:
+		return true, errors.New("NATIVE_ENTRY_MISSING")
+	}
+}
+
 type Library struct {
+	image  *image
 	loader *Loader
 	id     uintptr
 	api    *C.nexus_plugin_api
@@ -89,28 +128,22 @@ type Library struct {
 	callback   func(string, []byte) ([]byte, error)
 }
 
-func (lib *Library) open(path string) (bool, error) {
+func (lib *Library) init() error {
 	lib.id = sequence.Add(1)
 	lib.api = new(C.nexus_plugin_api)
 	callbacks.Store(lib.id, lib)
-	name := C.CString(path)
-	defer C.free(unsafe.Pointer(name))
-	result := C.open_plugin(name, C.uintptr_t(lib.id), lib.api)
+	result := C.init_plugin(lib.image.entry, C.uintptr_t(lib.id), lib.api)
 	if result == 0 {
-		return true, nil
+		return nil
 	}
 	lib.detach()
 	switch result {
-	case 1:
-		return false, errors.New("NATIVE_LOAD_FAILED")
-	case 2:
-		return true, errors.New("NATIVE_ENTRY_MISSING")
 	case 3:
-		return true, errors.New("NATIVE_INIT_FAILED")
+		return errors.New("NATIVE_INIT_FAILED")
 	case 5: // Initialization succeeded and the ABI matches, but the table is incomplete.
 		C.stop_plugin(lib.api)
 	}
-	return true, errors.New("NATIVE_ABI_INVALID")
+	return errors.New("NATIVE_ABI_INVALID")
 }
 
 // Call synchronously enters trusted plugin code. Cancellation cannot preempt
@@ -151,7 +184,13 @@ func (lib *Library) Call(ctx context.Context, method string, input []byte) ([]by
 
 // Close drains admitted calls (including result deallocation), blocks future
 // callbacks, waits for existing callbacks, then shuts down exactly once.
-func (lib *Library) Close() {
+func (lib *Library) Close() { lib.close(true) }
+
+// Discard shuts down an instance whose registration or stop failed. Its
+// image must never be passed to a subsequent activation.
+func (lib *Library) Discard() { lib.close(false) }
+
+func (lib *Library) close(reuse bool) {
 	lib.stop.Do(func() {
 		lib.mu.Lock()
 		lib.closing = true
@@ -159,7 +198,11 @@ func (lib *Library) Close() {
 		lib.calls.Wait()
 		lib.detach()
 		C.stop_plugin(lib.api)
-		lib.loader.pending.Store(true)
+		if C.reset_plugin(lib.image.entry, lib.api) != 0 && reuse {
+			lib.loader.put(lib.image)
+		} else {
+			lib.loader.retired.Store(true)
+		}
 		lib.loader.active.Delete(lib)
 	})
 }

@@ -3,7 +3,9 @@ package main
 import (
 	"archive/tar"
 	"compress/gzip"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/0honus0/nexus-terminal/internal/backend"
 	"github.com/0honus0/nexus-terminal/internal/catalog"
+	"github.com/0honus0/nexus-terminal/internal/native"
 	_ "modernc.org/sqlite"
 )
 
@@ -33,7 +36,7 @@ func TestNativeWorkspaceBackend(t *testing.T) {
 	if archive == "" {
 		t.Fatal("workspace package missing")
 	}
-	source := filepath.Join(t.TempDir(), "backend.so")
+	source := native.Source{Path: filepath.Join(t.TempDir(), "backend.so")}
 	file, err := os.Open(filepath.Join(filepath.Dir(os.Getenv("NEXUS_TEST_CATALOG")), archive))
 	must(t, err)
 	defer file.Close()
@@ -47,11 +50,13 @@ func TestNativeWorkspaceBackend(t *testing.T) {
 		if header.Name != "package/native/backend.so" {
 			continue
 		}
-		out, err := os.Create(source)
+		out, err := os.Create(source.Path)
 		must(t, err)
-		_, err = io.Copy(out, entries)
+		digest := sha256.New()
+		_, err = io.Copy(io.MultiWriter(out, digest), entries)
 		must(t, out.Close())
 		must(t, err)
+		source.SHA256 = hex.EncodeToString(digest.Sum(nil))
 		break
 	}
 	db, err := sql.Open("sqlite", ":memory:")
@@ -102,6 +107,12 @@ func TestNativeWorkspaceBackend(t *testing.T) {
 	service.Activate(pkg.Name, nil)
 	request("GET", "compact", "", 404)
 	activate()
+	// An explicit stop leaves no active instance to stage alongside.
+	images, err := os.ReadDir(service.Directory)
+	must(t, err)
+	if len(images) != 1 || service.Pending() {
+		t.Fatal("workspace reactivation should reuse its only shadow")
+	}
 	body := request("GET", "compact", "", 200)
 	var result struct {
 		Layout struct {

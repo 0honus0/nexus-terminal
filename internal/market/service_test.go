@@ -253,9 +253,10 @@ func TestBrowserPluginLifecycle(t *testing.T) {
 	if app.Required != nil || app.Dependents == nil {
 		t.Fatal("invalid runtime impact")
 	}
-	h.command(t, "POST", "/reload", map[string]any{"pluginId": appID, "impactRevision": app.Revision}, "")
-	h.request(t, "GET", old, nil, 404, nil)
+	h.command(t, "PATCH", path, map[string]any{"enabled": true}, "")
+	h.request(t, "GET", old, nil, 200, nil)
 	h.command(t, "PATCH", path, map[string]any{"enabled": false, "impactRevision": app.Revision}, "")
+	h.request(t, "GET", old, nil, 404, nil)
 	h.restart(t)
 	if h.market.snapshot()[appID].enabled || h.market.snapshot()[themeID].entryURL == "" {
 		t.Fatal("activation intent was not persisted")

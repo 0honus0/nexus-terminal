@@ -80,14 +80,21 @@ func TestNativeImage(t *testing.T) {
 	const layout = `{"version":4,"locked":true,"dock":{"grid":{"width":640,"height":480,"orientation":"HORIZONTAL","root":{"type":"branch","data":[]}},"panels":{}}}`
 	c.call(t, "PUT", layouts+"wide", layout, 204, nil)
 	exerciseFavorites(t, &c)
-	var saved struct{ Layout struct{ Locked bool } }
-	c.call(t, "GET", layouts+"wide", "", 200, &saved)
-	if !saved.Layout.Locked {
-		t.Fatal("missing workspace layout")
+	checkLayout := func() {
+		t.Helper()
+		var saved struct{ Layout struct{ Locked bool } }
+		c.call(t, "GET", layouts+"wide", "", 200, &saved)
+		if !saved.Layout.Locked {
+			t.Fatal("missing workspace layout")
+		}
 	}
+	checkLayout()
+	const workspace = manager + "/plugins/%40nexus-terminal%2Fworkspace"
 	var impact struct{ Revision string }
-	c.call(t, "GET", manager+"/plugins/%40nexus-terminal%2Fworkspace/runtime-impact", "", 200, &impact)
-	nativeOperation(t, &c, "POST", manager+"/reload", map[string]string{"pluginId": "@nexus-terminal/workspace", "impactRevision": impact.Revision}, "")
+	c.call(t, "GET", workspace+"/runtime-impact", "", 200, &impact)
+	nativeOperation(t, &c, "PATCH", workspace, map[string]any{"enabled": false, "impactRevision": impact.Revision}, "")
+	c.call(t, "GET", layouts+"wide", "", 404, nil)
 	fileFavorites(t, &c, "GET", "", "", 1)
-	c.call(t, "GET", layouts+"compact", "", 200, nil)
+	nativeOperation(t, &c, "PATCH", workspace, map[string]bool{"enabled": true}, "")
+	checkLayout()
 }

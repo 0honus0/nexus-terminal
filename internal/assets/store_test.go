@@ -5,10 +5,12 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -350,7 +352,11 @@ func TestNativeInstall(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			library, err := store.BackendPath(key, pkg)
+			source, err := store.BackendSource(key, pkg)
+			library := source.Path
+			if source.SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte("test-library"))) {
+				t.Fatalf("wrong native digest: %v", source)
+			}
 			if err != nil || !filepath.IsAbs(library) {
 				t.Fatalf("path=%s err=%v", library, err)
 			}
@@ -395,7 +401,7 @@ func TestNativeInstall(t *testing.T) {
 			if err := os.WriteFile(library, []byte("modified-lib"), 0400); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := store.BackendPath(key, pkg); !errors.Is(err, errPackage) {
+			if _, err := store.BackendSource(key, pkg); !errors.Is(err, errPackage) {
 				t.Fatalf("modified library: %v", err)
 			}
 			if err := store.Remove(key); err != nil {

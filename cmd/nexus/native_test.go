@@ -347,16 +347,20 @@ func TestNativeFileManager(t *testing.T) {
 	if countFiles(shadows) != dependencies+2 || countFiles("packages/*/native/backend.so") != dependencies+1 {
 		t.Fatal("expected a rejected shadow and only the working package")
 	}
-	nativeOperation(t, &c, "POST", manager+"/reload", map[string]string{"pluginId": fileManagerID, "impactRevision": revision("/runtime-impact")}, "")
-	persisted()
 	nativeOperation(t, &c, "PATCH", fileManagerRecord, map[string]any{"enabled": false, "impactRevision": revision("/runtime-impact")}, "")
 	c.call(t, "GET", prefs, "", 404, nil)
 	nativeOperation(t, &c, "PATCH", fileManagerRecord, map[string]bool{"enabled": true}, "")
 	persisted()
+	if countFiles(shadows) != dependencies+2 {
+		t.Fatal("reactivation grew the shadow pool after a rejected upgrade")
+	}
 
 	uninstall("keep")
 	install(version, "")
 	persisted()
+	if countFiles(shadows) != dependencies+2 {
+		t.Fatal("reinstalling the same build grew the shadow pool")
+	}
 
 	// Restore the active plugin and reset previous cleanup requests, so the
 	// final uninstall must independently signal that a restart is necessary.

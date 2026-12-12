@@ -25,7 +25,6 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+base+"/operations/{id}", s.operation)
 	mux.HandleFunc("POST "+base+"/install-plan", s.plan)
 	mux.HandleFunc("POST "+base+"/install", s.confirm)
-	mux.HandleFunc("POST "+base+"/reload", s.reload)
 	mux.HandleFunc("POST "+base+"/uninstall", s.remove)
 	mux.HandleFunc("GET "+base+"/retained-data", s.data)
 	mux.HandleFunc("POST "+base+"/clear-data", s.clear)
@@ -166,22 +165,6 @@ func (s *Service) setEnabled(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.submit(w, change{Action: "set-enabled", PluginID: id, Enabled: in.Enabled, ImpactRevision: in.Impact}, in.Observation)
-}
-
-func (s *Service) reload(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		ID          string `json:"pluginId"`
-		Impact      string `json:"impactRevision"`
-		Observation string `json:"observationId"`
-	}
-	if !web.Decode(w, r, &in) {
-		return
-	}
-	if !hashPattern.MatchString(in.Impact) {
-		invalid(w)
-		return
-	}
-	s.submit(w, change{Action: "reload", PluginID: in.ID, ImpactRevision: in.Impact}, in.Observation)
 }
 
 func (s *Service) remove(w http.ResponseWriter, r *http.Request) {

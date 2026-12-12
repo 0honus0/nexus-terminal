@@ -4,7 +4,9 @@ package native
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,7 +16,7 @@ import (
 	"time"
 )
 
-func fixture(t *testing.T, flags ...string) string {
+func fixture(t *testing.T, flags ...string) Source {
 	t.Helper()
 	if !Supported() {
 		t.Skip("requires glibc")
@@ -28,7 +30,7 @@ func fixture(t *testing.T, flags ...string) string {
 	if out, err := exec.CommandContext(t.Context(), compiler, append(args, flags...)...).CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	return image
+	return sourceFile(t, image)
 }
 
 func must(t *testing.T, err error) {
@@ -93,10 +95,10 @@ func TestShadowLifecycle(t *testing.T) {
 	}
 	last, err := second.Open(ctx, source, echo)
 	must(t, err)
-	must(t, os.Remove(source))
+	must(t, os.Remove(source.Path))
 	exercise(last)
 	last.Close()
-	marker, err := os.ReadFile(source + ".closed")
+	marker, err := os.ReadFile(source.Path + ".closed")
 	must(t, err)
 	if string(marker) != "xxx" {
 		t.Fatalf("expected exactly three shutdowns refusing late callbacks, got %q", marker)
@@ -197,7 +199,7 @@ func TestCallValidation(t *testing.T) {
 	defer s.Close()
 	bad := filepath.Join(t.TempDir(), "bad.so")
 	must(t, os.WriteFile(bad, []byte("not a library"), 0600))
-	if lib, err := s.Open(ctx, bad, nil); err == nil || lib != nil || s.Pending() {
+	if lib, err := s.Open(ctx, sourceFile(t, bad), nil); err == nil || lib != nil || s.Pending() {
 		t.Fatalf("invalid image: %v", err)
 	}
 	lib, err := s.Open(ctx, source, func(method string, _ []byte) ([]byte, error) {
@@ -239,7 +241,7 @@ func TestCancelledOpenRetiresLateResult(t *testing.T) {
 	if lib != nil || !errors.Is(err, context.Canceled) || !s.Pending() {
 		t.Fatalf("cancelled open returned lib=%v err=%v pending=%v", lib, err, s.Pending())
 	}
-	marker, err := os.ReadFile(source + ".closed")
+	marker, err := os.ReadFile(source.Path + ".closed")
 	must(t, err)
 	if string(marker) != "x" {
 		t.Fatalf("late library cleanup: %q", marker)
@@ -260,5 +262,129 @@ func TestCancelledCallReturnsOwnedHandle(t *testing.T) {
 	result, err := lib.Call(ctx, "new", nil)
 	if err != nil || string(result) != "owned" || ctx.Err() == nil {
 		t.Fatal("lost late handle", err)
+	}
+}
+
+func sourceFile(t *testing.T, path string) Source {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	must(t, err)
+	return Source{Path: path, SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}
+}
+
+func TestRotateImages(t *testing.T) {
+	ctx := t.Context()
+	s := Loader{Directory: t.TempDir()}
+	must(t, s.Init(ctx))
+	defer s.Close()
+	source := fixture(t, "-DREUSABLE")
+	open := func(token string) *Library {
+		t.Helper()
+		lib, err := s.Open(ctx, source, func(_ string, _ []byte) ([]byte, error) { return []byte(token), nil })
+		must(t, err)
+		return lib
+	}
+	check := func(lib *Library, want string) {
+		t.Helper()
+		out, err := lib.Call(ctx, "echo", nil)
+		must(t, err)
+		if string(out) != want {
+			t.Fatalf("got stale callback %q, want %q", out, want)
+		}
+	}
+	live := open("first")
+	first := live.image
+	staged := open("staged")
+	second := staged.image
+	if first == second {
+		t.Fatal("active image reused")
+	}
+	staged.Close() // abandoned transaction, old instance still live
+	check(live, "first")
+	for i := range 20 {
+		token := fmt.Sprint(i)
+		next := open(token)
+		if next.image != second || next.id == staged.id {
+			t.Fatal("expected alternate mapping with new callback")
+		}
+		live.Close()
+		if _, ok := callbacks.Load(live.id); ok {
+			t.Fatal("retired callback still published")
+		}
+		if _, err := live.Call(ctx, "echo", nil); !errors.Is(err, errClosed) {
+			t.Fatal("retired instance still active")
+		}
+		live = next
+		check(live, token)
+		first, second = second, first
+	}
+	live.Close()
+	live = open("again")
+	check(live, "again")
+	files, err := os.ReadDir(s.Directory)
+	must(t, err)
+	if len(files) != 2 || !s.Pending() {
+		t.Fatalf("expected two images and one reclaimable: %v", files)
+	}
+}
+
+func TestReuseRequiresSuccessfulResetAndMatchingDigest(t *testing.T) {
+	for _, mode := range []string{"stop-failed", "reset-failed", "reinit-failed", "different-build", "same-build"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			s := Loader{Directory: t.TempDir()}
+			must(t, s.Init(ctx))
+			defer s.Close()
+			flags := []string{"-DREUSABLE"}
+			switch mode {
+			case "reset-failed":
+				flags = append(flags, "-DFAIL_RESET")
+			case "reinit-failed":
+				flags = append(flags, "-DFAIL_REINIT")
+			}
+			source := fixture(t, flags...)
+			one, err := s.Open(ctx, source, nil)
+			must(t, err)
+			if mode == "stop-failed" {
+				one.Discard()
+			} else {
+				one.Close()
+			}
+			if !s.Pending() {
+				t.Fatal("stopped image not reported")
+			}
+			if mode == "different-build" {
+				other := fixture(t, "-DREUSABLE")
+				must(t, os.Rename(other.Path, source.Path))
+				source = sourceFile(t, source.Path)
+			}
+			two, err := s.Open(ctx, source, nil)
+			if mode == "reinit-failed" {
+				if err == nil || err.Error() != "NATIVE_INIT_FAILED" || two != nil {
+					t.Fatalf("failed reinit was published: %v", err)
+				}
+				two, err = s.Open(ctx, source, nil)
+			}
+			must(t, err)
+			if (one.image == two.image) != (mode == "same-build") || s.Pending() != (mode != "same-build") {
+				t.Fatal("unexpected mapping reuse or cleanup status")
+			}
+		})
+	}
+}
+
+func TestShadowCopyVerifiesDigest(t *testing.T) {
+	s := Loader{Directory: t.TempDir()}
+	must(t, s.Init(t.Context()))
+	defer s.Close()
+	source := fixture(t, "-DREUSABLE")
+	must(t, os.WriteFile(source.Path, []byte("changed"), 0600))
+	if lib, err := s.Open(t.Context(), source, nil); lib != nil || err == nil || err.Error() != "NATIVE_IMAGE_INVALID" {
+		t.Fatalf("unverified shadow reached dlopen: %v", err)
+	}
+	files, err := os.ReadDir(s.Directory)
+	must(t, err)
+	if len(files) != 0 || s.Pending() {
+		t.Fatal("left rejected copy behind")
 	}
 }

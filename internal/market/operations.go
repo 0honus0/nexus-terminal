@@ -155,18 +155,11 @@ func (s *Service) apply(ctx context.Context, op *operation) string {
 	}
 	next := maps.Clone(current)
 	switch c.Action {
-	case "reload":
-		if !p.enabled {
-			return "MARKETPLACE_PLUGIN_DISABLED"
-		}
-		if c.ImpactRevision != current.impact(id).Revision {
-			return changed
-		}
 	case "set-enabled":
 		if !*c.Enabled && c.ImpactRevision != current.impact(id).Revision {
 			return changed
 		}
-		// 重复提交相同的启用意图不应像重载一样重新映射动态库。
+		// 重复设置时保留运行中的实例，启动失败的实例允许重试。
 		if p.enabled == *c.Enabled && p.issue == "" {
 			op.Committed = true
 			return ""

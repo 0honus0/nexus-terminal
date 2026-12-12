@@ -20,24 +20,32 @@ import (
 
 const loginID = "@nexus-terminal/passkey"
 
-func (h *testHost) graphRepository(t *testing.T, dependencies map[string]map[string]string) string {
+func (h *testHost) graphRepository(t *testing.T, dependencies map[string]map[string]string, upgradable ...string) string {
 	t.Helper()
 	mux := http.NewServeMux()
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	var plugins []any
 	for id, deps := range dependencies {
-		pkg := catalog.Manifest{Name: id, Type: "module", Version: "1.0.0", PeerDependencies: map[string]string{"nexus-terminal": ">=0.0.1"},
-			Nexus: catalog.Nexus{Kind: "application", Entry: catalog.Entry{Frontend: "web/index.js", Backend: "native/backend.so"}, DependsOn: deps, AuthMethods: id == loginID}}
-		if !pkg.Supported() {
-			t.Skip("native plugins require glibc")
+		versions := []string{"1.0.0"}
+		if slices.Contains(upgradable, id) {
+			versions = append(versions, "1.1.0")
 		}
-		data := bundle(t, pkg, nativeLibrary(t, id, pkg.Version))
-		path := "/" + id + ".tgz"
-		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) { w.Write(data) })
-		sum := sha256.Sum256(data)
-		d := catalog.Distribution{Tarball: server.URL + path, Integrity: "sha256-" + base64.StdEncoding.EncodeToString(sum[:]), Platform: &catalog.Platform{OS: "linux", Arch: runtime.GOARCH, Libc: "glibc", ABI: "1"}}
-		plugins = append(plugins, map[string]any{"id": id, "versions": []any{map[string]any{"package": pkg, "distributions": []catalog.Distribution{d}}}})
+		var releases []any
+		for _, version := range versions {
+			pkg := catalog.Manifest{Name: id, Type: "module", Version: version, PeerDependencies: map[string]string{"nexus-terminal": ">=0.0.1"},
+				Nexus: catalog.Nexus{Kind: "application", Entry: catalog.Entry{Frontend: "web/index.js", Backend: "native/backend.so"}, DependsOn: deps, AuthMethods: id == loginID}}
+			if !pkg.Supported() {
+				t.Skip("native plugins require glibc")
+			}
+			data := bundle(t, pkg, nativeLibrary(t, id, pkg.Version))
+			path := "/" + id + "-" + version + ".tgz"
+			mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) { w.Write(data) })
+			sum := sha256.Sum256(data)
+			d := catalog.Distribution{Tarball: server.URL + path, Integrity: "sha256-" + base64.StdEncoding.EncodeToString(sum[:]), Platform: &catalog.Platform{OS: "linux", Arch: runtime.GOARCH, Libc: "glibc", ABI: "1"}}
+			releases = append(releases, map[string]any{"package": pkg, "distributions": []catalog.Distribution{d}})
+		}
+		plugins = append(plugins, map[string]any{"id": id, "versions": releases})
 	}
 	mux.HandleFunc("/catalog", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -48,10 +56,10 @@ func (h *testHost) graphRepository(t *testing.T, dependencies map[string]map[str
 	return repo.ID
 }
 
-func (h *testHost) installGraph(t *testing.T, repo, id string) {
+func (h *testHost) installGraph(t *testing.T, repo, id, version string) {
 	t.Helper()
 	var plan catalog.Plan
-	h.request(t, "POST", base+"/install-plan", catalog.Source{Kind: "repository", PluginID: id, Version: "1.0.0", RepositoryID: repo}, 200, &plan)
+	h.request(t, "POST", base+"/install-plan", catalog.Source{Kind: "repository", PluginID: id, Version: version, RepositoryID: repo}, 200, &plan)
 	if len(plan.Blockers) != 0 {
 		t.Fatal(plan)
 	}
@@ -63,8 +71,9 @@ func TestNativeDependencyLifecycle(t *testing.T) {
 	h.start(t)
 	const provider = "@sample/z"
 	const middle = "@sample/middle"
-	repo := h.graphRepository(t, map[string]map[string]string{provider: nil, middle: {provider: "^1.0.0"}, appID: {middle: "^1.0.0"}})
-	h.installGraph(t, repo, appID)
+	repo := h.graphRepository(t, map[string]map[string]string{provider: nil, middle: {provider: "^1.0.0"}, appID: {middle: "^1.0.0"}}, provider, appID)
+	h.installGraph(t, repo, provider, "1.0.0")
+	h.installGraph(t, repo, appID, "1.0.0")
 	before := h.market.snapshot()
 	checkGraph := func(status int) {
 		t.Helper()
@@ -73,21 +82,32 @@ func TestNativeDependencyLifecycle(t *testing.T) {
 		}
 	}
 	checkGraph(200)
-	h.command(t, "POST", "/reload", map[string]any{"pluginId": provider, "impactRevision": before.impact(provider).Revision}, "")
+	h.checkBackendVersion(t, provider, "1.0.0")
+	h.installGraph(t, repo, provider, "1.1.0")
 	after := h.market.snapshot()
-	checkGraph(200)
+	h.checkBackendVersion(t, provider, "1.1.0")
 	for id, p := range before {
 		if after[id].entryURL == p.entryURL {
-			t.Fatalf("did not reload %s", id)
+			t.Fatalf("provider upgrade did not refresh %s", id)
 		}
 		h.request(t, "GET", p.entryURL, nil, 404, nil)
+		h.request(t, "GET", after[id].entryURL, nil, 200, nil)
+		if id != provider {
+			h.checkBackendVersion(t, id, "1.0.0")
+		}
 	}
-	h.command(t, "POST", "/reload", map[string]any{"pluginId": appID, "impactRevision": after.impact(appID).Revision}, "")
-	if h.market.snapshot()[provider].entryURL != after[provider].entryURL {
-		t.Fatal("consumer reload changed provider")
+	h.installGraph(t, repo, appID, "1.1.0")
+	updated := h.market.snapshot()
+	h.checkBackendVersion(t, appID, "1.1.0")
+	h.request(t, "GET", after[appID].entryURL, nil, 404, nil)
+	h.request(t, "GET", updated[appID].entryURL, nil, 200, nil)
+	for _, id := range []string{provider, middle} {
+		if updated[id].entryURL != after[id].entryURL {
+			t.Fatalf("consumer upgrade changed %s", id)
+		}
 	}
 	path := "/plugins/" + url.QueryEscape(provider)
-	h.command(t, "PATCH", path, map[string]any{"enabled": false, "impactRevision": after.impact(provider).Revision}, "")
+	h.command(t, "PATCH", path, map[string]any{"enabled": false, "impactRevision": updated.impact(provider).Revision}, "")
 	checkGraph(404)
 	h.restart(t)
 	checkGraph(404)
@@ -98,7 +118,7 @@ func TestNativeDependencyLifecycle(t *testing.T) {
 	checkGraph(200)
 	h.command(t, "POST", "/uninstall", map[string]any{"pluginId": provider, "revision": h.market.snapshot().impact(provider).Revision, "data": "keep"}, "")
 	checkGraph(404)
-	h.installGraph(t, repo, provider)
+	h.installGraph(t, repo, provider, "1.1.0")
 	checkGraph(200)
 }
 
@@ -106,8 +126,8 @@ func TestPreloginAccessTracksActiveConfiguration(t *testing.T) {
 	var h testHost
 	h.start(t)
 	repo := h.graphRepository(t, map[string]map[string]string{loginID: nil, appID: nil})
-	h.installGraph(t, repo, loginID)
-	h.installGraph(t, repo, appID)
+	h.installGraph(t, repo, loginID, "1.0.0")
+	h.installGraph(t, repo, appID, "1.0.0")
 	login := h.market.snapshot()[loginID]
 	other := h.market.snapshot()[appID]
 	if login.runtime().Readiness.State != "pending" || !slices.Equal(h.market.AuthPlugins(), []string{loginID}) || h.market.AuthActive(appID) {
@@ -145,7 +165,7 @@ func TestRestoreRollbackResumesDependencyGraph(t *testing.T) {
 	const provider = "@sample/data"
 	repo := h.graphRepository(t, map[string]map[string]string{provider: nil, appID: {provider: "^1.0.0"}})
 	stale := h.market.Inventory().Revision
-	h.installGraph(t, repo, appID)
+	h.installGraph(t, repo, appID, "1.0.0")
 	roots := []string{provider}
 	if err := h.market.WithPluginData(t.Context(), stale, roots, func() error { t.Fatal("stale plan committed"); return nil }); err != ErrInventoryChanged {
 		t.Fatal(err)

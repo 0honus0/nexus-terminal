@@ -1597,7 +1597,7 @@ test('必需依赖停用后统一暂停打开入口，原窗口可定位依赖�
 			.toBe(true);
 		await expect(dependencies.getByRole('columnheader', { name: 'Status' })).toHaveCSS('text-align', 'center');
 		await expect(dependencies.getByRole('columnheader', { name: 'Action' })).toHaveCSS('text-align', 'center');
-		await expectMarketplaceOperationLayout(management, 2);
+		await expectMarketplaceOperationLayout(management, 1);
 	}
 	const lastDependency = dependencies.getByRole('row').filter({ hasText: '@example/tunnel' });
 	await lastDependency.getByRole('button', { name: 'Enable', exact: true }).focus();
@@ -3800,12 +3800,6 @@ test('已安装卡片按清单区分应用与扩展，启用意图独立于运�
 	const firstRequest = Promise.withResolvers<void>();
 	const finishFirst = Promise.withResolvers<void>();
 	let appEnabled = true;
-	let reloadRequests = 0;
-	page.on('request', (request) => {
-		if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/manager/reload'))
-			reloadRequests++;
-	});
-
 	host.setPluginVersion('0.0.1-dev.1');
 	await page.route('**/api/plugins/*/manager/plugins/*', async (route) => {
 		const pluginId = decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-1)!);
@@ -3945,47 +3939,42 @@ test('已安装卡片按清单区分应用与扩展，启用意图独立于运�
 		await expect(target.getByRole('heading', { name: 'Counter', exact: true })).toBeVisible();
 		await expect(target.locator('svg.lucide-fingerprint')).toBeVisible();
 		await expect(target.getByText('v0.0.1-dev.1', { exact: true })).toBeVisible();
-		await expect(details.locator('footer').getByRole('button')).toHaveText(['Reload', 'Uninstall']);
-		await expectMarketplaceOperationLayout(details, 2);
+		await expect(details.locator('footer').getByRole('button')).toHaveText(['Uninstall']);
+		await expectMarketplaceOperationLayout(details, 1);
 		await expect(enable).toBeChecked();
-		const reload = details.getByRole('button', { name: 'Reload', exact: true });
 		let submitted = false;
 		void firstRequest.promise.then(() => (submitted = true));
-		await reload.press('Enter');
-		const reloadDialog = page.getByRole('dialog', { name: 'Reload plugin?', exact: true });
-		await expect(reloadDialog).toBeVisible();
-		await expect(reloadDialog.getByText(/active or suspended sessions/)).toBeVisible();
-		await expect(reloadDialog).toHaveCSS('width', '680px');
-		await expect(reloadDialog).toHaveCSS('height', '560px');
-		await expectMarketplaceOperationLayout(reloadDialog, 2);
-		const reloadImpact = reloadDialog.getByRole('region', { name: 'Affected plugins' });
-		const impactBefore = (await reloadImpact.boundingBox())!;
-		let enlargedImpact: Awaited<ReturnType<typeof reloadImpact.boundingBox>>;
-		try {
-			const confirmReload = reloadDialog.getByRole('button', { name: 'Confirm', exact: true });
-			await expect(confirmReload).toBeDisabled();
-			await expect(confirmReload).toHaveAttribute('aria-busy', 'true');
-			await expect(reloadDialog.getByRole('button', { name: 'Cancel', exact: true })).toBeEnabled();
-			await expect.poll(() => impactReads).toBe(1);
-			await reloadDialog
-				.getByRole('button', { name: 'Resize Reload plugin?', exact: true })
-				.press('Shift+ArrowDown');
-			await expect(reloadDialog).toHaveCSS('height', '608px');
-			enlargedImpact = await reloadImpact.boundingBox();
-			expect(enlargedImpact?.height).toBeCloseTo(impactBefore.height + 48, 0);
-		} finally {
-			releaseImpact.resolve();
-		}
-		await expect(reloadImpact.getByRole('listitem')).toHaveText(['@example/support']);
-		expect(await reloadImpact.boundingBox()).toEqual(enlargedImpact);
-		await reloadDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-		await expect(reloadDialog).toHaveCount(0);
-		await expect(reload).toBeFocused();
-		expect(reloadRequests).toBe(0);
 		await enable.press('Space');
 		const disable = page.getByRole('dialog', { name: 'Disable plugin?', exact: true });
 		await expect(disable).toBeVisible();
 		await expect(disable.getByText(/active or suspended sessions/)).toBeVisible();
+		await expect(disable).toHaveCSS('width', '680px');
+		await expect(disable).toHaveCSS('height', '560px');
+		await expectMarketplaceOperationLayout(disable, 2);
+		const disableImpact = disable.getByRole('region', { name: 'Affected plugins' });
+		const impactBefore = (await disableImpact.boundingBox())!;
+		let enlargedImpact: Awaited<ReturnType<typeof disableImpact.boundingBox>>;
+		try {
+			const confirmDisable = disable.getByRole('button', { name: 'Confirm', exact: true });
+			await expect(confirmDisable).toBeDisabled();
+			await expect(confirmDisable).toHaveAttribute('aria-busy', 'true');
+			await expect(disable.getByRole('button', { name: 'Cancel', exact: true })).toBeEnabled();
+			await expect.poll(() => impactReads).toBe(1);
+			await disable.getByRole('button', { name: 'Resize Disable plugin?', exact: true }).press('Shift+ArrowDown');
+			await expect(disable).toHaveCSS('height', '608px');
+			enlargedImpact = await disableImpact.boundingBox();
+			expect(enlargedImpact?.height).toBeCloseTo(impactBefore.height + 48, 0);
+		} finally {
+			releaseImpact.resolve();
+		}
+		await expect(disableImpact.getByRole('listitem')).toHaveText(['@example/support']);
+		expect(await disableImpact.boundingBox()).toEqual(enlargedImpact);
+		await disable.getByRole('button', { name: 'Cancel', exact: true }).click();
+		await expect(disable).toHaveCount(0);
+		await expect(enable).toBeFocused();
+		await expect(enable).toBeChecked();
+		expect(submitted).toBe(false);
+		await enable.press('Space');
 		await expect(disable.getByRole('img', { name: 'The marketplace request failed.' })).toBeVisible();
 		await expect(disable.getByText('The marketplace request failed.', { exact: true })).toHaveCount(0);
 		const failureNotice = page
@@ -4248,7 +4237,7 @@ test('市场按清单显示插件名称，停用及刷新后仍随语言变化',
 	await expect(packageName).toHaveCSS('white-space', 'nowrap');
 	await expect(packageName).toHaveCSS('text-overflow', 'ellipsis');
 	await expect(packageName).toHaveCSS('user-select', 'all');
-	await expectMarketplaceOperationLayout(details, 2);
+	await expectMarketplaceOperationLayout(details, 1);
 	await page.setViewportSize(viewport);
 	await details.getByRole('switch', { name: '启用插件', exact: true }).click();
 	await page

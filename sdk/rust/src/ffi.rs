@@ -96,7 +96,14 @@ struct Plugin {
 
 // One instance per library image. Preserve read-modify-write ordering even
 // if the host dispatches multiple calls concurrently.
-static INSTANCE: Mutex<Option<Plugin>> = Mutex::new(None);
+enum Image {
+    Ready,
+    Active(Plugin),
+    Stopped,
+    Retired,
+}
+
+static INSTANCE: Mutex<Image> = Mutex::new(Image::Ready);
 
 /// # Safety
 /// Both pointers must be valid as specified by nexus_plugin_init in nexus.h.
@@ -119,10 +126,10 @@ pub unsafe fn init(
     let Ok(mut instance) = INSTANCE.lock() else {
         return -1;
     };
-    if instance.is_some() {
+    if !matches!(*instance, Image::Ready) {
         return -1;
     }
-    *instance = Some(Plugin {
+    *instance = Image::Active(Plugin {
         host: Callbacks {
             ctx: api.ctx,
             call: callback,
@@ -145,7 +152,9 @@ pub unsafe fn init(
 
 fn dispatch(method: &[u8], input: &[u8]) -> Option<Box<[u8]>> {
     let guard = INSTANCE.lock().ok()?;
-    let plugin = guard.as_ref()?;
+    let Image::Active(plugin) = &*guard else {
+        return None;
+    };
     let methods: &[&str] = match plugin.handle {
         Handle::Http(_) => &["http.handle"],
         Handle::Events(methods, _) => methods,
@@ -218,7 +227,37 @@ unsafe extern "C" fn free(data: *mut c_void, len: usize) {
 }
 
 extern "C" fn shutdown() {
-    *INSTANCE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    // Drop every old callback even if a panic poisoned the image.
+    let mut image = INSTANCE.lock().unwrap_or_else(|e| e.into_inner());
+    if matches!(*image, Image::Active(_)) {
+        *image = Image::Stopped;
+    }
+}
+
+pub fn reset(hook: fn() -> bool) -> i32 {
+    reset_image(&INSTANCE, hook)
+}
+
+fn reset_image(instance: &Mutex<Image>, hook: fn() -> bool) -> i32 {
+    {
+        // Poison still allows one best-effort cleanup after shutdown.
+        // Never clear the poison: the final lock must reject reuse.
+        let mut image = instance.lock().unwrap_or_else(|e| e.into_inner());
+        if !matches!(*image, Image::Stopped) {
+            return -1;
+        }
+        // Consume this shutdown exactly once. No callbacks or concurrent
+        // init can enter while the plugin drains its own state.
+        *image = Image::Retired;
+    }
+    if !matches!(catch_unwind(hook), Ok(true)) {
+        return -1;
+    }
+    let Ok(mut image) = instance.lock() else {
+        return -1;
+    };
+    *image = Image::Ready;
+    0
 }
 
 #[cfg(test)]

@@ -189,9 +189,7 @@
 			(uninstallPlan.value ? 'MARKETPLACE_INSTALL_PLAN_CHANGED' : 'MARKETPLACE_REQUEST_FAILED')
 		);
 	});
-	const runtimeChange = shallowRef<
-		{ action: 'set-enabled'; pluginId: string; enabled: false } | { action: 'reload'; pluginId: string }
-	>();
+	const runtimeChange = shallowRef<{ action: 'set-enabled'; pluginId: string; enabled: false }>();
 	const runtimeChangeOpen = ref(false);
 	const runtimeImpact = shallowRef<z.infer<typeof MarketplaceRuntimeImpactSchema>>();
 	const runtimeImpactLoading = ref(false);
@@ -208,7 +206,6 @@
 		{ flush: 'sync' },
 	);
 	let runtimeChangeTrigger: HTMLElement | undefined;
-	const runtimeReload = computed(() => runtimeChange.value?.action === 'reload');
 	const runtimeImpactMatches = computed(
 		() =>
 			runtimeImpact.value?.pluginId === managed.value?.pluginId &&
@@ -698,8 +695,7 @@
 		submittingIds.value.add(pluginId);
 		try {
 			const operation = await api.submit(command);
-			if (scope.signal.aborted || command.action === 'set-enabled' || command.action === 'reload')
-				return operation;
+			if (scope.signal.aborted || command.action === 'set-enabled') return operation;
 
 			// 等待受理时用户可能已切换目标，只关闭仍属于本次操作的界面。
 			if (command.action === 'install') {
@@ -737,13 +733,10 @@
 		}
 	}
 
-	function prepareRuntimeChange(item: MarketplacePlugin, action: 'disable' | 'reload'): void {
+	function prepareDisable(item: MarketplacePlugin): void {
 		if (!item.enabled || activeIds.value.has(item.pluginId) || runtimeChangeOpen.value) return;
 		runtimeChangeTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-		runtimeChange.value =
-			action === 'reload'
-				? { action: 'reload', pluginId: item.pluginId }
-				: { action: 'set-enabled', pluginId: item.pluginId, enabled: false };
+		runtimeChange.value = { action: 'set-enabled', pluginId: item.pluginId, enabled: false };
 		runtimeChangeOpen.value = true;
 		void readRuntimeImpact();
 	}
@@ -1208,7 +1201,7 @@
 													pluginId: managed.pluginId,
 													enabled: true,
 												})
-											: prepareRuntimeChange(managed, 'disable'))
+											: prepareDisable(managed))
 								"
 							/>
 						</template>
@@ -1277,13 +1270,6 @@
 						{{ t('marketplace.configureApplication') }}
 					</UiButton>
 					<UiButton
-						v-if="managed.enabled"
-						:disabled="activeIds.has(managed.pluginId)"
-						@click="prepareRuntimeChange(managed, 'reload')"
-					>
-						{{ t('marketplace.reload') }}
-					</UiButton>
-					<UiButton
 						ref="uninstallTrigger"
 						tone="danger"
 						:disabled="activeIds.has(managed.pluginId)"
@@ -1297,7 +1283,7 @@
 		<MarketplaceActionDialog
 			v-if="runtimeChange"
 			v-model:open="runtimeChangeOpen"
-			:title="t(runtimeReload ? 'marketplace.reloadConfirmTitle' : 'marketplace.disableConfirmTitle')"
+			:title="t('marketplace.disableConfirmTitle')"
 			:name="managedName || marketplaceLabel(runtimeChange.pluginId)"
 			:plugin-id="runtimeChange.pluginId"
 			:version="managed?.version"
@@ -1317,8 +1303,8 @@
 					t(runtimeSubmitting ? 'marketplace.close' : 'marketplace.cancel')
 				}}</UiButton>
 				<MarketplaceOperationButton
-					:appearance="runtimeReload ? 'solid' : 'soft'"
-					:tone="runtimeReload || retryRuntimeChange ? 'primary' : 'danger'"
+					appearance="soft"
+					:tone="retryRuntimeChange ? 'primary' : 'danger'"
 					:pending="runtimeImpactLoading || runtimeSubmitting"
 					:disabled="runtimeImpactMatches && !runtimeSubmitting && !runtimeChangeAllowed"
 					@click="confirmRuntimeChange"

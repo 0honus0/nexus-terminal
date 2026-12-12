@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -69,7 +71,11 @@ func (f *socketFixture) startWith(t *testing.T, handler func(string, []byte) ([]
 		t.Fatal(err)
 	}
 	t.Cleanup(f.service.Close)
-	lib, err := f.service.loader.Open(t.Context(), library, handler)
+	image, err := os.ReadFile(library)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := f.service.loader.Open(t.Context(), native.Source{Path: library, SHA256: fmt.Sprintf("%x", sha256.Sum256(image))}, handler)
 	if err != nil {
 		t.Fatal(err)
 	}

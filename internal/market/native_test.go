@@ -76,6 +76,17 @@ func (h *testHost) installVersion(t *testing.T, repo, version, issue string) {
 	h.command(t, "POST", "/install", map[string]any{"plan": plan}, issue)
 }
 
+func (h *testHost) checkBackendVersion(t *testing.T, id, want string) {
+	t.Helper()
+	var result struct {
+		Version string `json:"version"`
+	}
+	h.request(t, "GET", "/api/plugins/"+url.QueryEscape(id)+"/test", nil, 200, &result)
+	if result.Version != want {
+		t.Fatalf("%s backend version %q, want %q", id, result.Version, want)
+	}
+}
+
 func TestNativeActivationRollbackAndRetirement(t *testing.T) {
 	var h testHost
 	h.start(t)
@@ -126,23 +137,16 @@ func TestNativeActivationRollbackAndRetirement(t *testing.T) {
 	h.installVersion(t, repo, "1.1.0", "")
 	assertRows(1)
 	h.request(t, "GET", old.entryURL, nil, 404, nil)
-	var result struct {
-		Version string `json:"version"`
-	}
-	h.request(t, "GET", endpoint, nil, 200, &result)
-	if result.Version != "1.1.0" {
-		t.Fatalf("unexpected active backend %q", result.Version)
-	}
+	h.checkBackendVersion(t, appID, "1.1.0")
 	if v := h.market.snapshot()[appID]; v.entryURL != "" || v.runtime() == nil || v.runtime().Version != "1.1.0" {
 		t.Fatal("backend-only upgrade did not replace mixed package")
 	}
-	h.command(t, "POST", "/reload", map[string]any{"pluginId": appID, "impactRevision": h.market.snapshot().impact(appID).Revision}, "")
-	h.request(t, "GET", endpoint, nil, 200, nil)
 	h.command(t, "PATCH", path, map[string]any{"enabled": false, "impactRevision": h.market.snapshot().impact(appID).Revision}, "")
 	h.request(t, "GET", endpoint, nil, 404, nil)
 	h.command(t, "PATCH", path, map[string]any{"enabled": true}, "")
+	h.checkBackendVersion(t, appID, "1.1.0")
 	h.restart(t)
-	h.request(t, "GET", endpoint, nil, 200, nil)
+	h.checkBackendVersion(t, appID, "1.1.0")
 	remove("keep", "")
 	h.request(t, "GET", endpoint, nil, 404, nil)
 	assertRows(1)
@@ -187,7 +191,7 @@ func TestDisabledUpgradeChecksRegistrationBeforeReplacement(t *testing.T) {
 	if current.key != old.key || current.pkg.Version != "1.0.0" || current.enabled || current.entryURL != "" {
 		t.Fatal("invalid replacement changed disabled package")
 	}
-	if _, err := h.assets.BackendPath(current.key, current.pkg); err != nil {
+	if _, err := h.assets.BackendSource(current.key, current.pkg); err != nil {
 		t.Fatal(err)
 	}
 	h.installVersion(t, repo, "1.1.0", "")

@@ -72,18 +72,18 @@ impl Host for ffi::Callbacks {
 /// Export one HTTP backend from a cdylib, using its Cargo package version.
 #[macro_export]
 macro_rules! export_http {
-    ($id:literal, $handle:path) => {
-        $crate::export_plugin!($id, $crate::ffi::Handle::Http($handle));
+    ($id:literal, $handle:path $(, reset = $reset:path)? $(,)?) => {
+        $crate::export_plugin!($id, $crate::ffi::Handle::Http($handle) $(, reset = $reset)?);
     };
 }
 
 /// Export a backend with HTTP, WebSocket, streaming or lifecycle handlers.
 #[macro_export]
 macro_rules! export_plugin {
-    ($id:literal, $methods:expr, $handle:path) => {
-        $crate::export_plugin!($id, $crate::ffi::Handle::Events($methods, $handle));
+    ($id:literal, $methods:expr, $handle:path $(, reset = $reset:path)? $(,)?) => {
+        $crate::export_plugin!($id, $crate::ffi::Handle::Events($methods, $handle) $(, reset = $reset)?);
     };
-    ($id:literal, $handle:expr) => {
+    ($id:literal, $handle:expr $(, reset = $reset:path)? $(,)?) => {
         /// # Safety
         /// Called by the Nexus native loader with valid ABI v1 host and output pointers.
         #[no_mangle]
@@ -91,7 +91,17 @@ macro_rules! export_plugin {
             host: *const $crate::ffi::HostApi,
             plugin: *mut $crate::ffi::PluginApi,
         ) -> i32 {
-            unsafe { $crate::ffi::init(host, plugin, $id, env!("CARGO_PKG_VERSION"), $handle) }
+            let id = $id;
+            let handle = $handle;
+            unsafe { $crate::ffi::init(host, plugin, id, env!("CARGO_PKG_VERSION"), handle) }
         }
+
+        $(
+            /// The host may reuse this image only after shutdown and a successful reset.
+            #[no_mangle]
+            pub extern "C" fn nexus_plugin_reset() -> i32 {
+                $crate::ffi::reset($reset)
+            }
+        )?
     };
 }

@@ -19,7 +19,7 @@ func (*Loader) Close() {}
 
 func (*Loader) Pending() bool { return false }
 
-func (*Loader) Open(context.Context, string, func(string, []byte) ([]byte, error)) (*Library, error) {
+func (*Loader) Open(context.Context, Source, func(string, []byte) ([]byte, error)) (*Library, error) {
 	return nil, errors.New("NATIVE_UNSUPPORTED")
 }
 
@@ -28,3 +28,5 @@ func (*Library) Call(context.Context, string, []byte) ([]byte, error) {
 }
 
 func (*Library) Close() {}
+
+func (*Library) Discard() {}

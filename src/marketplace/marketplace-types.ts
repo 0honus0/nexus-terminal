@@ -57,7 +57,6 @@ export const MarketplacePluginIssueSchema = z.enum([
 	'MARKETPLACE_INSTALL_PLAN_CHANGED',
 	'MARKETPLACE_PLUGIN_FETCH_FAILED',
 	'MARKETPLACE_PLUGIN_REQUIRED',
-	'MARKETPLACE_PLUGIN_DISABLED',
 	'MARKETPLACE_PLUGIN_DATA_CLEAR_FAILED',
 	'MARKETPLACE_PLUGIN_DATA_REFERENCED',
 ]);
@@ -104,12 +103,6 @@ const MarketplaceSetEnabledChangeSchema = MarketplaceSetEnabledInputSchema.exten
 	action: z.literal('set-enabled'),
 }).refine(validMarketplaceEnabledImpact, { path: ['impactRevision'] });
 
-export const MarketplaceReloadChangeSchema = z.strictObject({
-	action: z.literal('reload'),
-	pluginId: PluginPackageNameSchema,
-	impactRevision: z.hash('sha256'),
-});
-
 const MarketplaceInstallChangeSchema = z.strictObject({
 	action: z.literal('install'),
 	pluginId: PluginPackageNameSchema,
@@ -146,7 +139,6 @@ export const MarketplaceOperationSchema = z.strictObject({
 	observationId: z.uuid().optional(),
 	change: z.discriminatedUnion('action', [
 		MarketplaceSetEnabledChangeSchema,
-		MarketplaceReloadChangeSchema,
 		MarketplaceInstallChangeSchema,
 		MarketplaceUninstallChangeSchema,
 		MarketplaceClearDataChangeSchema,

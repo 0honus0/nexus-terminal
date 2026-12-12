@@ -58,11 +58,12 @@ func (inst *Instance) tickOnce() {
 
 // The Rust SDK returns a normal ABI response for a handler's Problem.
 // Only log stable error codes, never the raw plugin response.
-func (inst *Instance) reportLifecycle(event string, data []byte, err error) {
+func (inst *Instance) reportLifecycle(event string, data []byte, err error) bool {
 	code := lifecycleIssue(data, err)
 	if code != "" {
 		slog.Warn(event, "pluginId", inst.id, "code", code)
 	}
+	return code == ""
 }
 
 func lifecycleIssue(data []byte, err error) string {

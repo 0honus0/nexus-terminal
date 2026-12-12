@@ -62,7 +62,7 @@ func (s *Service) pause(previous registry, batch *activations) {
 }
 
 func (s *Service) prepareBackend(ctx context.Context, p plugin) (*backend.Instance, error) {
-	file, err := s.Assets.BackendPath(p.key, p.pkg)
+	file, err := s.Assets.BackendSource(p.key, p.pkg)
 	if err != nil {
 		return nil, err
 	}

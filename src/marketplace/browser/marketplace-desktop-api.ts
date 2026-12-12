@@ -47,7 +47,6 @@ type UninstallPlan = z.infer<typeof MarketplaceUninstallPlanSchema>;
 
 type Submission =
 	| { action: 'install'; plan: MarketplaceInstallPlan }
-	| { action: 'reload'; pluginId: string; impactRevision: string }
 	| { action: 'set-enabled'; pluginId: string; enabled: true }
 	| { action: 'set-enabled'; pluginId: string; enabled: false; impactRevision: string }
 	| { action: 'uninstall'; plan: UninstallPlan; data: 'keep' | 'clear' }
@@ -296,12 +295,6 @@ export class MarketplaceDesktopApi {
 						observationId,
 					},
 				);
-			case 'reload':
-				return request('/manager/reload', MarketplaceOperationSchema, this.#signal, 'POST', {
-					pluginId: command.pluginId,
-					impactRevision: command.impactRevision,
-					observationId,
-				});
 			case 'clear-data':
 				return request('/manager/clear-data', MarketplaceOperationSchema, this.#signal, 'POST', {
 					pluginId: command.pluginId,

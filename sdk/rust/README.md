@@ -55,6 +55,24 @@ fn dispatch(_host: &dyn Host, method: &str, input: Value) -> Result<Value, Probl
 - `rpc.handle` 接收 method 和 input，返回 status 与 body。调用已声明依赖的公开方法使用 `host.invoke(c"plugin.call", json!({"pluginId":id,"method":name,"input":args}))`，需检查返回的业务状态。
 - `plugin.tick` 用于分步推进任务与清理过期状态。`plugin.stop` 用于清理插件持有的资源，跨插件调用仅允许关闭操作。绝不能在回调返回后保存或继续使用宿主句柄。
 
+## 允许复用已关闭的动态库
+
+默认情况下，宿主关闭插件后不会复用该库映射。能够清空全部实例状态的插件可以在宏的末尾加上 `reset = reset`。例如，上面的无状态 HTTP 示例可以使用以下声明。
+
+```rust
+export_http!("@example/info", handle, reset = reset);
+
+fn reset() -> bool {
+    true
+}
+```
+
+多事件插件同样支持 `export_plugin!("@example/info", &["http.handle", "plugin.stop"], dispatch, reset = reset)`。只有显式提供该参数时，宏才导出独立的 C 符号 `int nexus_plugin_reset(void)`。ABI v1 函数表大小保持不变。
+
+宿主排空调用，禁用旧回调并执行 `shutdown` 后，才可以调用该符号。SDK 已丢弃旧的宿主上下文。重置函数签名为 `fn() -> bool`，执行时不能调用宿主。重置可能发生在插件尚未激活、未收到 `plugin.stop` 的情况下。插件应确认工作线程和异步任务都已停止，释放连接、缓冲区、凭据及其他实例状态。只有确认下一次初始化等同于全新加载时才返回 `true`。例如，持有静态互斥锁的插件在锁已中毒时应返回 `false`。
+
+每次关闭只允许尝试重置一次。成功时 SDK 返回 0，此后宿主可以用新的回调表重新调用 `nexus_plugin_init`。提前、重复或并发重置均返回非零值。发生处理函数 panic 导致 SDK 实例锁中毒时，关闭后仍会尝试一次清理，但即使重置函数返回 `true` 也会拒绝复用。重置函数返回 `false` 或发生 panic 时，该映射同样无法再次初始化。此处的 panic 捕获要求使用 Rust 的展开模式。
+
 ## 在等待依赖时让出执行权
 
 同时注册 `http.handle` 和 `http.resume` 的插件可以在一次 HTTP 请求中让宿主代为等待一次依赖调用。例如工作区创建会话时，`http.handle` 返回以下内部对象。

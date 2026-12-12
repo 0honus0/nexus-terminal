@@ -370,16 +370,6 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 		expect((await page.request.get(new URL('external.js', firstURL).href)).status()).toBe(404);
 		expect((await page.request.get(new URL('package.json', firstURL).href)).status()).toBe(404);
 
-		const reloadResponse = page.waitForResponse(isEntry);
-		const reload = await page.request.post(`${origin}${marketplace}/reload`, {
-			data: { pluginId, impactRevision: (await previewRuntimeImpact(page.request, origin)).revision },
-		});
-		expect(reload.status()).toBe(202);
-		const reloaded = await reloadResponse;
-		expect(reloaded.status()).toBe(200);
-		expect(reloaded.url()).not.toBe(firstURL);
-		expect((await page.request.get(firstURL, conditional)).status()).toBe(404);
-
 		const widget = page.getByRole('region', { name: 'Counter Widget' });
 		await widget.getByRole('button', { name: 'Increment' }).click();
 		await expect(widget.getByText('Count: 1')).toBeVisible();
@@ -656,7 +646,7 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 		await expect(widget).toHaveCount(0);
 		await expect(html).not.toHaveCSS('--ui-primary', '#123456');
 		expect(resyncs).toBe(1);
-		expect((await page.request.get(firstURL)).status()).toBe(404);
+		expect((await page.request.get(firstURL, conditional)).status()).toBe(404);
 
 		await repository.install(page.request, origin, '2.0.0');
 		const secondResponse = page.waitForResponse(isEntry);
@@ -863,7 +853,7 @@ test('插件市场加载真实仓库，刷新失败保留目录，编辑和移�
 	}
 });
 
-test('插件市场安装、并发升级、停用、重载和卸载浏览器插件及依赖', async ({ page }) => {
+test('插件市场安装、并发升级、停用、启用和卸载浏览器插件及依赖', async ({ page }) => {
 	test.setTimeout(90000);
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await using resources = new AsyncDisposableStack();
@@ -1105,26 +1095,6 @@ test('插件市场安装、并发升级、停用、重载和卸载浏览器插�
 	await expect(card).toHaveAttribute('data-status', 'disabled');
 	await enable.click();
 	await expect(enable).toBeChecked();
-	await expect(card).toHaveAttribute('data-status', 'available');
-	await detail.getByRole('button', { name: 'Reload', exact: true }).click();
-	const reload = page.getByRole('dialog', { name: 'Reload plugin?', exact: true });
-	await expect(reload).toBeVisible();
-	const accepted = page.waitForResponse(
-		(response) =>
-			response.request().method() === 'POST' && new URL(response.url()).pathname === marketplace + '/reload',
-	);
-	await reload.getByRole('button', { name: 'Confirm', exact: true }).click();
-	const reloaded = await accepted;
-	expect(reloaded.status()).toBe(202);
-	const operation = MarketplaceOperationSchema.parse(await reloaded.json());
-	await expect
-		.poll(
-			async () =>
-				MarketplaceOperationSchema.parse(
-					await (await page.request.get(origin + marketplace + '/operations/' + operation.id)).json(),
-				).state,
-		)
-		.toBe('succeeded');
 	await expect(card).toHaveAttribute('data-status', 'available');
 	await detail.getByRole('button', { name: 'Uninstall', exact: true }).click();
 	const uninstall = page.getByRole('dialog', { name: 'Uninstall', exact: true });
