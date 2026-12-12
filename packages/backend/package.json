@@ -10,29 +10,29 @@
   },
   "dependencies": {
     "@fastify/cookie": "11.1.5",
-    "@fastify/helmet": "13.2.0",
-    "@fastify/multipart": "10.1.7",
+    "@fastify/helmet": "13.2.1",
+    "@fastify/multipart": "10.1.9",
     "@nexus-terminal/shared": "workspace:*",
     "@prometheus-io/client": "^0.16.1",
-    "@simplewebauthn/server": "^14.0.3",
+    "@simplewebauthn/server": "^14.2.0",
     "@xterm/addon-serialize": "^0.14.0",
     "@xterm/headless": "^6.0.0",
     "archiver": "^8.0.0",
-    "fast-xml-parser": "5.12.0",
+    "fast-xml-parser": "5.12.1",
     "fastify": "5.12.8",
     "file-type": "22.3.0",
     "iconv-lite": "^0.7.3",
     "ipaddr.js": "^2.5.0",
-    "lru-cache": "11.5.3",
-    "nodemailer": "^10.3.1",
-    "openid-client": "6.8.9",
+    "lru-cache": "11.6.0",
+    "nodemailer": "^10.6.6",
+    "openid-client": "6.9.1",
     "otplib": "13.6.0",
     "pino": "catalog:",
     "proxy-addr": "^2.0.8",
     "qrcode": "^1.5.4",
     "semver": "7.8.6",
     "ssh2": "^1.17.0",
-    "ws": "^8.22.1"
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "@types/archiver": "^8.0.0",
@@ -44,6 +44,6 @@
     "@types/ssh2": "^1.15.6",
     "@types/ws": "^8.18.2",
     "typescript": "catalog:node-build",
-    "undici": "^8.12.3"
+    "undici": "^8.14.1"
   }
 }

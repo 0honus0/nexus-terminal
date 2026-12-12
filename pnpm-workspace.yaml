@@ -4,7 +4,7 @@ packages:
 
 catalog:
   '@types/node': ^26.6.6
-  dompurify: ^3.4.17
+  dompurify: ^3.5.1
   pino: ^10.4.0
 catalogs:
   node-build:
@@ -12,10 +12,10 @@ catalogs:
 
 overrides:
   dompurify: 'catalog:'
-  'readdir-glob>minimatch': ^11.0.4
-  'eslint>minimatch': ^11.0.4
-  '@eslint/config-array>minimatch': ^11.0.4
-  '@typescript-eslint/typescript-estree>minimatch': ^11.0.4
+  'readdir-glob>minimatch': ^11.0.7
+  'eslint>minimatch': ^11.0.7
+  '@eslint/config-array>minimatch': ^11.0.7
+  '@typescript-eslint/typescript-estree>minimatch': ^11.0.7
 
 allowBuilds:
   'cpu-features@0.0.10': false
