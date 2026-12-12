@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -373,5 +374,67 @@ func TestEnabledConsumerRequiresTheSameDependenciesOnReuseAndUpdate(t *testing.T
 		if !plan.Steps[0].Enabled || !plan.Steps[1].Enabled || plan.Steps[2].Enabled {
 			t.Fatalf("wrong enabled state on %s: %+v", action, plan.Steps)
 		}
+	}
+}
+
+func TestManifestRanges(t *testing.T) {
+	raw, err := os.ReadFile("testdata/ranges.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases map[string][]string
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for group, constraints := range cases {
+		for _, constraint := range constraints {
+			peer := example("consumer", "1.0.0", nil).Package
+			peer.PeerDependencies["nexus-terminal"] = constraint
+			plugin := example("consumer", "1.0.0", map[string]string{"provider": constraint}).Package
+			for _, m := range []Manifest{peer, plugin} {
+				if (m.Validate() == nil) != (group == "accepted") {
+					t.Errorf("expected %q to be %s", constraint, group)
+				}
+			}
+		}
+	}
+}
+
+func TestInvalidRangeDoesNotBreakCatalog(t *testing.T) {
+	s, mux := openCatalog(t)
+	good := example("valid", "1.0.0", nil)
+	id := insertCatalog(t, s, []plugin{{"valid", []release{good}}})
+	bad := example("valid", "2.0.0", map[string]string{"provider": "!=1.0.0"})
+	broken := []plugin{{"valid", []release{good, bad}}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		json.NewEncoder(w).Encode(broken)
+	}))
+	defer server.Close()
+	if _, err := s.DB.Exec("UPDATE repositories SET url=? WHERE id=?", server.URL, id); err != nil {
+		t.Fatal(err)
+	}
+	w := request(mux, "POST", "/repositories/"+id+"/refresh", "")
+	if w.Code != 502 || !strings.Contains(w.Body.String(), errInvalid.Error()) {
+		t.Fatal(w.Code, w.Body)
+	}
+	// A failed refresh leaves the last known good catalog intact.
+	all, err := s.snapshot(t.Context())
+	if err != nil || len(all.plugins["valid"]) != 1 {
+		t.Fatal(err, all)
+	}
+	raw, err := json.Marshal(broken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec("UPDATE repositories SET catalog=? WHERE id=?", raw, id); err != nil {
+		t.Fatal(err)
+	}
+	insertCatalog(t, s, []plugin{{"other", []release{example("other", "1.0.0", nil)}}})
+	w = request(mux, "GET", "/plugins", "")
+	var result struct{ Items []plugin }
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || len(result.Items) != 2 ||
+		result.Items[0].ID != "other" || result.Items[1].ID != "valid" || len(result.Items[1].Versions) != 1 ||
+		result.Items[1].Versions[0].Package.Version != good.Package.Version {
+		t.Fatal(w.Code, w.Body)
 	}
 }

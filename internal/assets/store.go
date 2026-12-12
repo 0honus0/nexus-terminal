@@ -358,7 +358,7 @@ func verifyPackage(dir *os.Root, want catalog.Manifest) error {
 	if got.Native() && !regularEntry(dir, got.Nexus.Entry.Backend) {
 		return errPackage
 	}
-	if got.Nexus.Entry.Frontend != "" && !regularEntry(dir, entryPath(got)) {
+	if got.Nexus.Entry.Frontend != "" && !regularEntry(dir, browserPath(entryPath(got))) {
 		return errFrontend
 	}
 	return nil

@@ -115,6 +115,28 @@ func validPath(name string) bool {
 	return true
 }
 
+// Private directories cannot collide with an archive path or public URL.
+// Leave already compressed formats and seek-heavy media untouched.
+func browserPath(name string) string {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".js", ".mjs", ".css", ".json", ".svg", ".wasm", ".ttf", ".otf", ".pfb", ".bcmap":
+		return path.Join(path.Dir(name), ".gz", path.Base(name))
+	}
+	return name
+}
+
+type contextReader struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(p)
+}
+
 func extract(ctx context.Context, dir *os.Root, file io.Reader, manifest catalog.Manifest, digest io.Writer) error {
 	gz, err := gzip.NewReader(file)
 	if err != nil {
@@ -122,8 +144,10 @@ func extract(ctx context.Context, dir *os.Root, file io.Reader, manifest catalog
 	}
 	defer gz.Close()
 	// Include tar padding, PAX metadata and skipped files in the archive limit.
-	limited := &io.LimitedReader{R: gz, N: maxArchive + 1}
+	limited := &io.LimitedReader{R: contextReader{ctx, gz}, N: maxArchive + 1}
 	reader := tar.NewReader(limited)
+	var encoder *gzip.Writer
+	buf := make([]byte, 32<<10)
 	// Sparse entries may declare a larger logical size than their tar payload.
 	remaining := int64(maxArchive)
 	entry := entryPath(manifest)
@@ -167,18 +191,36 @@ func extract(ctx context.Context, dir *os.Root, file io.Reader, manifest catalog
 		} else if !backend && name != entry && (entry == "" || !strings.HasPrefix(name, base) || contentType(name) == "") {
 			continue
 		}
-		if err := dir.MkdirAll(filepath.FromSlash(path.Dir(name)), 0700); err != nil {
+		stored := name
+		if !backend && name != "package.json" {
+			stored = browserPath(name)
+		}
+		if err := dir.MkdirAll(filepath.FromSlash(path.Dir(stored)), 0700); err != nil {
 			return errPackage
 		}
-		out, err := dir.OpenFile(filepath.FromSlash(name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0400)
+		out, err := dir.OpenFile(filepath.FromSlash(stored), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0400)
 		if err != nil {
 			return errPackage
+		}
+		if name == entry && header.Size == 0 {
+			out.Close()
+			return errFrontend
 		}
 		var dst io.Writer = out
 		if backend {
 			dst = io.MultiWriter(out, digest)
+		} else if stored != name {
+			if encoder == nil {
+				encoder = gzip.NewWriter(out)
+			} else {
+				encoder.Reset(out)
+			}
+			dst = encoder
 		}
-		_, err = io.Copy(dst, reader)
+		_, err = io.CopyBuffer(dst, reader, buf)
+		if stored != name && err == nil {
+			err = encoder.Close()
+		}
 		if closeErr := out.Close(); err != nil || closeErr != nil {
 			return errPackage
 		}

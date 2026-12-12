@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import ranges from '../../../internal/catalog/testdata/ranges.json' with { type: 'json' };
+import { PluginManifestSchema } from '../../../src/plugin/plugin-manifest-types.js';
 import { MarketplaceInstallPlanSchema } from '../../../src/marketplace/marketplace-install-types.js';
 import {
 	MarketplaceFrontendsSchema,
@@ -27,6 +29,20 @@ const distribution = {
 	platform: { os: 'linux', arch: 'amd64', libc: 'glibc', abi: '1' },
 };
 const install = { package: manifest, source, action: 'install', enabled: true, distribution };
+
+test('市场清单的宿主和插件依赖范围与 Go 目录契约一致', () => {
+	for (const [group, cases] of Object.entries(ranges)) {
+		for (const range of cases) {
+			const peerDependencies = { 'nexus-terminal': range };
+			const nexus = { ...manifest.nexus, dependsOn: { provider: range } };
+			for (const item of [
+				{ ...manifest, peerDependencies },
+				{ ...manifest, nexus },
+			])
+				assert.equal(PluginManifestSchema.safeParse(item).success, group === 'accepted', range);
+		}
+	}
+});
 
 function accepted(step: unknown) {
 	return MarketplaceInstallPlanSchema.safeParse({ target: source, steps: [step], blockers: [] }).success;

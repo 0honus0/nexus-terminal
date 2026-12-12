@@ -174,7 +174,6 @@ export const appMessages = {
 			emptyCatalog: 'No plugins in the catalog',
 		},
 		backup: {
-			installPlugins: 'Plugins to install',
 			title: 'Backup and Restore',
 			description:
 				'Back up preferences, saved connections, credentials and workspace data. Install matching plugin versions before restoring.',
@@ -517,7 +516,6 @@ export const appMessages = {
 			emptyCatalog: '目录暂无插件',
 		},
 		backup: {
-			installPlugins: '将安装的插件',
 			title: '备份与恢复',
 			description: '备份偏好设置、连接、凭据和工作区数据。恢复前请先安装相同版本的插件。',
 			file: '选择备份文件',

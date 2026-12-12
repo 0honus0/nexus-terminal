@@ -9,6 +9,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -34,6 +37,11 @@ func manifest() catalog.Manifest {
 
 func bundle(t *testing.T, pkg catalog.Manifest, extra ...tar.Header) []byte {
 	t.Helper()
+	return bundleEntry(t, pkg, "export default {}", extra...)
+}
+
+func bundleEntry(t *testing.T, pkg catalog.Manifest, source string, extra ...tar.Header) []byte {
+	t.Helper()
 	data, err := json.Marshal(pkg)
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +56,7 @@ func bundle(t *testing.T, pkg catalog.Manifest, extra ...tar.Header) []byte {
 		"other.json": "{}", "README.md": "metadata",
 	}
 	if entry := entryPath(pkg); entry != "" {
-		files[entry] = "export default {}"
+		files[entry] = source
 	}
 	if backend := pkg.Nexus.Entry.Backend; backend != "" {
 		files[backend] = "test-library"
@@ -237,6 +245,7 @@ func TestInvalidBundlesLeaveNoFiles(t *testing.T) {
 		want error
 	}{
 		{"integrity", bundle(t, pkg), errPackage},
+		{"empty-entry", bundleEntry(t, pkg, ""), errFrontend},
 		{"archive", []byte("not a package"), errPackage},
 		{"manifest", bundle(t, other), errIdentity},
 		{"backend", bundle(t, backend), errPackage},
@@ -404,5 +413,141 @@ func TestNativeBoundary(t *testing.T) {
 		if validManifest(pkg) {
 			t.Errorf("accepted overlapping frontend %s", entry)
 		}
+	}
+}
+
+type cancelOnWrite struct {
+	http.ResponseWriter
+	cancel context.CancelFunc
+}
+
+func (w cancelOnWrite) Write(data []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(data)
+	w.cancel()
+	return n, err
+}
+
+func TestCompressedBrowserAssets(t *testing.T) {
+	store := Store{Directory: t.TempDir()}
+	if err := store.Init(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	const line = "console.log('fixture');\n"
+	source := strings.Repeat(line, 16384)
+	pkg := manifest()
+	key, err := store.Prepare(t.Context(), pkg, distribution(t, bundleEntry(t, pkg, source)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(store.Directory, key)
+	entry := entryPath(pkg)
+	if _, err := os.Stat(filepath.Join(root, entry)); !os.IsNotExist(err) {
+		t.Fatal("unexpected duplicate uncompressed file", err)
+	}
+	encoded, err := os.ReadFile(filepath.Join(root, browserPath(entry)))
+	if err != nil || len(encoded) >= len(source) {
+		t.Fatal(len(encoded), err)
+	}
+	reader, err := gzip.NewReader(bytes.NewReader(encoded))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := io.ReadAll(reader)
+	if err != nil || reader.Close() != nil || string(raw) != source {
+		t.Fatal("incorrect compressed content", err)
+	}
+	font, err := os.ReadFile(filepath.Join(root, "dist/fonts/face.woff2"))
+	if err != nil || string(font) != "font" {
+		t.Fatal("changed font", err)
+	}
+
+	item, err := store.Stage(key, pkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Activate(pkg.Name, item)
+	mux := http.NewServeMux()
+	store.Register(mux)
+	request := func(method string, status int, headers ...string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, item.URL(), nil)
+		for i := 0; i < len(headers); i += 2 {
+			r.Header.Add(headers[i], headers[i+1])
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != status || w.Header().Get("Vary") != "Accept-Encoding" {
+			t.Fatalf("%v: got %d %v", headers, w.Code, w.Header())
+		}
+		return w
+	}
+	encodedTag := ""
+	for _, tc := range []struct{ accept, encoding, body string }{
+		{"br, gzip", "gzip", string(encoded)},
+		{"*;q=0.5", "gzip", string(encoded)},
+		{"*;q=1, GZIP;Q=0", "", source},
+		{"", "", source},
+	} {
+		get := request("GET", 200, "Accept-Encoding", tc.accept)
+		head := request("HEAD", 200, "Accept-Encoding", tc.accept)
+		tag := get.Header().Get("ETag")
+		if tc.encoding == "gzip" {
+			encodedTag = tag
+		} else if tag == encodedTag {
+			t.Fatal("variants share a strong ETag")
+		}
+		for _, r := range []*httptest.ResponseRecorder{get, head} {
+			if tag == "" || r.Header().Get("ETag") != tag || r.Header().Get("Content-Encoding") != tc.encoding ||
+				r.Header().Get("Content-Length") != strconv.Itoa(len(tc.body)) || r.Header().Get("Content-Type") != contentType(entry) {
+				t.Fatalf("incorrect asset headers: %v", r.Header())
+			}
+		}
+		if head.Body.Len() != 0 || get.Body.String() != tc.body {
+			t.Fatalf("incorrect response for %q", tc.accept)
+		}
+		for _, cond := range []struct {
+			header, tag string
+			code        int
+		}{{"If-None-Match", tag, 304}, {"If-Match", `"other"`, 412}} {
+			r := request("GET", cond.code, "Accept-Encoding", tc.accept, cond.header, cond.tag)
+			if r.Body.Len() != 0 || r.Header().Get("Content-Encoding") != "" || r.Header().Get("Content-Length") != "" {
+				t.Fatal("unexpected conditional body", r.Header())
+			}
+		}
+	}
+	part := request("GET", 206, "Accept-Encoding", "gzip", "Range", "bytes=70000-70022")
+	if part.Body.String() != source[70000:70023] || part.Header().Get("Content-Encoding") != "" || part.Header().Get("Content-Range") != "bytes 70000-70022/"+strconv.Itoa(len(source)) {
+		t.Fatal("range", part.Header())
+	}
+	request("GET", 416, "Range", "bytes=999999-")
+	multi := request("GET", 206, "Range", "bytes=90000-90010,2-10")
+	_, params, err := mime.ParseMediaType(multi.Header().Get("Content-Type"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := multipart.NewReader(multi.Body, params["boundary"])
+	for _, want := range []string{source[90000:90011], source[2:11]} {
+		p, err := parts.NextPart()
+		if err != nil {
+			t.Fatal(err)
+		}
+		buf, err := io.ReadAll(p)
+		if err != nil || string(buf) != want {
+			t.Fatal("incorrect multipart range", err)
+		}
+	}
+	hidden := httptest.NewRecorder()
+	mux.ServeHTTP(hidden, httptest.NewRequest("GET", path.Dir(item.URL())+"/.gz/main.mjs", nil))
+	if hidden.Code != 404 {
+		t.Fatal("public compressed path", hidden.Code)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(cancelOnWrite{w, cancel}, httptest.NewRequestWithContext(ctx, "GET", item.URL(), nil))
+	if w.Body.Len() == 0 || w.Body.Len() >= len(source) {
+		t.Fatal("expected cancellation during streaming", w.Body.Len())
 	}
 }

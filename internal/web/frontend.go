@@ -65,7 +65,7 @@ func (f Frontend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Set("Content-Length", strconv.FormatInt(stat.Size(), 10))
 	} else {
 		h.Set("Vary", "Accept-Encoding")
-		if acceptsGzip(r.Header.Get("Accept-Encoding")) {
+		if AcceptsGzip(r.Header) {
 			h.Set("Content-Encoding", "gzip")
 			h.Set("Content-Length", strconv.FormatInt(stat.Size(), 10))
 		} else {
@@ -94,17 +94,28 @@ func (f Frontend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func acceptsGzip(value string) bool {
-	for item := range strings.SplitSeq(value, ",") {
-		name, param, has := strings.Cut(strings.TrimSpace(item), ";")
-		if !strings.EqualFold(strings.TrimSpace(name), "gzip") {
-			continue
+// AcceptsGzip reports whether a precompressed asset can be sent as gzip.
+// An explicit quality for gzip takes precedence over the wildcard.
+func AcceptsGzip(header http.Header) bool {
+	wildcard := false
+	for _, value := range header.Values("Accept-Encoding") {
+		for item := range strings.SplitSeq(value, ",") {
+			name, param, has := strings.Cut(strings.TrimSpace(item), ";")
+			name = strings.TrimSpace(name)
+			if !strings.EqualFold(name, "gzip") && name != "*" {
+				continue
+			}
+			allowed := true
+			if has {
+				key, value, _ := strings.Cut(strings.TrimSpace(param), "=")
+				q, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+				allowed = strings.EqualFold(strings.TrimSpace(key), "q") && err == nil && q > 0 && q <= 1
+			}
+			if name != "*" {
+				return allowed
+			}
+			wildcard = allowed
 		}
-		if !has {
-			return true
-		}
-		q, err := strconv.ParseFloat(strings.TrimPrefix(strings.TrimSpace(param), "q="), 64)
-		return err == nil && q > 0 && q <= 1
 	}
-	return false
+	return wildcard
 }

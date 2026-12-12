@@ -10,11 +10,20 @@ const PluginEntrySchema = z
 	})
 	.refine(({ backend, frontend }) => backend !== undefined || frontend !== undefined, 'PLUGIN_ENTRY_REQUIRED');
 
+// 与宿主 semver 的范围长度及分组上限一致。npm 会把空分组解释为任意版本。
 const VersionRangeSchema = z
 	.string()
-	.trim()
 	.min(1)
-	.refine((range) => validRange(range) !== null);
+	.max(512)
+	.refine((range) => {
+		const groups = range.split('||');
+		return (
+			range === range.trim() &&
+			groups.length <= 32 &&
+			groups.every((group) => group.trim()) &&
+			validRange(range) !== null
+		);
+	});
 
 export const PluginPackageNameSchema = z
 	.string()

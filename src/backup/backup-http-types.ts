@@ -27,7 +27,6 @@ export const BackupFileSchema = z.strictObject({
 export const BackupImportSchema = BackupPasswordSchema.extend({ file: BackupFileSchema });
 
 export const BackupPreviewSchema = z.strictObject({
-	installs: z.array(z.strictObject({ pluginId: z.string(), version: z.string(), repository: z.string() })),
 	tables: z.array(z.strictObject({ pluginId: z.string(), table: z.string(), rows: z.int().nonnegative() })),
 });
 

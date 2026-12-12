@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { Database, Download, FileJson, Package, ShieldCheck, Upload } from '@lucide/vue';
+	import { Database, Download, FileJson, ShieldCheck, Upload } from '@lucide/vue';
 	import { useTimeoutFn } from '@vueuse/core';
 	import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
@@ -330,27 +330,14 @@
 			persistence-key="backup.preview"
 			@close-auto-focus="restorePreviewFocus"
 		>
-			<template v-if="plan">
-				<UiSection v-if="plan.preview.installs.length" :title="t('backup.installPlugins')">
-					<UiList class="backup-dialog__items">
-						<UiListItem
-							v-for="{ pluginId, version, repository } in plan.preview.installs"
-							:key="pluginId"
-							:title="pluginId"
-							:description="version + ' · ' + repository"
-							:icon="Package"
-						/>
-					</UiList>
-				</UiSection>
-				<UiList class="backup-dialog__items"
-					><UiListItem
-						v-for="entry in plan.preview.tables"
-						:key="entry.pluginId + ':' + entry.table"
-						:title="entry.table"
-						:description="t('backup.rows', { pluginId: entry.pluginId, count: entry.rows }, entry.rows)"
-						:icon="Database"
-				/></UiList>
-			</template>
+			<UiList v-if="plan" class="backup-dialog__items"
+				><UiListItem
+					v-for="entry in plan.preview.tables"
+					:key="entry.pluginId + ':' + entry.table"
+					:title="entry.table"
+					:description="t('backup.rows', { pluginId: entry.pluginId, count: entry.rows }, entry.rows)"
+					:icon="Database"
+			/></UiList>
 			<template v-if="plan" #footer>
 				<UiButton :disabled="loading === 'restore'" @click="dialog = false">{{ t('backup.cancel') }}</UiButton>
 				<UiButton tone="danger" :loading="loading === 'restore'" @click="restore">{{

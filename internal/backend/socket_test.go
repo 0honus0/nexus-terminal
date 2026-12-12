@@ -12,7 +12,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/0honus0/nexus-terminal/internal/native"
@@ -160,6 +162,92 @@ func expectSocketClose(t *testing.T, ctx context.Context, c *websocket.Conn, cod
 	if websocket.CloseStatus(err) != code {
 		t.Fatalf("expected close %d, got %v", code, err)
 	}
+}
+
+func TestSocketPollDelay(t *testing.T) {
+	for _, test := range []struct {
+		hint           int64
+		previous, want time.Duration
+	}{
+		{0, socketBusy, 2 * socketBusy},
+		{-1, socketIdle, socketIdle},
+		{1, socketIdle, socketBusy},
+		{100, socketBusy, 100 * time.Millisecond},
+		{1<<63 - 1, socketBusy, time.Second},
+		{0, time.Second, socketIdle},
+	} {
+		response := socketResponse{PollAfterMS: test.hint}
+		if got := response.pollDelay(test.previous); got != test.want {
+			t.Errorf("hint %d after %s: got %s, want %s", test.hint, test.previous, got, test.want)
+		}
+	}
+	response := socketResponse{PollAfterMS: 1000, Frames: []socketFrame{{}}}
+	if response.pollDelay(socketIdle) != socketBusy {
+		t.Fatal("a batch with frames must keep output flowing")
+	}
+}
+
+func TestPluginSocketIdlePollWakeup(t *testing.T) {
+	var f socketFixture
+	var polls atomic.Int64
+	f.startWith(t, func(method string, data []byte) ([]byte, error) {
+		var req socketRequest
+		if method != "ws.handle" || json.Unmarshal(data, &req) != nil {
+			return nil, errors.New("unexpected request")
+		}
+		if req.Event == "poll" {
+			polls.Add(1)
+		}
+		return []byte(`{"pollAfterMs":1000}`), nil
+	})
+
+	// Only the socket loop runs on the virtual clock. The native fixture
+	// returns no frames, so it needs no network connection.
+	synctest.Test(t, func(t *testing.T) {
+		p := pluginSocket{inst: f.service.instance(socketTestID), incoming: make(chan socketFrame), processed: make(chan struct{})}
+		// The library's call WaitGroup belongs to the same test clock.
+		defer p.inst.Close()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		stopped := make(chan websocket.StatusCode, 1)
+		go func() { stopped <- p.exchange(ctx) }()
+		check := func(want int64) {
+			t.Helper()
+			synctest.Wait()
+			if got := polls.Load(); got != want {
+				t.Fatalf("got %d polls, want %d", got, want)
+			}
+		}
+		check(0)
+		time.Sleep(socketBusy)
+		check(1)
+		time.Sleep(time.Second - time.Millisecond)
+		check(1)
+		time.Sleep(time.Millisecond)
+		check(2)
+		wake := func(binary bool) {
+			p.incoming <- socketFrame{Data: []byte("wake"), Binary: binary}
+			<-p.processed
+		}
+		wake(false)
+		time.Sleep(socketBusy)
+		check(3)
+		wake(true)
+		time.Sleep(socketBusy / 2)
+		wake(true) // A burst must not postpone the already scheduled poll.
+		time.Sleep(socketBusy / 2)
+		check(4)
+		cancel()
+		check(4)
+		select {
+		case code := <-stopped:
+			if code != websocket.StatusGoingAway {
+				t.Fatalf("closed with %d", code)
+			}
+		default:
+			t.Fatal("cancel did not interrupt the idle wait")
+		}
+	})
 }
 
 func TestPluginSocketTransport(t *testing.T) {

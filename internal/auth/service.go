@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -130,7 +131,11 @@ type owner struct {
 }
 
 func passwordHash(password string, salt []byte) ([]byte, error) {
-	return scrypt.Key([]byte(password), salt, 1<<17, 8, 1, 32)
+	key, err := scrypt.Key([]byte(password), salt, 1<<17, 8, 1, 32)
+	// 空闲宿主可能长时间不再触发 GC。在下一次口令计算开始前归还
+	// 128 MiB 临时内存，避免连续登录或修改密码时同时驻留两份。
+	debug.FreeOSMemory()
+	return key, err
 }
 
 func (s *Service) password(w http.ResponseWriter, r *http.Request) {

@@ -18,10 +18,11 @@ import (
 const (
 	// The desktop protocol permits 2 MiB messages. Base64 plus the envelope
 	// must fit in one 4 MiB native call.
-	socketReadLimit                      = 2 << 20
-	socketBusy                           = 4 * time.Millisecond
-	socketIdle                           = 64 * time.Millisecond
-	socketExpired   websocket.StatusCode = 4001
+	socketReadLimit                         = 2 << 20
+	socketBusy                              = 4 * time.Millisecond
+	socketIdle                              = 64 * time.Millisecond
+	socketMaxPollDelay                      = time.Second
+	socketExpired      websocket.StatusCode = 4001
 )
 
 type socketFrame struct {
@@ -41,8 +42,22 @@ type socketRequest struct {
 }
 
 type socketResponse struct {
-	Frames []socketFrame        `json:"frames"`
-	Close  websocket.StatusCode `json:"close"`
+	Frames      []socketFrame        `json:"frames"`
+	Close       websocket.StatusCode `json:"close"`
+	PollAfterMS int64                `json:"pollAfterMs,omitempty"`
+}
+
+// Only an empty poll may defer the next poll. Bound the hint before
+// converting milliseconds to a duration to avoid integer overflow.
+func (out socketResponse) pollDelay(previous time.Duration) time.Duration {
+	if len(out.Frames) != 0 {
+		return socketBusy
+	}
+	if out.PollAfterMS > 0 {
+		ms := min(out.PollAfterMS, socketMaxPollDelay.Milliseconds())
+		return max(socketBusy, time.Duration(ms)*time.Millisecond)
+	}
+	return min(socketIdle, previous*2)
 }
 
 // One socket remains bound to one plugin instance, including its close event.
@@ -273,11 +288,7 @@ func (p *pluginSocket) exchange(ctx context.Context) websocket.StatusCode {
 			return out.Close
 		}
 		if req.Event == "poll" {
-			if len(out.Frames) == 0 {
-				delay = min(socketIdle, delay*2)
-			} else {
-				delay = socketBusy
-			}
+			delay = out.pollDelay(delay)
 			timer.Reset(delay)
 		} else if delay > socketBusy {
 			// Wake an idle channel on input. Never keep deferring a pending

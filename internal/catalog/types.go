@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/url"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf16"
 
@@ -162,9 +164,51 @@ func validLabel(label string) bool {
 	return label == strings.TrimSpace(label) && len(utf16.Encode([]rune(label))) <= 128
 }
 
+// Masterminds 和浏览器的 npm semver 语法不同。约束交给库解析，
+// 目录入口额外排除 npm 不接受的比较符、混合连字符范围和宽松版本号。
 func validRange(constraint string) bool {
-	_, err := semver.NewConstraint(constraint)
-	return constraint != "" && constraint == strings.TrimSpace(constraint) && err == nil
+	if constraint == "" || constraint != strings.TrimSpace(constraint) ||
+		strings.ContainsAny(constraint, "!,") || strings.Contains(constraint, "=>") || strings.Contains(constraint, "=<") {
+		return false
+	}
+	if _, err := semver.NewConstraint(constraint); err != nil {
+		return false
+	}
+	for group := range strings.SplitSeq(constraint, "||") {
+		terms := strings.Fields(group)
+		if slices.Contains(terms, "-") && (len(terms) != 3 || terms[1] != "-") {
+			return false
+		}
+		for _, term := range terms {
+			value := strings.TrimPrefix(strings.TrimLeft(term, "<>=~^"), "v")
+			if term != "-" && value != "" && !validRangeVersion(value) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func validRangeVersion(value string) bool {
+	if suffix := strings.IndexAny(value, "-+"); suffix >= 0 {
+		if !validVersion(value) {
+			return false
+		}
+		value = value[:suffix]
+	}
+	// 部分版本允许末尾通配符。npm 展开范围时还要为上界保留一次递增。
+	wildcard := false
+	for part := range strings.SplitSeq(value, ".") {
+		if part == "*" || part == "x" || part == "X" {
+			wildcard = true
+			continue
+		}
+		n, err := strconv.ParseUint(part, 10, 53)
+		if wildcard || err != nil || n == 1<<53-1 || len(part) > 1 && part[0] == '0' {
+			return false
+		}
+	}
+	return true
 }
 
 func (m Manifest) Validate() error {

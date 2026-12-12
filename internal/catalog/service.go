@@ -345,6 +345,10 @@ func (s *Service) snapshot(ctx context.Context) (snapshot, error) {
 		}
 		for _, p := range items {
 			for _, v := range p.Versions {
+				// 缓存中的不兼容清单不能阻断其他版本或仓库的展示和解析。
+				if v.Package.Validate() != nil {
+					continue
+				}
 				v.RepositoryID = repo.ID
 				out.plugins[p.ID] = append(out.plugins[p.ID], v)
 			}

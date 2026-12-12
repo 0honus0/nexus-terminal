@@ -38,9 +38,8 @@ func TestBackupLifecycle(t *testing.T) {
 		t.Fatalf("incorrect error: %s", problem.Code)
 	}
 	var plan struct {
-		Token    string
-		Installs []any
-		Tables   []struct {
+		Token  string
+		Tables []struct {
 			PluginID string
 			Table    string
 			Rows     int
@@ -48,7 +47,7 @@ func TestBackupLifecycle(t *testing.T) {
 	}
 	input := importRequest{password, file}
 	call(t, mux, "POST", backupPath+"/preview", input, 200, &plan)
-	if uuid.Validate(plan.Token) != nil || plan.Installs == nil || len(plan.Installs) != 0 ||
+	if uuid.Validate(plan.Token) != nil ||
 		len(plan.Tables) != 1 || plan.Tables[0].PluginID != settingsID || plan.Tables[0].Table != "preferences" || plan.Tables[0].Rows != 1 {
 		t.Fatalf("invalid preview: %+v", plan)
 	}

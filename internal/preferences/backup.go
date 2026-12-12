@@ -218,7 +218,7 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 		tables = append(tables, map[string]any{"pluginId": e.PluginID, "table": e.Table.Table, "rows": len(e.Rows)})
 	}
 	web.JSON(w, map[string]any{
-		"token": plan.token, "installs": []any{},
+		"token":  plan.token,
 		"tables": tables,
 	})
 }

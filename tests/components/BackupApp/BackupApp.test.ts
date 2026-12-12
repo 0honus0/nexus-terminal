@@ -127,7 +127,7 @@ it('rechecks an uncertain restore while an older status read is in flight', asyn
 	const previous = Promise.withResolvers<Job | null>();
 	const restore = vi.fn().mockRejectedValue(new TypeError('connection interrupted after submission'));
 	const { wrapper, status } = render(previous.promise, false, {
-		preview: async () => ({ token: job.id, tables: [], installs: [] }),
+		preview: async () => ({ token: job.id, tables: [] }),
 
 		restore,
 	});
@@ -159,7 +159,7 @@ it('rechecks an uncertain restore while an older status read is in flight', asyn
 });
 
 it('previews a valid archive larger than the default JSON request limit', async () => {
-	const preview = vi.fn<BackupApi['preview']>().mockResolvedValue({ token: job.id, tables: [], installs: [] });
+	const preview = vi.fn<BackupApi['preview']>().mockResolvedValue({ token: job.id, tables: [] });
 	const { wrapper, report } = render(null, false, { preview, restore: vi.fn() });
 	try {
 		const payload = 'A'.repeat(3 * 1024 * 1024);
