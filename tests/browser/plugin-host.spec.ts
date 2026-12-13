@@ -16,6 +16,10 @@ import fixtureManifest from '../fixtures/plugins/test/package.json' with { type:
 import { testPluginEntry } from './frontend-fixture.js';
 import { expect, test } from './plugin-host-fixture.js';
 
+// 设置窗口和内部滚动区使用同一个本地化名称；窗口操作只匹配外层。
+const settingsWindow = (page: Page, includeHidden = false) =>
+	page.getByRole('region', { name: 'Settings', exact: true, includeHidden }).and(page.locator('[data-window-id]'));
+
 const desktopEntry = (url: URL) => /^\/assets\/AppDesktop-[\w-]+\.js$/u.test(url.pathname);
 
 for (const entryFails of [false, true]) {
@@ -278,7 +282,7 @@ test('窗口按钮的全局提示响应悬停和键盘，并随操作关闭', as
 	await page.clock.install();
 	await page.goto('/');
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
-	const settings = page.getByRole('region', { name: 'Settings', exact: true });
+	const settings = settingsWindow(page);
 	const maximize = settings.getByRole('button', { name: 'Maximize', exact: true });
 	const tooltip = page.getByRole('tooltip', { name: 'Maximize', exact: true });
 	await expect(maximize).not.toHaveAttribute('title');
@@ -778,12 +782,14 @@ test('联动更新先预览版本变更，确认后提交目标和计划摘要�
 	const retry = preview.getByRole('button', { name: 'Retry installation', exact: true });
 	const confirm = preview.getByRole('button', { name: 'Update to 2.1.0', exact: true });
 	const body = preview.getByRole('region', { name: 'Resolve dependencies', exact: true });
-	const blocker = body.getByRole('listitem').filter({ hasText: 'The dependency version does not match.' });
+	await expect(body.getByRole('alert')).toContainText('Dependency version mismatch');
+	const blocker = body.getByRole('listitem').filter({ hasText: '@example/transport' });
 	await expect(blocker).toContainText('@example/transport');
 	await expect(blocker).toContainText('Required version');
 	await expect(blocker).toContainText('^2.0.0');
 	await expect(blocker).toContainText('Actual version');
 	await expect(blocker).toContainText('1.2.3');
+	await blocker.getByText('Dependency path', { exact: true }).click();
 	await expect(blocker).toContainText('@example/consumer');
 	await expect(retry).toBeEnabled();
 	expect(submissions).toHaveLength(0);
@@ -1098,7 +1104,7 @@ test('首份插件清单超时后仍可打开内置应用', async ({ page, host:
 	await page.clock.fastForward(15_000);
 	await expect(loading).toHaveCount(0);
 	await desktop.getByRole('button', { name: 'Settings', exact: true }).click();
-	await expect(page.getByRole('region', { name: 'Settings', exact: true })).toBeVisible();
+	await expect(settingsWindow(page)).toBeVisible();
 });
 
 test('桌面空闲及指向入口时预加载窗口，点击复用并记录使用顺序', async ({ page, host: _host }) => {
@@ -1861,7 +1867,8 @@ test('全局标题栏高度同时调整系统窗口与插件标签栏', async ({
 	await expect(pluginBar.locator('.window-tabs')).toBeVisible();
 	await expect(pluginBar).toHaveCSS('height', '44px');
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
-	const settings = page.getByRole('region', { name: 'Settings', exact: true });
+	const settings = settingsWindow(page);
+	await settings.getByRole('button', { name: 'Windows & controls', exact: true }).click();
 	const control = settings.getByRole('combobox', { name: 'Window title bar height' });
 	const settingsBar = settings.locator('.application-window__titlebar');
 	for (const [label, height] of [
@@ -1875,6 +1882,7 @@ test('全局标题栏高度同时调整系统窗口与插件标签栏', async ({
 	}
 	await page.reload();
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await settings.getByRole('button', { name: 'Windows & controls', exact: true }).click();
 	await expect(control).toContainText('Comfortable');
 	await expect(settingsBar).toHaveCSS('height', '52px');
 
@@ -1895,10 +1903,8 @@ test('弹窗标题栏高度独立保存并在宽屏和手机布局生效', async
 	await page.goto('/');
 	const settingsTile = page.getByRole('button', { name: 'Settings', exact: true });
 	await settingsTile.click();
-	const settings = page.getByRole('region', { name: 'Settings', exact: true });
-	const windowBar = page
-		.getByRole('region', { name: 'Settings', exact: true, includeHidden: true })
-		.locator('.application-window__titlebar');
+	const settings = settingsWindow(page);
+	const windowBar = settingsWindow(page, true).locator('.application-window__titlebar');
 	const dialogSize = settings.getByRole('combobox', { name: 'Dialog title bar height' });
 	const changePassword = settings.getByRole('button', { name: 'Change password', exact: true });
 	const dialog = page.getByRole('dialog', { name: 'Change password', exact: true });
@@ -1907,8 +1913,10 @@ test('弹窗标题栏高度独立保存并在宽屏和手机布局生效', async
 		['Compact', '52px'],
 		['Comfortable', '76px'],
 	] as const) {
+		await settings.getByRole('button', { name: 'Windows & controls', exact: true }).click();
 		await dialogSize.click();
 		await page.getByRole('option', { name: size, exact: true }).click();
+		await settings.getByRole('button', { name: 'Account', exact: true }).click();
 		await changePassword.click();
 		await expect(dialogBar).toHaveCSS('height', height);
 		await expect(windowBar).toHaveCSS('height', '44px');
@@ -1917,8 +1925,10 @@ test('弹窗标题栏高度独立保存并在宽屏和手机布局生效', async
 	}
 	await page.reload();
 	await settingsTile.click();
+	await settings.getByRole('button', { name: 'Windows & controls', exact: true }).click();
 	await expect(dialogSize).toContainText('Comfortable');
 	await page.setViewportSize({ width: 320, height: 800 });
+	await settings.getByRole('button', { name: 'Account', exact: true }).click();
 	await changePassword.click();
 	await expect(dialogBar).toHaveCSS('height', '54px');
 	await expect(windowBar).toHaveCSS('height', '48px');
@@ -1977,10 +1987,11 @@ test('恢复归档桌面的分页、跨页移动和内置窗口布局', async ({
 		'true',
 	);
 	await marketplace.getByRole('button', { name: 'Close application' }).click();
-	const window = page.getByRole('region', { name: 'Settings', exact: true });
+	const window = settingsWindow(page);
 	await desktop.getByRole('button', { name: 'Settings', exact: true }).click();
 	await expect(window.locator('[data-theme-option]')).toHaveCount(3);
 	await expect(window.locator('.app-page-heading p, .ui-section__heading p')).toHaveCount(0);
+	await window.getByRole('button', { name: 'Windows & controls', exact: true }).click();
 	const slider = window.getByRole('slider', { name: 'Animation speed' });
 	await slider.press('ArrowRight');
 	await expect(slider).toHaveAttribute('aria-valuenow', '1.3');
@@ -2127,7 +2138,7 @@ test('窗口最大化和还原遵循动画设置，布局直接更新到目标�
 	await page.setViewportSize({ width: 1440, height: 1000 });
 	await page.goto('/');
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
-	const settings = page.getByRole('region', { name: 'Settings', exact: true });
+	const settings = settingsWindow(page);
 	const initial = await settings.evaluate((element: HTMLElement) => ({
 		width: element.offsetWidth,
 		height: element.offsetHeight,
@@ -2168,6 +2179,7 @@ test('窗口最大化和还原遵循动画设置，布局直接更新到目标�
 	await dragFrom(page, settings.getByRole('button', { name: 'Resize Settings', exact: true }), 16, 0);
 	await expect.poll(() => settings.evaluate((frame: HTMLElement) => frame.offsetWidth)).toBe(initial.width + 16);
 
+	await settings.getByRole('button', { name: 'Windows & controls', exact: true }).click();
 	await settings.getByRole('switch', { name: 'Motion effects' }).click();
 	await expect(page.locator('html')).toHaveAttribute('data-ui-motion', 'reduced');
 	expect(await changeMode('Maximize')).toEqual({ moving: false, size: full });
@@ -2233,15 +2245,15 @@ for (const input of ['键盘', '指针'] as const) {
 		await page.addInitScript(() => {
 			localStorage.setItem(
 				'nexus.windows.bounds',
-				JSON.stringify({ wide: { 'builtin:settings': { x: 1050, y: 620, width: 360, height: 250 } } }),
+				JSON.stringify({ wide: { 'builtin:settings': { x: 1010, y: 620, width: 400, height: 250 } } }),
 			);
 		});
 		await page.goto('/');
 		await page.getByRole('button', { name: 'Settings', exact: true }).click();
-		const settings = page.getByRole('region', { name: 'Settings', exact: true });
+		const settings = settingsWindow(page);
 		const resize = settings.getByRole('button', { name: 'Resize Settings', exact: true });
 		await expect(settings).toBeVisible();
-		expect(await settings.boundingBox()).toEqual({ x: 1050, y: 620, width: 360, height: 250 });
+		expect(await settings.boundingBox()).toEqual({ x: 1010, y: 620, width: 400, height: 250 });
 		if (input === '键盘') {
 			await resize.press('Shift+ArrowRight');
 			await resize.press('Shift+ArrowDown');
@@ -2249,7 +2261,7 @@ for (const input of ['键盘', '指针'] as const) {
 			const grip = (await resize.boundingBox())!;
 			await dragFrom(page, resize, 1439 - grip.x - grip.width / 2, 899 - grip.y - grip.height / 2);
 		}
-		expect(await settings.boundingBox()).toEqual({ x: 1050, y: 620, width: 390, height: 280 });
+		expect(await settings.boundingBox()).toEqual({ x: 1010, y: 620, width: 430, height: 280 });
 	});
 }
 
@@ -2346,7 +2358,8 @@ test.describe('窄屏触屏历史导航', () => {
 	test('手动关闭选择框和应用后浏览器可以直接离开桌面', async ({ page }) => {
 		const baseState = await page.evaluate(() => history.state);
 		await page.getByRole('button', { name: 'Settings', exact: true }).tap();
-		const settings = page.getByRole('region', { name: 'Settings', exact: true });
+		const settings = settingsWindow(page);
+		await settings.getByRole('button', { name: 'Windows & controls', exact: true }).tap();
 		const select = settings.getByRole('combobox', { name: 'Escape key action' });
 		const option = page.getByRole('option', { name: 'Close app' });
 		await select.tap();
@@ -2370,7 +2383,7 @@ test.describe('窄屏触屏历史导航', () => {
 	test('转到宽屏时保留应用窗口并清理窄屏历史', async ({ page }) => {
 		const baseState = await page.evaluate(() => history.state);
 		await page.getByRole('button', { name: 'Settings', exact: true }).tap();
-		const settings = page.getByRole('region', { name: 'Settings', exact: true });
+		const settings = settingsWindow(page);
 		await expect(settings).toBeVisible();
 		await page.setViewportSize({ width: 1024, height: 844 });
 		await expect.poll(() => page.evaluate(() => history.state)).toEqual(baseState);
@@ -2382,7 +2395,7 @@ test.describe('窄屏触屏历史导航', () => {
 	test('重新加载窗口后的桌面可以直接返回上一页', async ({ page }) => {
 		const tile = page.getByRole('button', { name: 'Settings', exact: true });
 		await tile.tap();
-		await expect(page.getByRole('region', { name: 'Settings', exact: true })).toBeVisible();
+		await expect(settingsWindow(page)).toBeVisible();
 		await page.reload();
 		await expect(tile).toBeVisible();
 		await expect.poll(() => page.evaluate(() => history.state)).toBeNull();
@@ -2438,7 +2451,7 @@ test('桌面卡片在编辑模式可以拖动并使用唯一的角落手柄缩�
 	const tile = desktop.locator('[data-tile="builtin:settings"]');
 	const move = tile.getByRole('button', { name: 'Move Settings', exact: true });
 	const resize = tile.locator('.desktop-tile__resize');
-	const settings = page.getByRole('region', { name: 'Settings', exact: true });
+	const settings = settingsWindow(page);
 
 	const reveal = () => desktop.locator('.dock-reveal').evaluate((button: HTMLElement) => button.click());
 
@@ -2589,7 +2602,7 @@ test('窗口缩放动画期间选择框弹层保持触发器的布局宽度', as
 	});
 	await page.goto('/?host-controls');
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
-	const settings = page.getByRole('region', { name: 'Settings', exact: true, includeHidden: true });
+	const settings = settingsWindow(page, true);
 	const language = page.getByRole('combobox', { name: 'Language', includeHidden: true });
 	const options = page.getByRole('listbox');
 	await settings.evaluate((element) => {
@@ -2611,7 +2624,7 @@ test('窗口缩放动画期间选择框弹层保持触发器的布局宽度', as
 	});
 	await expect(options).toHaveCSS('min-width', `${width}px`);
 	await language.evaluate((element) => {
-		element.closest<HTMLElement>('[data-ui="form-row"]')!.style.gridTemplateColumns = 'minmax(0, 1fr) 180px';
+		element.closest<HTMLElement>('.settings-language')!.style.inlineSize = '180px';
 	});
 	await expect.poll(() => language.evaluate((element: HTMLElement) => element.offsetWidth)).toBe(180);
 	await expect(options).toHaveCSS('min-width', '180px');
@@ -2627,9 +2640,10 @@ test('系统减少动态效果时保留动画偏好，速度控件在动画可�
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await page.goto('/');
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
-	const settings = page.getByRole('region', { name: 'Settings', exact: true });
+	const settings = settingsWindow(page);
+	await settings.getByRole('button', { name: 'Windows & controls', exact: true }).click();
 	const slider = settings.getByRole('slider', { name: 'Animation speed' });
-	await expect(settings.getByRole('heading', { name: 'Animation', exact: true })).toBeVisible();
+	await expect(settings.getByRole('heading', { name: 'Windows & controls', exact: true })).toBeVisible();
 	await expect(settings.getByRole('switch', { name: 'Motion effects' })).toBeChecked();
 	await expect(slider).toHaveAttribute('data-disabled', '');
 	await expect(settings.getByText('Your system is set to reduce motion.')).toBeVisible();
@@ -2641,7 +2655,7 @@ test('系统减少动态效果时保留动画偏好，速度控件在动画可�
 test('桌面卡片保留圆角键盘焦点，鼠标收起和关闭窗口不留下焦点圈', async ({ page, host: _host }) => {
 	await page.goto('/');
 	const launcher = page.locator('[data-tile="builtin:settings"]').getByRole('button', { name: 'Settings' });
-	const settings = page.getByRole('region', { name: 'Settings', exact: true });
+	const settings = settingsWindow(page);
 
 	await expect(launcher).toHaveCSS('border-radius', '21px');
 	await launcher.click();
@@ -3345,7 +3359,7 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 	expect(versionBounds.y).toBeGreaterThan(type.y + type.height);
 	await version.click();
 	await page.getByRole('option', { name: '1.1.0 · Second source' }).click();
-	const dependenciesButton = details.getByRole('button', { name: '依赖详情', exact: true });
+	const dependenciesButton = details.getByRole('button', { name: '查看依赖', exact: true });
 	await dependenciesButton.click();
 	const dependencies = page.getByRole('dialog', { name: '依赖详情', exact: true });
 	await expect(dependencies.getByText(manifest.version, { exact: true })).toBeVisible();
@@ -3397,8 +3411,11 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 	const thirdRepository = repositoriesSection.getByRole('listitem').filter({ hasText: 'Third source' });
 	await expect(thirdRepository).toBeVisible();
 	await expect(repositoryURL).toHaveValue('');
-	await expect(thirdRepository.getByText('https://three.example/catalog.json', { exact: true })).toBeVisible();
-	await expect(thirdRepository.getByRole('button')).toHaveCount(3);
+	const address = thirdRepository.getByRole('group', { name: 'https://three.example/catalog.json', exact: true });
+	await expect(address).toBeVisible();
+	await expect(address).toHaveText('three.example/catalog.json');
+	await expect(thirdRepository.getByRole('button')).toHaveCount(2);
+	const more = thirdRepository.getByRole('button', { name: 'Third source 的更多操作', exact: true });
 	const releaseRefresh = Promise.withResolvers<void>();
 	await page.route('**/api/plugins/*/repositories/*/refresh', async (route) => {
 		await releaseRefresh.promise;
@@ -3408,15 +3425,16 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 	try {
 		await refreshButton.click();
 		await expect(refreshButton).toHaveAttribute('aria-busy', 'true');
-		for (const name of ['编辑 Third source', '移除 Third source']) {
-			const sibling = thirdRepository.getByRole('button', { name });
-			await expect(sibling).toBeDisabled();
-		}
+		await expect(more).toBeDisabled();
 	} finally {
 		releaseRefresh.resolve();
 	}
 	await expect(refreshButton).toBeEnabled();
-	await thirdRepository.getByRole('button', { name: '编辑 Third source' }).click();
+	await more.click();
+	const menu = page.getByRole('menu');
+	await expect(menu.getByRole('menuitem', { name: '复制仓库地址', exact: true })).toBeEnabled();
+	await expect(menu.getByRole('menuitem', { name: '移除仓库', exact: true })).toBeEnabled();
+	await menu.getByRole('menuitem', { name: '编辑仓库', exact: true }).click();
 	await expect(page.getByRole('dialog', { name: '编辑仓库' })).toBeVisible();
 });
 
@@ -3739,6 +3757,7 @@ test('账户卡片与改密弹窗在宽窄屏对齐，确认密码后提交', as
 	await page.setViewportSize({ width: 1440, height: 1000 });
 	await page.goto('/');
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await settingsWindow(page).getByRole('button', { name: 'Account', exact: true }).click();
 	const account = page.getByRole('region', { name: 'Account', exact: true });
 	const opener = account.getByRole('button', { name: 'Change password', exact: true });
 	const dialog = page.getByRole('dialog', { name: 'Change password', exact: true });
@@ -3756,22 +3775,21 @@ test('账户卡片与改密弹窗在宽窄屏对齐，确认密码后提交', as
 		await expect
 			.poll(() =>
 				account.evaluate((element) => {
-					const title = element.querySelector('h2')!.getBoundingClientRect();
+					const identity = element.querySelector('.account-identity')!.getBoundingClientRect();
+					const avatar = element.querySelector('.account-avatar')!.getBoundingClientRect();
 					const username = element.querySelector('.account-username')!.getBoundingClientRect();
-					const select = element
-						.closest('.settings-app')!
-						.querySelector('.settings-compact-control [data-ui="select"]')!
-						.getBoundingClientRect();
-					const actions = [...element.querySelectorAll('button')].map((button) =>
+					const [edit, logout] = [...element.querySelectorAll('.account-actions button')].map((button) =>
 						button.getBoundingClientRect(),
 					);
 					return (
-						username.left > title.right &&
-						Math.abs(username.left - select.left) < 1 &&
-						Math.abs(username.right - select.right) < 1 &&
-						Math.abs(title.top + title.height / 2 - username.top - username.height / 2) < 1 &&
-						Math.abs(actions[0]!.width - actions[1]!.width) < 1 &&
-						Math.abs(actions[0]!.top - actions[1]!.top) < 1
+						avatar.right < username.left &&
+						Math.abs(avatar.left + username.right - identity.left - identity.right) < 2 &&
+						Math.abs(avatar.top + avatar.bottom - username.top - username.bottom) < 2 &&
+						identity.right < edit!.left &&
+						Math.abs(identity.top + identity.bottom - edit!.top - logout!.bottom) < 2 &&
+						Math.abs(edit!.width - logout!.width) < 1 &&
+						Math.abs(edit!.left - logout!.left) < 1 &&
+						edit!.bottom <= logout!.top
 					);
 				}),
 			)
@@ -4005,11 +4023,15 @@ test('已安装卡片按清单区分应用与扩展，启用意图独立于运�
 		await expect(disable).toBeVisible();
 		await expect(disable.getByText(/active or suspended sessions/)).toBeVisible();
 		await expect(disable).toHaveCSS('width', '680px');
-		await expect(disable).toHaveCSS('height', '560px');
+		const disableBefore = (await disable.boundingBox())!;
+		expect(disableBefore.height).toBeLessThan(560);
 		await expectMarketplaceOperationLayout(disable, 2);
 		const disableImpact = disable.getByRole('region', { name: 'Affected plugins' });
+		await expect(disableImpact.locator('.impact-viewport')).toHaveCSS('height', '88px');
 		const impactBefore = (await disableImpact.boundingBox())!;
+		const disableFooter = disable.locator('footer');
 		let enlargedImpact: Awaited<ReturnType<typeof disableImpact.boundingBox>>;
+		let enlargedFooter: Awaited<ReturnType<typeof disableFooter.boundingBox>>;
 		try {
 			const confirmDisable = disable.getByRole('button', { name: 'Confirm', exact: true });
 			await expect(confirmDisable).toBeDisabled();
@@ -4017,14 +4039,19 @@ test('已安装卡片按清单区分应用与扩展，启用意图独立于运�
 			await expect(disable.getByRole('button', { name: 'Cancel', exact: true })).toBeEnabled();
 			await expect.poll(() => impactReads).toBe(1);
 			await disable.getByRole('button', { name: 'Resize Disable plugin?', exact: true }).press('Shift+ArrowDown');
-			await expect(disable).toHaveCSS('height', '608px');
+			await expect
+				.poll(async () => (await disable.boundingBox())?.height)
+				.toBeCloseTo(disableBefore.height + 48, 0);
+			// 放大弹窗不扩展两行的固定影响区，读取完成后也不应挤动页脚。
 			enlargedImpact = await disableImpact.boundingBox();
-			expect(enlargedImpact?.height).toBeCloseTo(impactBefore.height + 48, 0);
+			enlargedFooter = await disableFooter.boundingBox();
+			expect(enlargedImpact?.height).toBeCloseTo(impactBefore.height, 0);
 		} finally {
 			releaseImpact.resolve();
 		}
 		await expect(disableImpact.getByRole('listitem')).toHaveText(['@example/support']);
 		expect(await disableImpact.boundingBox()).toEqual(enlargedImpact);
+		expect(await disableFooter.boundingBox()).toEqual(enlargedFooter);
 		await disable.getByRole('button', { name: 'Cancel', exact: true }).click();
 		await expect(disable).toHaveCount(0);
 		await expect(enable).toBeFocused();
@@ -4168,7 +4195,8 @@ test('卸载预览保持弹窗和页脚位置，取消后恢复键盘焦点', as
 
 	await expect(trigger).toBeVisible();
 	const centered = (await manage.boundingBox())!;
-	expect(centered).toMatchObject({ width: 680, height: 560 });
+	expect(centered.width).toBe(680);
+	expect(centered.height).toBeLessThan(560);
 	await dragDialog(page, manage, -60, 30);
 	const initial = await rects(manage);
 	expect(initial[0]).toEqual({ ...centered, x: centered.x - 60, y: centered.y + 30 });
@@ -4183,6 +4211,7 @@ test('卸载预览保持弹窗和页脚位置，取消后恢复键盘焦点', as
 		await expect(confirm).toBeDisabled();
 		await expect(clear).toBeEnabled();
 		await expect(clear).toBeChecked();
+		await expect(impact.locator('.impact-viewport')).toHaveCSS('height', '88px');
 		pendingImpact = await impact.boundingBox();
 		pendingClear = await clear.boundingBox();
 		await expect(cancel).not.toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');

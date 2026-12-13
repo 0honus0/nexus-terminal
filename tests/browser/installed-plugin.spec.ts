@@ -219,11 +219,11 @@ test('Chrome 应用标题栏颜色即时更新，重新打开后保留并支持�
 		await page.getByLabel('Password', { exact: true }).fill('color-test-password');
 		await page.getByRole('button', { name: 'Create account', exact: true }).click();
 		const settingsButton = page.getByRole('button', { name: 'Settings', exact: true });
-		const settings = page.getByRole('region', { name: 'Settings', exact: true });
-		const general = settings
-			.locator('section')
-			.filter({ has: page.getByRole('heading', { name: 'General', exact: true }) });
-		const color = general.getByLabel('Chrome app title bar color');
+		const settings = page
+			.getByRole('region', { name: 'Settings', exact: true })
+			.and(page.locator('[data-window-id]'));
+		const appearance = settings.getByRole('region', { name: 'Interface', exact: true });
+		const color = appearance.getByLabel('Browser theme color', { exact: true });
 		await settingsButton.click();
 		const saved = page.waitForResponse(
 			(response) => response.url().endsWith(settingsBase) && response.request().method() === 'PATCH',
@@ -236,7 +236,7 @@ test('Chrome 应用标题栏颜色即时更新，重新打开后保留并支持�
 		await page.setViewportSize({ width: 320, height: 800 });
 		await settingsButton.click();
 		await expect(color).toHaveValue('#345d8a');
-		const resetButton = general.getByRole('button', { name: 'Reset to default', exact: true });
+		const resetButton = appearance.getByRole('button', { name: 'Reset to default', exact: true });
 		const [colorBox, resetBox] = await Promise.all([color.boundingBox(), resetButton.boundingBox()]);
 		expect(await color.evaluate((input) => input.clientWidth)).toBeGreaterThanOrEqual(20);
 		expect(resetBox!.x).toBeGreaterThan(colorBox!.x + colorBox!.width);
@@ -376,7 +376,9 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 		await widget.getByRole('button', { name: 'Increment' }).click();
 		await expect(widget.getByText('Count: 1')).toBeVisible();
 		await page.getByRole('button', { name: 'Settings', exact: true }).click();
-		const settings = page.getByRole('region', { name: 'Settings', exact: true });
+		const settings = page
+			.getByRole('region', { name: 'Settings', exact: true })
+			.and(page.locator('[data-window-id]'));
 		const html = page.locator('html');
 		await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
 		await settings.getByRole('button', { name: 'Dark', exact: true }).click();
@@ -566,7 +568,7 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 		await page.getByRole('option', { name: 'Fixture theme' }).click();
 		await expect(html).toHaveCSS('--ui-primary', '#123456');
 		await themeSource.click();
-		await page.getByRole('option', { name: 'Built-in theme' }).click();
+		await page.getByRole('option', { name: 'Theme: Built-in', exact: true }).click();
 		await expect(html).not.toHaveCSS('--ui-primary', '#123456');
 		await themeSource.click();
 		await page.getByRole('option', { name: 'Fixture theme' }).click();
@@ -579,6 +581,7 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 		await page.emulateMedia({ colorScheme: 'light' });
 		await expect(html).toHaveAttribute('data-ui-mode', 'light');
 
+		await settings.getByRole('button', { name: 'Windows & controls', exact: true }).click();
 		await settings.getByRole('combobox', { name: 'Escape key action' }).click();
 		await page.getByRole('option', { name: 'Close app', exact: true }).click();
 		await expect
@@ -589,6 +592,7 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 			)
 			.toBe('close');
 		await expect(page.locator('[data-ui="select-content"]')).toHaveCount(0);
+		await settings.getByRole('button', { name: 'Interface', exact: true }).click();
 		const focusedControl = settings.getByRole('button', { name: 'System', exact: true });
 		await focusedControl.focus();
 		const toastStack = page.locator('[data-ui="toast-stack"]');
@@ -602,6 +606,7 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 		await page.keyboard.press('Escape');
 		await expect(settings).toHaveCount(0);
 		await page.getByRole('button', { name: 'Settings', exact: true }).click();
+		await settings.getByRole('button', { name: 'Windows & controls', exact: true }).click();
 		const motion = page.getByRole('switch', { name: 'Motion effects' });
 		const speed = page.getByRole('slider', { name: 'Animation speed' });
 		await speed.press('ArrowRight');
@@ -610,8 +615,10 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 		await motion.click();
 		await expect(page.locator('html')).toHaveAttribute('data-ui-motion', 'reduced');
 		await expect(speed).toHaveAttribute('data-disabled', '');
+		await settings.getByRole('button', { name: 'Interface', exact: true }).click();
 		await page.getByRole('combobox', { name: 'Language' }).click();
 		await page.getByRole('option', { name: '简体中文' }).click();
+		await page.getByRole('button', { name: '窗口与操作', exact: true }).click();
 		await expect(page.getByRole('switch', { name: '动态效果', exact: true })).not.toBeChecked();
 		await page.getByRole('region', { name: '设置', exact: true }).getByRole('button', { name: '关闭应用' }).click();
 		await expect(widget.getByText('计数：1')).toBeVisible();
@@ -663,6 +670,7 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 		expect((await page.request.get(firstURL)).status()).toBe(404);
 
 		await page.getByRole('button', { name: '设置', exact: true }).click();
+		await page.getByRole('button', { name: '账户', exact: true }).click();
 		await page.getByRole('button', { name: '修改密码', exact: true }).click();
 		const passwordDialog = page.getByRole('dialog', { name: '修改密码', exact: true });
 		await passwordDialog.getByLabel('当前密码', { exact: true }).fill('test-password');
@@ -806,7 +814,9 @@ test('插件市场加载真实仓库，刷新失败保留目录，编辑和移�
 		}
 
 		await expect(repositories.getByText('127.0.0.1', { exact: true })).toBeVisible();
-		await expect(repositories.getByText(source + '/catalog.json', { exact: true })).toBeVisible();
+		const address = repositories.getByRole('group', { name: source + '/catalog.json', exact: true });
+		await expect(address).toBeVisible();
+		await expect(address).toHaveText(new URL(source).host + '/catalog.json');
 		releaseOldReads.resolve();
 		await showVersion('1.0.0');
 		expect(requests).toEqual(['/catalog.json']);
