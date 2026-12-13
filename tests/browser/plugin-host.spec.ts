@@ -2176,7 +2176,19 @@ test('窗口最大化和还原遵循动画设置，布局直接更新到目标�
 			motion.pause();
 			motion.currentTime = 35;
 		});
-	await dragFrom(page, settings.getByRole('button', { name: 'Resize Settings', exact: true }), 16, 0);
+	// 缩放手柄只在右下三角命中；暂停变换时，正中心会因坐标取整落到斜边外。
+	const grip = settings.getByRole('button', { name: 'Resize Settings', exact: true });
+	const start = await grip.evaluate((element) => {
+		const box = element.getBoundingClientRect();
+		const x = Math.floor(box.left + box.width * 0.7);
+		const y = Math.floor(box.top + box.height * 0.7);
+		return { x, y, hit: document.elementFromPoint(x, y) === element };
+	});
+	expect(start.hit).toBe(true);
+	await page.mouse.move(start.x, start.y);
+	await page.mouse.down();
+	await page.mouse.move(start.x + 16, start.y, { steps: 5 });
+	await page.mouse.up();
 	await expect.poll(() => settings.evaluate((frame: HTMLElement) => frame.offsetWidth)).toBe(initial.width + 16);
 
 	await settings.getByRole('button', { name: 'Windows & controls', exact: true }).click();

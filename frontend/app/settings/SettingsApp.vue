@@ -826,6 +826,7 @@
 			flex-direction: column;
 		}
 		.settings-rows {
+			--ui-select-center-inset: 15px;
 			padding-inline: 8px;
 		}
 		.settings-row {
