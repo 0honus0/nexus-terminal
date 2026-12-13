@@ -4,8 +4,8 @@
     "noEmit": false,
     "declaration": true,
     "emitDeclarationOnly": true,
-    "rootDir": "../../src",
+    "rootDir": "../../frontend",
     "outDir": "../../dist/sdk-declarations"
   },
-  "include": ["../../src/sdk/**/*.ts", "../../src/**/*.d.ts"]
+  "include": ["../../frontend/plugin/sdk/**/*.ts", "../../frontend/**/*.d.ts"]
 }

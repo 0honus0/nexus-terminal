@@ -15,14 +15,15 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/0honus0/nexus-terminal/internal/assets"
-	"github.com/0honus0/nexus-terminal/internal/auth"
-	"github.com/0honus0/nexus-terminal/internal/backend"
-	"github.com/0honus0/nexus-terminal/internal/catalog"
-	"github.com/0honus0/nexus-terminal/internal/market"
-	"github.com/0honus0/nexus-terminal/internal/preferences"
-	"github.com/0honus0/nexus-terminal/internal/state"
-	"github.com/0honus0/nexus-terminal/internal/web"
+	"github.com/0honus0/nexus-terminal/internal/app/backup"
+	"github.com/0honus0/nexus-terminal/internal/app/marketplace"
+	"github.com/0honus0/nexus-terminal/internal/app/settings"
+	"github.com/0honus0/nexus-terminal/internal/platform/auth"
+	"github.com/0honus0/nexus-terminal/internal/platform/state"
+	"github.com/0honus0/nexus-terminal/internal/platform/web"
+	"github.com/0honus0/nexus-terminal/internal/plugin/assets"
+	"github.com/0honus0/nexus-terminal/internal/plugin/backend"
+	"github.com/0honus0/nexus-terminal/internal/plugin/catalog"
 	_ "modernc.org/sqlite"
 )
 
@@ -77,15 +78,14 @@ func (h Host) Serve(ctx context.Context, listener net.Listener) (err error) {
 
 	accounts := &auth.Service{DB: db, SecureCookies: origin.Scheme == "https"}
 	hub := &state.Hub{SessionDone: accounts.SessionDone}
-	settings := &preferences.Service{DB: db, Publish: hub.Publish}
+	prefs := &settings.Service{DB: db, Publish: hub.Publish}
 	repos := &catalog.Service{DB: db}
 	files := &assets.Store{Directory: filepath.Join(dir, "packages")}
 	backends := &backend.Service{DB: db, Directory: filepath.Join(dir, ".shadow"), Publish: hub.Publish,
 		KeyPath: filepath.Join(dir, "backend.key"), SessionDone: accounts.SessionDone, SessionID: accounts.SessionID,
 		Username: accounts.Username, PublicOrigin: h.PublicOrigin, Revoke: hub.Revoke}
-	plugins := &market.Service{DB: db, Publish: hub.Publish, Catalog: repos, Assets: files, Backends: backends}
-	settings.Market = plugins
-	settings.Backends = backends
+	plugins := &marketplace.Service{DB: db, Publish: hub.Publish, Catalog: repos, Assets: files, Backends: backends}
+	backups := &backup.Service{DB: db, Settings: prefs, Publish: hub.Publish, Market: plugins, Backends: backends}
 	accounts.AuthActive = plugins.AuthActive
 	accounts.AuthReady = backends.AuthReadyAt
 	accounts.AuthLastReady = backends.AuthLastReady
@@ -93,6 +93,7 @@ func (h Host) Serve(ctx context.Context, listener net.Listener) (err error) {
 	accounts.Origin = backends.Origin
 	plugins.AuthReady = backends.AuthReady
 	backends.RefreshAuth = plugins.RefreshAuth
+	backends.CleanupChanged = plugins.PublishCleanup
 	if err = accounts.Init(ctx); err != nil {
 		return fmt.Errorf("auth: %w", err)
 	}
@@ -101,18 +102,23 @@ func (h Host) Serve(ctx context.Context, listener net.Listener) (err error) {
 	for _, m := range []interface {
 		Init(context.Context) error
 		Close()
-	}{repos, files, backends, plugins, settings} {
+	}{repos, files, backends, plugins} {
 		if err = m.Init(ctx); err != nil {
 			return fmt.Errorf("%T: %w", m, err)
 		}
 		defer m.Close()
 	}
+	if err = prefs.Init(ctx); err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
+	defer backups.Close()
 	if err = ctx.Err(); err != nil {
 		return err
 	}
 	protected := http.NewServeMux()
 	hub.Register(protected)
-	settings.Register(protected)
+	prefs.Register(protected)
+	backups.Register(protected)
 	repos.Register(protected)
 	files.Register(protected)
 	plugins.Register(protected)

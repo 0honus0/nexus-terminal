@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
-import UiDialog from '../../../src/ui/browser/components/UiDialog.vue';
-import UiToastStack from '../../../src/ui/browser/components/UiToastStack.vue';
-import type { UiToastItem } from '../../../src/ui/browser/ui-component-types.js';
+import UiDialog from '../../../frontend/ui/components/UiDialog.vue';
+import UiToastStack from '../../../frontend/ui/components/UiToastStack.vue';
+import type { UiToastItem } from '../../../frontend/ui/ui-component-types.js';
 
 const wrappers: VueWrapper[] = [];
 
@@ -174,4 +174,20 @@ it('pauses expiry when expanding a notification through a touch-style click', as
 	await vi.advanceTimersByTimeAsync(1500);
 	expect(wrapper.emitted('dismiss')).toBeUndefined();
 	expect(card().contains(document.activeElement)).toBe(true);
+});
+
+it.each([true, false])('短距离拖动后保留键盘重试（松手生成点击 %s）', async (releaseClick) => {
+	const wrapper = await render([{ id: 3, tone: 'error', message: 'Could not load', actionLabel: 'Retry' }]);
+	const toast = card();
+	Object.defineProperty(toast, 'setPointerCapture', { value: vi.fn() });
+	const pointer = { bubbles: true, pointerId: 1, isPrimary: true, pointerType: 'mouse', buttons: 1 };
+	toast.dispatchEvent(new PointerEvent('pointerdown', pointer));
+	toast.dispatchEvent(new PointerEvent('pointermove', { ...pointer, clientX: 30 }));
+	toast.dispatchEvent(new PointerEvent('pointerup', { ...pointer, buttons: 0, clientX: 30 }));
+	const retry = toast.querySelector<HTMLButtonElement>('[data-ui=button]')!;
+	if (releaseClick) retry.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+	expect(wrapper.emitted('action')).toBeUndefined();
+	expect(wrapper.emitted('dismiss')).toBeUndefined();
+	retry.click();
+	expect(wrapper.emitted('action')).toEqual([[3]]);
 });

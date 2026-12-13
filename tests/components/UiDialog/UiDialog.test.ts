@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
-import { nextTick, type Plugin } from 'vue';
+import { h, ref, nextTick, type Plugin } from 'vue';
 import { createI18n } from 'vue-i18n';
-import UiDialog from '../../../src/ui/browser/components/UiDialog.vue';
+import UiDropdownMenu from '../../../frontend/ui/components/UiDropdownMenu.vue';
+import { provideDismissLayers } from '../../../frontend/ui/ui-dismiss-layer-api.js';
+import UiDialog from '../../../frontend/ui/components/UiDialog.vue';
 
 const wrappers: VueWrapper[] = [];
 
@@ -148,7 +150,7 @@ it('resizes by keyboard, restores local geometry after remount and isolates layo
 	wrappers.splice(wrappers.indexOf(wrapper), 1);
 	await render(props);
 	expect(dialog().style.width).toBe('576px');
-	vi.stubGlobal('innerWidth', 390);
+	vi.stubGlobal('innerWidth', 640);
 	window.dispatchEvent(new Event('resize'));
 	await flushPromises();
 	// 新分档没有记录，先使用响应式 CSS；首次交互按当前视口裁剪并独立保存。
@@ -157,7 +159,7 @@ it('resizes by keyboard, restores local geometry after remount and isolates layo
 		.querySelector<HTMLButtonElement>('[data-ui="resize-handle"]')!
 		.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
 	await flushPromises();
-	expect(Number.parseFloat(dialog().style.width)).toBeLessThanOrEqual(358);
+	expect(Number.parseFloat(dialog().style.width)).toBeLessThanOrEqual(608);
 	expect(Number.parseFloat(dialog().style.left)).toBeGreaterThanOrEqual(16);
 	vi.stubGlobal('innerWidth', 1440);
 	window.dispatchEvent(new Event('resize'));
@@ -180,4 +182,121 @@ it.each([
 	await flushPromises();
 	expect(dialog().style.width).toBe('320px');
 	expect(dialog().querySelector('button')?.isConnected).toBe(true);
+});
+
+it('uses the window layout profile for sheets and never restores or saves compact placement', async () => {
+	const key = 'nexus.ui.dialog.sheet';
+	const stored = JSON.stringify({ compact: { x: 30, y: 60, width: 300, height: 400 } });
+	localStorage.setItem(key, stored);
+	const wrapper = await render({ draggable: true, persistenceKey: 'sheet' });
+	const original = dialog();
+	for (const width of [700, 699, 640, 639, 320, 640]) {
+		vi.stubGlobal('innerWidth', width);
+		window.dispatchEvent(new Event('resize'));
+		await flushPromises();
+		expect(dialog()).toBe(original);
+		expect(dialog().hasAttribute('data-sheet')).toBe(width < 640);
+		expect(dialog().hasAttribute('data-draggable')).toBe(width >= 640);
+		expect(!!dialog().querySelector('[data-ui="resize-handle"]')).toBe(width >= 640);
+		expect(dialog().style.width).toBe('');
+	}
+	vi.stubGlobal('innerWidth', 390);
+	window.dispatchEvent(new Event('resize'));
+	await wrapper.setProps({ size: 'lg' });
+	expect(dialog().hasAttribute('data-compact')).toBe(true);
+	expect(dialog().hasAttribute('data-sheet')).toBe(false);
+	expect(localStorage.getItem(key)).toBe(stored);
+});
+
+it('keeps the form and opener when entering and leaving native fullscreen', async () => {
+	const target = document.createElement('div');
+	const opener = document.createElement('button');
+	document.body.append(opener, target);
+	opener.focus();
+	const wrapper = await render();
+	const field = dialog().querySelector('input')!;
+	field.value = 'draft';
+	try {
+		for (const node of [target, null]) {
+			Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: node });
+			document.dispatchEvent(new Event('fullscreenchange'));
+			await flushPromises();
+			expect(target.contains(dialog())).toBe(!!node);
+			expect(dialog().querySelector('input')).toBe(field);
+			expect(field.value).toBe('draft');
+		}
+		await wrapper.setProps({ open: false });
+		await flushPromises();
+		expect(document.activeElement).toBe(opener);
+	} finally {
+		Reflect.deleteProperty(document, 'fullscreenElement');
+	}
+});
+
+it('fits the visible keyboard viewport without double compensation while zoomed', async () => {
+	const viewport = Object.assign(new EventTarget(), { scale: 1, height: 590, offsetTop: 60 });
+	vi.stubGlobal('visualViewport', viewport);
+	await render();
+	expect(dialog().style.getPropertyValue('--_dialog-viewport-top')).toBe('60px');
+	expect(dialog().style.getPropertyValue('--_dialog-viewport-bottom')).toBe('310px');
+	viewport.scale = 2;
+	viewport.dispatchEvent(new Event('resize'));
+	await nextTick();
+	expect(dialog().style.getPropertyValue('--_dialog-viewport-top')).toBe('0px');
+	expect(dialog().style.getPropertyValue('--_dialog-viewport-bottom')).toBe('0px');
+});
+
+it('dismisses only the uppermost menu on Back and then restores the dialog opener', async () => {
+	vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockRestore();
+	const opener = document.createElement('button');
+	document.body.append(opener);
+	opener.focus();
+	const open = ref(true);
+	let layers!: ReturnType<typeof provideDismissLayers>;
+	const wrapper = mount(
+		{
+			setup() {
+				layers = provideDismissLayers();
+				return () =>
+					h(
+						UiDialog,
+						{
+							title: 'Edit',
+							closeLabel: 'Close',
+							open: open.value,
+
+							'onUpdate:open': (value: boolean) => {
+								open.value = value;
+							},
+						},
+						{
+							default: () =>
+								h(UiDropdownMenu, { items: [{ id: 'one', label: 'One' }] }, () =>
+									h('button', { id: 'menu-trigger' }, 'Menu'),
+								),
+						},
+					);
+			},
+		},
+		{ attachTo: document.body },
+	);
+	wrappers.push(wrapper);
+	await flushPromises();
+	const trigger = document.getElementById('menu-trigger')!;
+	trigger.focus();
+	trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+	await flushPromises();
+	expect(layers.value).toHaveLength(2);
+	expect(document.querySelector('[role="menu"]')).not.toBeNull();
+	expect(layers.value.at(-1)!()).toBe(true);
+	await flushPromises();
+	expect(open.value).toBe(true);
+	expect(document.querySelector('[role="menu"]')).toBeNull();
+	await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
+	expect(layers.value).toHaveLength(1);
+	expect(layers.value.at(-1)!()).toBe(true);
+	await flushPromises();
+	expect(open.value).toBe(false);
+	expect(layers.value).toHaveLength(0);
+	expect(document.activeElement).toBe(opener);
 });

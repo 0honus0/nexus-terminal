@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { h, ref, nextTick } from 'vue';
-import { UiActionCard } from '../../../src/sdk/browser/ui-api.js';
+import { UiActionCard } from '../../../frontend/plugin/sdk/ui-api.js';
 
 it('forwards native interaction and provides a unique accessible description', async () => {
 	const clicked = vi.fn();
@@ -17,6 +17,7 @@ it('forwards native interaction and provides a unique accessible description', a
 	await first.trigger('click');
 	expect(clicked).toHaveBeenCalledTimes(1);
 	expect(first.attributes('aria-label')).toBe('App');
+	expect(first.attributes('data-ui-tooltip')).toBe('App');
 	expect(first.attributes('aria-describedby')).not.toBe(second.attributes('aria-describedby'));
 	disabled.value = true;
 	await nextTick();

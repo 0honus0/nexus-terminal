@@ -148,7 +148,12 @@ jobs:
           test -f "$artifact"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             assets="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')"
-            if ! grep -Fxq "${artifact##*/}" <<< "$assets"; then
+            if grep -Fxq "${artifact##*/}" <<< "$assets"; then
+              if ! gh release download "$RELEASE_TAG" --pattern "${artifact##*/}" --output - | cmp -s - "$artifact"; then
+                echo "Cannot verify existing SDK ${artifact##*/} against the build. Refusing to overwrite it." >&2
+                exit 1
+              fi
+            else
               gh release upload "$RELEASE_TAG" "$artifact"
             fi
           else

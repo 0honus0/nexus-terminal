@@ -1,11 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { MarketplaceDesktopApi } from '../../../src/marketplace/browser/marketplace-desktop-api.js';
+import { MarketplaceDesktopApi } from '../../../frontend/app/marketplace/marketplace-desktop-api.js';
 import {
 	MarketplaceCleanupTopic,
 	MarketplaceOperationsTopic,
 	type MarketplaceOperation,
-} from '../../../src/marketplace/marketplace-types.js';
-import type { StateClient } from '../../../src/state/browser/state-api.js';
+} from '../../../frontend/app/marketplace/marketplace-types.js';
+import type { StateClient } from '../../../frontend/platform/state/state-api.js';
 
 const clearData = { action: 'clear-data', pluginId: '@test/plugin' } as const;
 const queued: MarketplaceOperation = {
@@ -105,6 +105,29 @@ it('discards a stale catalog read when the repository view starts a newer read',
 	pending.resolve(Response.json({ items: catalog('1.0.0') }));
 	await expect(obsolete).rejects.toMatchObject({ name: 'AbortError' });
 	expect(api.catalog.value).toEqual(catalog('1.1.0'));
+});
+
+it('读取响应体期间视图被关闭，丢弃迟到的管理数据', async () => {
+	const body = Promise.withResolvers<unknown>();
+	const reading = Promise.withResolvers<void>();
+	vi.stubGlobal(
+		'fetch',
+		vi.fn().mockResolvedValue({
+			ok: true,
+
+			json() {
+				reading.resolve();
+				return body.promise;
+			},
+		}),
+	);
+	const view = new AbortController();
+	const api = new MarketplaceDesktopApi(new AbortController().signal, { report: vi.fn() });
+	const pending = api.readRetained(view.signal);
+	await reading.promise;
+	view.abort();
+	body.resolve({ items: [] });
+	await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
 });
 
 it.each([false, true])(
@@ -236,4 +259,36 @@ it('清理状态优先使用较新的主题快照，退出时取消两个订阅'
 	}
 	expect(released).toHaveBeenCalledWith(MarketplaceCleanupTopic.name);
 	expect(released).toHaveBeenCalledWith(MarketplaceOperationsTopic.name);
+});
+
+it('确认安装只提交预览目标、摘要和操作标识', async () => {
+	const target = {
+		kind: 'repository',
+		pluginId: clearData.pluginId,
+		version: '1.0.0',
+		repositoryId: official.id,
+	} as const;
+	const revision = 'a'.repeat(64);
+	const step = {
+		source: target,
+		package: catalog(target.version)[0].versions[0].package,
+		action: 'install',
+		enabled: true,
+	};
+	const change = { action: 'install', pluginId: target.pluginId, target, revision };
+	const send = vi.fn<typeof fetch>(async (path, options) => {
+		if (String(path).endsWith('/install-plan'))
+			return Response.json({ target, revision, steps: [step], blockers: [] });
+		expect(String(path)).toMatch(/\/manager\/install$/u);
+		const body = JSON.parse(String(options?.body));
+		expect(body).toEqual({ target, revision, observationId: expect.any(String) });
+		return Response.json({ ...queued, change, observationId: body.observationId }, { status: 202 });
+	});
+	vi.stubGlobal('fetch', send);
+	const scope = new AbortController();
+	const api = new MarketplaceDesktopApi(scope.signal, { report: vi.fn() });
+	const plan = await api.previewInstall(target, scope.signal);
+	const op = await api.submit({ action: 'install', plan });
+	expect(op.change).toEqual(change);
+	expect(send).toHaveBeenCalledTimes(2);
 });

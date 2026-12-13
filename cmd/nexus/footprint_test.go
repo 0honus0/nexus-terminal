@@ -7,14 +7,17 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+
+	"github.com/0honus0/nexus-terminal/internal/plugin/catalog"
 )
 
 // Count the files retained by the installer, excluding the download cache,
 // database and filesystem block rounding. Reflinks can reduce physical usage.
 func TestNativeFootprint(t *testing.T) {
-	if len(packageIndex(t)) != 10 {
-		t.Skip("requires the complete local catalog")
+	if !slices.ContainsFunc(packageIndex(t), func(item localPackage) bool { return item.ID == "@nexus-terminal/remote-desktop" }) {
+		t.Skip("requires the remote desktop plugin in addition to the workspace")
 	}
 	dir := t.TempDir()
 	var h hostProcess
@@ -69,15 +72,24 @@ func TestNativeFootprint(t *testing.T) {
 		c.call(t, "GET", layout, "", 200, nil)
 		return used
 	}
-	installPackage(t, &c, source.ID, "@nexus-terminal/workspace")
-	restart("workspace", 6)
-	for _, name := range []string{"remote-desktop", "passkey", "oidc", "theme"} {
-		installPackage(t, &c, source.ID, "@nexus-terminal/"+name)
-	}
-	initial := restart("full", 9)
+	workspace := installPackage(t, &c, source.ID, "@nexus-terminal/workspace")
+	restart("workspace", nativeBackends(workspace))
+	all := installCatalog(t, &c, source.ID, workspace)
+	const sshID = "@nexus-terminal/ssh"
 	const sshRecord = manager + "/plugins/%40nexus-terminal%2Fssh"
-	// Stopping SSH withdraws its six consumers, without staging a second
-	// instance. Starting the same build should reuse all seven idle images.
+	dependents := catalog.Affected([]string{sshID}, all)
+	libraries, replacements := 0, 0
+	for id, item := range all {
+		if item.Package.Nexus.Entry.Backend != "" {
+			libraries++
+			if id == sshID || slices.Contains(dependents, id) {
+				replacements++
+			}
+		}
+	}
+	initial := restart("full", libraries)
+	// Stopping SSH withdraws its consumers. Starting the same build should
+	// reuse the idle images without staging any replacements.
 	check := func(label string, status int) {
 		t.Helper()
 		c.call(t, "GET", layout, "", status, nil)
@@ -86,7 +98,7 @@ func TestNativeFootprint(t *testing.T) {
 		got := sample(label)
 		if got.originals != initial.originals || got.libraries != initial.libraries ||
 			got.shadows != initial.shadows || !maps.EqualFunc(got.copies, initial.copies, os.SameFile) {
-			t.Fatalf("%s: expected the same nine shadow files and unchanged packages", label)
+			t.Fatalf("%s: expected the same shadow files and unchanged packages", label)
 		}
 	}
 	disable := func() {
@@ -96,8 +108,8 @@ func TestNativeFootprint(t *testing.T) {
 			Dependents []string
 		}
 		c.call(t, "GET", sshRecord+"/runtime-impact", "", 200, &impact)
-		if len(impact.Dependents) != 6 {
-			t.Fatalf("unexpected SSH dependents: %v", impact.Dependents)
+		if !slices.Equal(impact.Dependents, dependents) {
+			t.Fatalf("SSH dependents: got %v, want %v", impact.Dependents, dependents)
 		}
 		nativeOperation(t, &c, "PATCH", sshRecord, map[string]any{"enabled": false, "impactRevision": impact.Revision}, "")
 	}
@@ -115,7 +127,7 @@ func TestNativeFootprint(t *testing.T) {
 	// A cached image cannot substitute for a missing installed package.
 	// The failed attempt must leave the graph stopped and the images reusable.
 	disable()
-	ssh := installedPackageDir(t, dir, "@nexus-terminal/ssh")
+	ssh := installedPackageDir(t, dir, sshID)
 	held := filepath.Join(dir, "held-ssh")
 	must(t, os.Rename(ssh, held))
 	enable("MARKETPLACE_PACKAGE_MISSING")
@@ -123,14 +135,14 @@ func TestNativeFootprint(t *testing.T) {
 	check("failed to enable SSH", 404)
 	enable("")
 	check("SSH recovered", 200)
-	// An in-place package replacement must stage all seven instances
+	// An in-place package replacement must stage all affected backends
 	// before committing. Repeat with identical bytes to exercise both slots.
 	var pool usage
 	for i := 1; i <= 4; i++ {
-		installPackage(t, &c, source.ID, "@nexus-terminal/ssh")
+		installPackage(t, &c, source.ID, sshID)
 		c.call(t, "GET", layout, "", 200, nil)
 		got := sample(fmt.Sprintf("SSH replacement %d", i))
-		if len(got.copies) != 16 || got.originals != initial.originals {
+		if len(got.copies) != libraries+replacements || got.originals != initial.originals {
 			t.Fatal("expected a second image only for SSH and its consumers")
 		}
 		if i == 1 {
@@ -139,7 +151,7 @@ func TestNativeFootprint(t *testing.T) {
 			t.Fatal("identical replacement grew or changed the shadow pool")
 		}
 	}
-	if used := restart("restarted", 9); used.originals != initial.originals || used.shadows != initial.shadows {
+	if used := restart("restarted", libraries); used.originals != initial.originals || used.shadows != initial.shadows {
 		t.Fatal("unexpected footprint after restart")
 	}
 }

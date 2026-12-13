@@ -1,7 +1,7 @@
 import { afterAll, expect, it, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { h } from 'vue';
-import UiSelect from '../../../src/ui/browser/components/UiSelect.vue';
+import UiSelect from '../../../frontend/ui/components/UiSelect.vue';
 
 vi.stubGlobal(
 	'ResizeObserver',
@@ -97,3 +97,29 @@ it.each(['disabled', 'empty'] as const)(
 		}
 	},
 );
+
+it('moves an open popup into and out of native fullscreen', async () => {
+	const target = document.createElement('div');
+	document.body.append(target);
+	const wrapper = mount(UiSelect, {
+		props: { options: [{ value: 'one', label: 'One' }], modelValue: 'one' },
+		attachTo: document.body,
+	});
+	try {
+		await wrapper.get('button').trigger('keydown', { key: 'ArrowDown' });
+		await flushPromises();
+		const menu = document.querySelector('[role=listbox]')!;
+		expect(menu).not.toBeNull();
+		for (const node of [target, null]) {
+			Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: node });
+			document.dispatchEvent(new Event('fullscreenchange'));
+			await flushPromises();
+			expect(target.contains(menu)).toBe(!!node);
+			expect(menu.isConnected).toBe(true);
+		}
+	} finally {
+		Reflect.deleteProperty(document, 'fullscreenElement');
+		wrapper.unmount();
+		target.remove();
+	}
+});

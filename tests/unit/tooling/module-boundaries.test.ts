@@ -1,15 +1,53 @@
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
-import { dirname, join, relative, sep } from 'node:path';
+import { join, posix, relative, sep } from 'node:path';
+import { isBuiltin } from 'node:module';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Graph, alg } from '@dagrejs/graphlib';
 import ts from 'typescript';
 import { parse } from 'vue/compiler-sfc';
 
-const root = fileURLToPath(new URL('../../../', import.meta.url));
+const frontend = fileURLToPath(new URL('../../../frontend/', import.meta.url));
+const entries = (await readdir(frontend, { recursive: true, withFileTypes: true }))
+	.map((entry) => ({
+		path: relative(frontend, join(entry.parentPath, entry.name)).split(sep).join('/'),
+		directory: entry.isDirectory(),
+	}))
+	.filter(({ path }) => !path.startsWith('shell/startup/dist/'));
 
-/** 忽略擦除的类型导入；普通导入和转出都参与运行时依赖图。 */
+const files = new Set(entries.filter((entry) => !entry.directory).map((entry) => entry.path));
+
+/** 业务、插件框架、桌面和基础服务按职责划分。UI 组件属于同一个公共模块。 */
+const groups = new Set(['app', 'platform', 'plugin', 'shell', 'ui']);
+
+function moduleName(path: string): string {
+	const [group, child] = path.split('/');
+	return group === 'ui' ? group : group + '/' + child;
+}
+
+test('前端根目录按模块分组，禁止恢复 browser 和 node 分层', async () => {
+	assert.ok(!(await readdir(join(frontend, '..'))).includes('src'), '宿主源码应在 frontend 下按模块组织');
+	for (const { path, directory } of entries) {
+		assert.ok(groups.has(path.split('/')[0]), path);
+		if (!directory) {
+			const owner = moduleName(path);
+			assert.ok(path.startsWith(owner + '/'), path);
+			if (/-(?:api|types)\.ts$/u.test(path)) assert.equal(posix.dirname(path), owner, path);
+		}
+		assert.doesNotMatch(path, /(?:^|\/)(?:browser|node)(?:\/|$)|\.(?:browser|node)\.[^/]+$/u);
+	}
+	for (const entry of [
+		'shell/startup/main.ts',
+		'plugin/sdk/index.ts',
+		'plugin/sdk/ui-api.ts',
+		'plugin/runtime/plugin-browser-api.ts',
+		'app/marketplace/marketplace-frontend-api.ts',
+	])
+		assert.ok(files.has(entry), entry);
+});
+
+/** 纯类型依赖接受边界检查，运行时依赖图只保留执行时存在的边。 */
 function runtimeImport(node: ts.Statement): string | undefined {
 	if (!ts.isImportDeclaration(node) && !ts.isExportDeclaration(node)) return;
 	if (!node.moduleSpecifier || !ts.isStringLiteral(node.moduleSpecifier)) return;
@@ -26,68 +64,80 @@ function runtimeImport(node: ts.Statement): string | undefined {
 	return node.moduleSpecifier.text;
 }
 
-function moduleName(path: string): string | undefined {
-	return /^src\/(?!sdk\/|utils\/)([^/]+)\//u.exec(path)?.[1];
-}
-
-test('TS 和 Vue 脚本遵循模块 API，宿主不依赖测试夹具，浏览器不引用 Node 实现', async () => {
-	const files = new Set(
-		(await readdir(join(root, 'src'), { recursive: true }))
-			.filter((file) => /\.(ts|vue)$/u.test(file) && !file.endsWith('.d.ts'))
-			.map((file) => join(root, 'src', file)),
-	);
+test('前端只依赖公开契约，禁止循环、倒引 SDK、加载插件实现、测试夹具或 Node 模块', async () => {
 	const graph = new Graph({ directed: true });
-	const builtinImports = new Map<string, string[]>();
+	const modules = new Graph({ directed: true });
 	const violations: string[] = [];
+	for (const from of files) {
+		if (!/\.(?:[cm]?[jt]s|vue|css)$/u.test(from)) continue;
+		const text = await readFile(join(frontend, from), 'utf8');
+		const vue = from.endsWith('.vue') ? parse(text, { filename: from }).descriptor : undefined;
+		const script = vue
+			? [vue.script?.content, vue.scriptSetup?.content].join('\n')
+			: from.endsWith('.css')
+				? ''
+				: text;
+		const ast = ts.createSourceFile(from, script, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
+		const runtime = new Set(ast.statements.map(runtimeImport));
 
-	const label = (file: string) => relative(root, file).split(sep).join('/');
-
-	for (const file of files) {
-		const text = await readFile(file, 'utf8');
-		const from = label(file);
-		const descriptor = file.endsWith('.vue') ? parse(text, { filename: file }).descriptor : undefined;
-		const script = descriptor ? [descriptor.script?.content, descriptor.scriptSetup?.content].join('\n') : text;
-		const ast = ts.createSourceFile(file, script, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-		// 夹具不能由宿主加载，包括仅在开发模式下执行的动态导入。
-		for (const { fileName } of ts.preProcessFile(script, true, true).importedFiles) {
-			if (!fileName.startsWith('.')) continue;
-			const to = label(join(dirname(file), fileName));
-			if (to.startsWith('tests/')) violations.push(`${from} → ${to}`);
+		function collectDynamic(node: ts.Node): void {
+			if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+				const [target] = node.arguments;
+				if (target && ts.isStringLiteralLike(target)) runtime.add(target.text);
+			}
+			ts.forEachChild(node, collectDynamic);
 		}
-		graph.setNode(from);
-		for (const statement of ast.statements) {
-			const specifier = runtimeImport(statement);
-			if (specifier?.startsWith('node:')) {
-				const imports = builtinImports.get(from) ?? [];
-				imports.push(specifier);
-				builtinImports.set(from, imports);
-			}
-			if (!specifier?.startsWith('.')) continue;
 
-			const base = join(dirname(file), specifier);
-			const target = [base, base.replace(/\.js$/u, '.ts'), base + '.ts', join(base, 'index.ts')].find(
-				(candidate) => files.has(candidate),
-			);
-			if (!target) continue;
-			const to = label(target);
-			graph.setEdge(from, to);
-			const owner = moduleName(from);
-			const imported = moduleName(to);
-			if (owner && imported && owner !== imported && !/(?:-api(?:\.(?:node|browser))?|-types)\.ts$/u.test(to)) {
-				violations.push(`${from} → ${to}`);
+		collectDynamic(ast);
+		if (vue?.script?.src) runtime.add(vue.script.src);
+		const styles = vue?.styles ?? (from.endsWith('.css') ? [{ content: text, src: undefined }] : []);
+		for (const style of styles) {
+			if (style.src) runtime.add(style.src);
+			for (const [, path] of style.content.matchAll(/@import\s+(?:url\(\s*)?['"]?([^'")\s;]+)/gu))
+				runtime.add(path);
+		}
+
+		const imports = new Set(runtime);
+		for (const item of ts.preProcessFile(script, true, true).importedFiles) imports.add(item.fileName);
+		for (const id of imports) {
+			if (!id) continue;
+			if (!id.startsWith('.')) {
+				if (isBuiltin(id) || /^(?:node:|\/|@nexus-terminal\/|nexus-terminal(?:\/|$))/u.test(id))
+					violations.push(`${from} → ${id}`);
+				continue;
 			}
+			const base = posix.join(posix.dirname(from), id);
+			// 桌面仅读取宿主版本。其他相对依赖必须由前端源码提供，不能来自测试或插件仓库。
+			if (from === 'shell/startup/AppDesktop.vue' && base === '../package.json') continue;
+			const to = [base, base.replace(/\.js$/u, '.ts'), base + '.ts', posix.join(base, 'index.ts')].find((path) =>
+				files.has(path),
+			);
+			if (!to) {
+				violations.push(`${from} → ${base}`);
+				continue;
+			}
+			if (runtime.has(id)) graph.setEdge(from, to);
+			const owner = moduleName(to);
+			const source = moduleName(from);
+			if (source === owner) continue;
+			if (runtime.has(id)) {
+				modules.setEdge(source, owner);
+				// Only the startup module assembles applications. Shared infrastructure
+				// and the plugin runtime must not load a built-in application's implementation.
+				if (owner.startsWith('app/') && source !== 'shell/startup') violations.push(from + ' → ' + to);
+			}
+			// 仅 import map 装配点可引用 SDK 对外发布的两个入口。
+			if (owner === 'plugin/sdk') {
+				if (
+					from === 'shell/startup/plugin-imports.ts' &&
+					(to === 'plugin/sdk/index.ts' || to === 'plugin/sdk/ui-api.ts')
+				)
+					continue;
+			} else if (posix.dirname(to) === owner && /-(?:api|types)\.ts$/u.test(to)) continue;
+			violations.push(`${from} → ${to}`);
 		}
 	}
-
-	assert.deepEqual(alg.findCycles(graph), []);
 	assert.deepEqual(violations, []);
-	const browser = alg.preorder(graph, ['src/app/browser/main.ts', 'src/sdk/browser/index.ts']);
-	assert.deepEqual(
-		browser.filter((path) => path.includes('/node/') || path.endsWith('.node.ts')),
-		[],
-	);
-	assert.deepEqual(
-		browser.flatMap((path) => builtinImports.get(path) ?? []),
-		[],
-	);
+	assert.deepEqual(alg.findCycles(graph), []);
+	assert.deepEqual(alg.findCycles(modules), []);
 });

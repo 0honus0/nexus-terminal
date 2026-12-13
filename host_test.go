@@ -19,7 +19,7 @@ import (
 	"time"
 
 	nexus "github.com/0honus0/nexus-terminal"
-	"github.com/0honus0/nexus-terminal/internal/version"
+	"github.com/0honus0/nexus-terminal/internal/platform/version"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
@@ -28,7 +28,7 @@ func TestVersion(t *testing.T) {
 	pkg, err := os.ReadFile("package.json")
 	var info struct{ Version string }
 	if err != nil || json.Unmarshal(pkg, &info) != nil || info.Version != version.Host {
-		t.Fatal("synchronize internal/version.Host with package.json")
+		t.Fatal("synchronize internal/platform/version.Host with package.json")
 	}
 }
 

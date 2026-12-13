@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises } from '@vue/test-utils';
-import type { PluginStateObserver } from '../../../src/sdk/browser/index.js';
-import { SettingsPreferencesApi } from '../../../src/settings/browser/settings-preferences-api.js';
-import { defaultSettings, type SettingsSnapshot } from '../../../src/settings/settings-types.js';
+import type { PluginStateObserver } from '../../../frontend/plugin/sdk/index.js';
+import { SettingsPreferencesApi } from '../../../frontend/app/settings/settings-preferences-api.js';
+import { defaultSettings, type SettingsSnapshot } from '../../../frontend/app/settings/settings-types.js';
 
 function snapshot(revision: number, theme: SettingsSnapshot['preferences']['theme']): SettingsSnapshot {
 	return { revision, preferences: { ...defaultSettings, theme } };
@@ -87,6 +87,37 @@ describe('浏览器偏好', () => {
 		}
 	});
 
+	it.each([0, 5])('初次读取挂起时先修改主题，语言遵循服务端初始化规则（版本 %s）', async (revision) => {
+		const read = Promise.withResolvers<Response>();
+		const first = snapshot(revision, 'system');
+		let current = first;
+		const patch = vi.fn();
+		vi.stubGlobal('fetch', async (_url: string, options?: RequestInit) => {
+			if (!options?.method) return read.promise;
+			const values = JSON.parse(String(options.body));
+			if (options.method === 'PATCH') patch(values);
+			if (current.revision === 0 || options.method === 'PATCH') {
+				current = { revision: current.revision + 1, preferences: { ...current.preferences, ...values } };
+			}
+			return Response.json(current);
+		});
+		const preferences = new SettingsPreferencesApi({ locale: 'zh', log: { report: vi.fn() } });
+		try {
+			preferences.connect();
+			preferences.update({ theme: 'dark' });
+			await flushPromises();
+			expect(patch).toHaveBeenCalledExactlyOnceWith({ theme: 'dark' });
+			read.resolve(Response.json(first));
+			await flushPromises();
+			const expected = { theme: 'dark', locale: revision ? 'en' : 'zh' };
+			expect(current.preferences).toMatchObject(expected);
+			expect(preferences.value.value).toMatchObject(expected);
+		} finally {
+			read.resolve(Response.json(first));
+			preferences.disconnect();
+		}
+	});
+
 	it('迟到的首次语言初始化响应不会覆盖已经恢复的偏好', async () => {
 		const entered = Promise.withResolvers<void>();
 		const initialize = Promise.withResolvers<Response>();
@@ -120,6 +151,29 @@ describe('浏览器偏好', () => {
 		}
 	});
 
+	it('首次初始化和紧随其后的修改共用一次 POST，注销时不再发出旧会话的 PATCH', async () => {
+		const started = Promise.withResolvers<void>();
+		const init = Promise.withResolvers<Response>();
+		const fetch = vi.fn<typeof globalThis.fetch>(async (_url, options) => {
+			if (options?.method === 'POST') {
+				started.resolve();
+				return init.promise;
+			}
+			return Response.json(snapshot(0, 'system'));
+		});
+		vi.stubGlobal('fetch', fetch);
+		const { preferences } = session();
+		preferences.connect();
+		await started.promise;
+		preferences.update({ theme: 'dark' });
+		await flushPromises();
+		preferences.disconnect();
+		init.resolve(Response.json(snapshot(1, 'system')));
+		await flushPromises();
+		expect(fetch.mock.calls.map(([, options]) => options?.method ?? 'GET')).toEqual(['GET', 'POST']);
+		expect(preferences.value.value.theme).toBe('system');
+	});
+
 	it('保存响应丢失时读取已提交结果，避免重放写入和错误通知', async () => {
 		let current = snapshot(1, 'system');
 		const verified = Promise.withResolvers<void>();
@@ -142,6 +196,7 @@ describe('浏览器偏好', () => {
 		vi.stubGlobal('fetch', fetch);
 		const { preferences, log } = session();
 		preferences.connect();
+		await flushPromises();
 		preferences.update({ theme: 'dark' });
 		expect(preferences.value.value.theme).toBe('dark');
 		await verified.promise;

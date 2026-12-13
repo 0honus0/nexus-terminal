@@ -1,8 +1,20 @@
 import { mount } from '@vue/test-utils';
 import { describe, it, expect } from 'vitest';
 import { defineComponent } from 'vue';
-import { UiInput, UiField } from '../../../src/ui/browser/ui-components-api.js';
+import { UiInput, UiField } from '../../../frontend/ui/ui-components-api.js';
 describe('form primitives', () => {
+	it('focuses and selects the field through its public component methods', () => {
+		const wrapper = mount(UiInput, { attachTo: document.body, props: { modelValue: 'query' } });
+		try {
+			wrapper.vm.focus({ preventScroll: true });
+			wrapper.vm.select();
+			const field = wrapper.get('input').element;
+			expect(document.activeElement).toBe(field);
+			expect([field.selectionStart, field.selectionEnd]).toEqual([0, 5]);
+		} finally {
+			wrapper.unmount();
+		}
+	});
 	it('supports density and invalid state without losing native accessibility attributes', async () => {
 		const wrapper = mount(UiInput, {
 			props: { density: 'compact', invalid: true },

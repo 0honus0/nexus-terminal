@@ -1,6 +1,6 @@
 import { mount } from '@vue/test-utils';
 import { expect, it } from 'vitest';
-import { UiProgressRow } from '../../../src/ui/browser/ui-components-api.js';
+import { UiProgressRow } from '../../../frontend/ui/ui-components-api.js';
 
 it('keeps one task row while status changes and completes at 100 percent', async () => {
 	const wrapper = mount(UiProgressRow, { props: { label: 'Restore', state: 'running', statusLabel: 'Running' } });

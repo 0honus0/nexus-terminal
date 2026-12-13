@@ -27,7 +27,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0honus0/nexus-terminal/internal/catalog"
+	"github.com/0honus0/nexus-terminal/internal/plugin/catalog"
 	"github.com/google/uuid"
 )
 
@@ -229,7 +229,10 @@ func TestNativeOIDC(t *testing.T) {
 		t.Helper()
 		var login struct{ AuthorizationURL string }
 		browser.call(t, "POST", path+"start", encode(t, map[string]string{"origin": host.origin}), 200, &login)
-		return encode(t, map[string]string{"query": authorize(login.AuthorizationURL)})
+		query := authorize(login.AuthorizationURL)
+		params, err := url.ParseQuery(strings.TrimPrefix(query, "?"))
+		must(t, err)
+		return encode(t, map[string]string{"query": query, "challengeId": params.Get("state")})
 	}
 	callback, concurrent := start(&guest), start(&other)
 	// Keep the native slot occupied while the returning browser discovers

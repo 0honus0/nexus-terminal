@@ -18,14 +18,17 @@ import vuePackage from 'vue/package.json' with { type: 'json' };
 import vueI18nPackage from 'vue-i18n/package.json' with { type: 'json' };
 import pkg from '../../../package.json' with { type: 'json' };
 import { GoHost } from '../../fixtures/go-host.js';
-import { MarketplaceRepositorySchema } from '../../../src/marketplace/marketplace-catalog-types.js';
+import { MarketplaceRepositorySchema } from '../../../frontend/app/marketplace/marketplace-catalog-types.js';
 import {
 	MarketplacePluginListSchema,
 	MarketplaceRuntimeImpactSchema,
 	MarketplaceUninstallPlanSchema,
-} from '../../../src/marketplace/marketplace-http-types.js';
-import { MarketplaceInstallPlanSchema } from '../../../src/marketplace/marketplace-install-types.js';
-import { MarketplaceOperationSchema, MarketplacePluginId } from '../../../src/marketplace/marketplace-types.js';
+} from '../../../frontend/app/marketplace/marketplace-http-types.js';
+import { MarketplaceInstallPlanSchema } from '../../../frontend/app/marketplace/marketplace-install-types.js';
+import {
+	MarketplaceOperationSchema,
+	MarketplacePluginId,
+} from '../../../frontend/app/marketplace/marketplace-types.js';
 
 import fixture from '../../fixtures/plugins/test/package.json' with { type: 'json' };
 import { backendProxy } from '../../../vite.config.js';
@@ -284,7 +287,7 @@ test('独立项目使用浏览器 SDK 编译插件，经 Go 宿主市场安装�
 		).json(),
 	);
 	assert.deepEqual(plan.blockers, []);
-	await operation(manager + '/install', { plan });
+	await operation(manager + '/install', { target: plan.target, revision: plan.revision });
 	// 从真实宿主读取已安装的前端 ESM，验证 Vue 和两个浏览器入口由 import map 供给。
 	const outDir = join(directory, 'frontend');
 	await build({ configFile: join(root, 'vite.config.ts'), logLevel: 'error', build: { outDir, emptyOutDir: true } });

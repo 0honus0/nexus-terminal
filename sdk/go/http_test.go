@@ -51,6 +51,9 @@ func TestProviderDispatch(t *testing.T) {
 			return Response{Status: 200, Body: input}
 		},
 		socket: func(s Storage, r SocketRequest) SocketResponse {
+			if r.Event == "poll" {
+				return SocketResponse{PollAfterMS: 1000}
+			}
 			return SocketResponse{Frames: []Frame{{Data: r.Data, Binary: true}}}
 		},
 		stream: func(s Storage, r StreamRequest) StreamResponse {
@@ -66,6 +69,7 @@ func TestProviderDispatch(t *testing.T) {
 	for _, tc := range []struct{ name, in, want string }{
 		{"rpc.handle", `{"method":"read","input":{"id":"record"}}`, `{"status":200,"body":{"id":"record"}}`},
 		{"ws.handle", `{"id":"ws","event":"message","data":"AQI="}`, `{"frames":[{"data":"AQI=","binary":true}]}`},
+		{"ws.handle", `{"id":"ws","event":"poll"}`, `{"pollAfterMs":1000}`},
 		{"stream.handle", `{"id":"id","event":"read"}`, `{"data":"aWQ=","done":true}`},
 		{"plugin.tick", "{}", "{}"}, {"plugin.stop", "{}", "{}"},
 		{"rpc.handle", `{"method":""}`, ""}, {"ws.handle", "{}", ""}, {"stream.handle", "{}", ""},
@@ -76,5 +80,31 @@ func TestProviderDispatch(t *testing.T) {
 	}
 	if len(calls) != 2 || calls[0] != "tick" || calls[1] != "stop" {
 		t.Fatal(calls)
+	}
+}
+
+func TestEmptyBinaryResponse(t *testing.T) {
+	for _, tc := range []struct {
+		data []byte
+		want string
+	}{
+		{nil, `{"status":200,"body":null}`},
+		{[]byte{}, `{"status":200,"body":null,"data":""}`},
+	} {
+		got, err := json.Marshal(Response{Status: 200, Data: tc.data})
+		if err != nil || string(got) != tc.want {
+			t.Fatalf("got %s, want %s, err %v", got, tc.want, err)
+		}
+	}
+}
+
+func TestLoginChallengeResponse(t *testing.T) {
+	b := backend{handle: func(Storage, Request) Response {
+		return Response{Status: 200, ChallengeID: "opaque-id", Body: map[string]string{"redirect": "local"}}
+	}}
+	raw := b.dispatch("http.handle", []byte(`{"method":"POST","path":"/auth/start","body":{}}`))
+	var response map[string]any
+	if err := json.Unmarshal(raw, &response); err != nil || response["challengeId"] != "opaque-id" || response["authenticated"] != nil {
+		t.Fatal(string(raw), err)
 	}
 }

@@ -1,10 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { PluginScope } from '../../../src/plugin/plugin-api.js';
-import { PluginWsClient } from '../../../src/ws/browser/ws-plugin-client-api.js';
-import { PluginHttpClient } from '../../../src/http/browser/http-plugin-client-api.js';
-import { PluginTasks, type PluginTaskEvent } from '../../../src/task/browser/task-plugin-api.js';
-import type { PluginViewApi } from '../../../src/plugin/browser/plugin-view-api.js';
+import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
+import { PluginWsClient } from '../../../frontend/platform/ws/ws-plugin-client-api.js';
+import { PluginHttpClient } from '../../../frontend/platform/http/http-plugin-client-api.js';
+import { PluginTasks, type PluginTaskEvent } from '../../../frontend/platform/task/task-plugin-api.js';
+import type { PluginViewApi } from '../../../frontend/plugin/runtime/plugin-view-api.js';
 import type { UseWebSocketOptions } from '@vueuse/core';
 
 const mock = vi.hoisted(() => ({
@@ -198,6 +198,18 @@ it('returns the caller cancellation reason if JSON decoding fails after cancella
 	}
 });
 
+it('插件在校验响应过程中取消请求时不再交付结果', async () => {
+	const controller = new AbortController();
+	const reason = new Error('cancelled during validation');
+	vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(1)));
+	const client = new PluginHttpClient('@test/fixture', new AbortController().signal);
+	const schema = z.number().transform((value) => {
+		controller.abort(reason);
+		return value;
+	});
+	await expect(client.json('fixture', schema, { signal: controller.signal })).rejects.toBe(reason);
+});
+
 it.each([
 	{ status: 204, method: 'DELETE' },
 	{ status: 205, method: 'POST' },
@@ -310,6 +322,84 @@ it('reports cancellation separately from a failed background task and isolates l
 		]);
 	} finally {
 		release.resolve();
+		await scope.close();
+	}
+});
+
+it.each([false, true])('releases a finished socket after remote close (retry enabled: %s)', async (retry) => {
+	const controller = new AbortController();
+	const release = vi.fn();
+	const scope = {
+		signal: controller.signal,
+
+		onDispose: () => release,
+	};
+	const unlisten = vi.spyOn(scope.signal, 'removeEventListener');
+	const report = vi.fn();
+	const onFailed = vi.fn();
+	const onMessage = vi.fn();
+	const socket = {} as WebSocket;
+	mock.ws.value = socket;
+	try {
+		const stream = new PluginWsClient('@test/fixture', scope, { report }).connect('echo', {
+			autoReconnect: retry && { retries: 0, onFailed },
+			onMessage,
+
+			onDisconnected: async () => {
+				throw new Error('fixture disconnect failure');
+			},
+		});
+		mock.options!.onDisconnected!(socket, new CloseEvent('close'));
+		const reconnect = mock.options!.autoReconnect;
+		if (reconnect && typeof reconnect === 'object') {
+			expect(release).not.toHaveBeenCalled();
+			reconnect.onFailed!();
+		}
+		expect(release).toHaveBeenCalledOnce();
+		expect(unlisten).toHaveBeenCalledWith('abort', expect.any(Function));
+		await Promise.resolve();
+		expect(report).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ code: 'PLUGIN_WS_DISCONNECT_CALLBACK_FAILED' }),
+		);
+		expect(onFailed).toHaveBeenCalledTimes(retry ? 1 : 0);
+		mock.options!.onMessage!(socket, new MessageEvent('message'));
+		expect(onMessage).not.toHaveBeenCalled();
+		expect(stream.send('late')).toBe(false);
+	} finally {
+		controller.abort();
+	}
+	expect(mock.close).not.toHaveBeenCalled();
+});
+
+it('retains socket cleanup when a native close rejects invalid arguments', async () => {
+	const scope = new PluginScope(() => {});
+	mock.ws.value = {} as WebSocket;
+	mock.close.mockImplementationOnce(() => {
+		throw new DOMException('Invalid code', 'InvalidAccessError');
+	});
+	try {
+		const stream = new PluginWsClient('@test/fixture', scope, { report: vi.fn() }).connect('echo');
+		expect(() => stream.close(1006)).toThrow('Invalid code');
+	} finally {
+		await scope.close();
+	}
+	expect(mock.close).toHaveBeenCalledTimes(2);
+	expect(mock.close).toHaveBeenLastCalledWith(undefined, undefined);
+});
+
+it('rejects a task cancelled between completion and delivery consistently with its settled event', async () => {
+	const scope = new PluginScope(() => {});
+	const tasks = new PluginTasks('@test/tasks', scope, { report: vi.fn() });
+	const settled = Promise.withResolvers<PluginTaskEvent>();
+	const external = new AbortController();
+	const reason = new Error('cancel delivery');
+	try {
+		tasks.on('settled', settled.resolve);
+		tasks.on('started', () => queueMicrotask(() => external.abort(reason)));
+		const task = tasks.run(() => 42, { signal: external.signal });
+		await expect(task).rejects.toBe(reason);
+		expect(await settled.promise).toMatchObject({ outcome: 'cancelled' });
+	} finally {
 		await scope.close();
 	}
 });

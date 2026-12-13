@@ -1,23 +1,24 @@
-import { WindowLauncher } from '../../../src/window/browser/window-plugin-api.js';
+import { WindowLauncher } from '../../../frontend/shell/window/window-plugin-api.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { effectScope, nextTick, ref, shallowRef, watch } from 'vue';
 import { z } from 'zod';
-import { AppLifecycle, type PluginLifecycleApi } from '../../../src/app/browser/app-lifecycle-api.js';
-import { PluginScope } from '../../../src/plugin/plugin-api.js';
-import { PluginDependencies } from '../../../src/plugin/plugin-dependencies.js';
-import type { StateClient } from '../../../src/state/browser/state-api.js';
-import { PluginStateClient } from '../../../src/state/browser/state-plugin-client-api.js';
-import type { LogInput } from '../../../src/log/browser/log-api.js';
-import { PluginViewScope } from '../../../src/plugin/browser/plugin-view-api.js';
+import { AppLifecycle, type PluginLifecycleApi } from '../../../frontend/shell/startup/app-lifecycle-api.js';
+import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
+import { PluginDependencies } from '../../../frontend/plugin/runtime/plugin-dependencies.js';
+import type { StateClient } from '../../../frontend/platform/state/state-api.js';
+import { PluginStateClient } from '../../../frontend/platform/state/state-plugin-client-api.js';
+import type { LogInput } from '../../../frontend/platform/log/log-api.js';
+import { PluginViewScope } from '../../../frontend/plugin/runtime/plugin-view-api.js';
 import {
 	PluginRuntime,
 	type BrowserPluginTarget,
 	type PluginModuleApi,
-} from '../../../src/plugin/plugin-api.browser.js';
+} from '../../../frontend/plugin/runtime/plugin-browser-api.js';
 
 declare module 'nexus-terminal/browser' {
 	interface PluginServicesApi {
+		'@test/peer': { service: { read(): string } };
 		'@test/provider': { service: { read(): string }; catalog: { readonly entries: readonly string[] } };
 	}
 }
@@ -277,7 +278,17 @@ test('后端待就绪仍可显示组件，依赖可用后交付服务并回收 V
 	count.value = 1;
 	assert.deepEqual(saw, [1]);
 
+	let revokedBeforeNotification = false;
+	const stop = watch(
+		() => runtime.contributions.value[0]?.context.self.backend?.readiness.state,
+		() => {
+			revokedBeforeNotification = signal.aborted;
+		},
+		{ flush: 'sync' },
+	);
 	const revoked = runtime.sync([consumer, pending]);
+	stop();
+	assert.equal(revokedBeforeNotification, true);
 	assert.equal(signal.aborted, true);
 	assert.throws(() => service.read(), { code: 'PLUGIN_SERVICE_EXPIRED' });
 	await revoked;
@@ -286,6 +297,46 @@ test('后端待就绪仍可显示组件，依赖可用后交付服务并回收 V
 	assert.deepEqual(saw, [1]);
 	assert.equal(consumerActivations, 1);
 	assert.equal(runtime.contributions.value.length, 1);
+});
+
+test('批量停用时首个取消回调已无法调用同批撤销的其他服务', { timeout: 5000 }, async (t) => {
+	const { runtime } = setup();
+	t.after(() => runtime.close());
+	const bound = gate();
+	const services: { read(): string }[] = [];
+	const observed: unknown[] = [];
+	const provider: PluginModuleApi = {
+		activate(context) {
+			context.provide('service', { read: () => 'active' });
+			context.self.readiness.set({ state: 'ready' });
+		},
+	};
+	const consumer = fixture(
+		'@test/consumer',
+		{
+			activate(context) {
+				for (const id of ['@test/provider', '@test/peer'] as const) {
+					context.use({ service: [id, 'service'] }, ({ plugin, signal }) => {
+						services.push(plugin.service);
+						if (services.length === 2) bound.resolve();
+						signal.addEventListener('abort', () => {
+							const peer = services.find((service) => service !== plugin.service)!;
+							try {
+								observed.push(peer.read());
+							} catch (cause) {
+								observed.push((cause as Error).message);
+							}
+						});
+					});
+				}
+			},
+		},
+		{ '@test/provider': '*', '@test/peer': '*' },
+	);
+	await runtime.sync([consumer, fixture('@test/provider', provider), fixture('@test/peer', provider)]);
+	await bound.promise;
+	await runtime.sync([consumer]);
+	assert.deepEqual(observed, ['PLUGIN_SERVICE_EXPIRED', 'PLUGIN_SERVICE_EXPIRED']);
 });
 
 test('停用不等待迟到的激活结果，晚到的资源仍会释放', { timeout: 5000 }, async (t) => {
@@ -374,15 +425,114 @@ test('受阻的停用允许后续清单启动独立插件，同一实例和依�
 	assert.deepEqual(events, ['independent', 'old cleaned', 'replacement', 'dependent']);
 });
 
-test('依赖清理按下游顺序执行，另外的服务交付可以先完成', { timeout: 5000 }, async () => {
-	const dependencies = new PluginDependencies(
-		() => {},
-		() => {},
+test('共享依赖每轮只检查一次，读取服务不重复遍历上游，版本不符时拒绝绑定', async () => {
+	const dependencies = new PluginDependencies(assert.fail);
+	const checks: string[] = [];
+
+	function register(id: string, dependsOn: Record<string, string> = {}) {
+		const owner = dependencies.register(
+			{ id, version: '1.0.0', dependsOn },
+			new PluginScope(() => assert.fail()),
+			() => {
+				checks.push(id);
+				return true;
+			},
+		);
+		dependencies.activate(owner);
+		dependencies.setReadiness(owner, { state: 'ready' });
+		return owner;
+	}
+
+	const root = register('root');
+	register('left', { root: '*' });
+	register('right', { root: '*' });
+	const provider = register('provider', { left: '^1', right: '^1' });
+	const consumer = register('consumer', { provider: '^1' });
+	const mismatched = register('mismatched', { provider: '^2' });
+	dependencies.provide(provider, provider.scope, 'service', { read: () => 'ok' });
+	const bound = gate<{ read(): string }>();
+	let rejectedCalls = 0;
+	const selection = { api: ['provider', 'service'] } as const;
+	dependencies.use(consumer, selection, ({ plugin }) => bound.resolve(plugin.api as { read(): string }));
+	dependencies.use(mismatched, selection, () => {
+		rejectedCalls++;
+	});
+	const api = await bound.promise;
+	assert.equal(rejectedCalls, 0);
+	checks.length = 0;
+	dependencies.refresh();
+	assert.equal(checks.filter((id) => id === root.id).length, 1);
+	checks.length = 0;
+	assert.equal(api.read(), 'ok');
+	assert.equal(api.read(), 'ok');
+	assert.deepEqual(checks, []);
+	dependencies.refresh([root]);
+	assert.throws(() => api.read(), { code: 'PLUGIN_SERVICE_EXPIRED' });
+	await dependencies.drain(root);
+});
+
+test('依赖快速恢复仍等待上次异步初始化交还资源，禁止迟到绑定再次提供服务', { timeout: 5000 }, async (t) => {
+	const { runtime, events } = setup();
+	t.after(() => runtime.close());
+	const entered = gate<AbortSignal>();
+	const release = gate();
+	const rebound = gate();
+	const order: string[] = [];
+	const provider = fixture('@test/provider', {
+		activate(context) {
+			context.provide('service', { read: () => 'ok' });
+			context.self.readiness.set({ state: 'ready' });
+		},
+	});
+	const consumer = fixture(
+		'@test/consumer',
+		{
+			activate(context) {
+				context.use({ upstream: ['@test/provider', 'service'] }, async (scope) => {
+					if (order.length) {
+						order.push('rebound');
+						rebound.resolve();
+						return;
+					}
+					order.push('started');
+					entered.resolve(scope.signal);
+					await release.promise;
+					assert.throws(() => scope.provide('service', scope.plugin.upstream), {
+						code: 'PLUGIN_CONTEXT_EXPIRED',
+					});
+					return () => {
+						order.push('disposed');
+					};
+				});
+			},
+		},
+		{ '@test/provider': '*' },
 	);
+	await runtime.sync([consumer, provider]);
+	const first = await entered.promise;
+	try {
+		await runtime.sync([
+			consumer,
+			{ ...provider, backend: { runtime: 'running', readiness: { state: 'pending' } } },
+		]);
+		await runtime.sync([consumer, provider]);
+		assert.ok(first.aborted);
+		assert.deepEqual(order, ['started']);
+	} finally {
+		release.resolve();
+	}
+	await rebound.promise;
+	assert.deepEqual(order, ['started', 'disposed', 'rebound']);
+	assert.deepEqual(events, []);
+});
+
+test('依赖清理按下游顺序执行，另外的服务交付可以先完成', { timeout: 5000 }, async () => {
+	const dependencies = new PluginDependencies(() => {});
 	const events: string[] = [];
 	const release = gate();
 	const entered = gate();
 	const connected = gate();
+	const middleSetup = gate();
 
 	const register = (id: string, dependsOn: Record<string, string> = {}) => {
 		const owner = dependencies.register({ id, version: '1.0.0', dependsOn }, new PluginScope(() => {}));
@@ -397,11 +547,15 @@ test('依赖清理按下游顺序执行，另外的服务交付可以先完成',
 	const consumer = register('@test/next', { [other.id]: '^1.0.0' });
 	dependencies.provide(root, root.scope, 'service', {});
 	dependencies.provide(other, other.scope, 'service', {});
-	dependencies.use(middle, { upstream: [root.id, 'service'] }, (scope) => {
+	dependencies.use(middle, { upstream: [root.id, 'service'] }, async (scope) => {
 		scope.provide('service', {});
 		scope.onDispose(() => {
 			events.push('middle');
 		});
+		await middleSetup.promise;
+		return () => {
+			events.push('middle setup cleanup');
+		};
 	});
 	dependencies.use(leaf, { upstream: [middle.id, 'service'] }, (scope) => {
 		scope.onDispose(async () => {
@@ -417,10 +571,11 @@ test('依赖清理按下游顺序执行，另外的服务交付可以先完成',
 	dependencies.setReadiness(root, { state: 'ready' });
 	dependencies.setReadiness(middle, { state: 'ready' });
 	await connected.promise;
-	dependencies.markStopping(root);
+	dependencies.refresh([root]);
 	const stopping = dependencies.drain(root);
 	try {
 		await entered.promise;
+		middleSetup.resolve();
 		dependencies.setReadiness(other, { state: 'ready' });
 		await new Promise<void>((resolve) => setImmediate(resolve));
 		assert.deepEqual(events, ['independent']);
@@ -428,7 +583,7 @@ test('依赖清理按下游顺序执行，另外的服务交付可以先完成',
 		release.resolve();
 		await stopping;
 	}
-	assert.deepEqual(events, ['independent', 'leaf', 'middle']);
+	assert.deepEqual(events, ['independent', 'leaf', 'middle setup cleanup', 'middle']);
 });
 
 test('同一插件贡献重复时回滚整批，并继续加载无关插件', async (t) => {

@@ -1,6 +1,6 @@
 import { mount } from '@vue/test-utils';
 import { it, expect } from 'vitest';
-import UiTabs from '../../../src/ui/browser/components/UiTabs.vue';
+import UiTabs from '../../../frontend/ui/components/UiTabs.vue';
 it('selects panels, preserving inactive content only when stable height is requested', async () => {
 	const wrapper = mount(UiTabs, {
 		props: {

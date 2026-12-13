@@ -1,11 +1,18 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { flushPromises } from '@vue/test-utils';
-import { effectScope, nextTick, shallowRef } from 'vue';
-import { LayoutProfileSchema, resolveLayoutProfile } from '../../../src/layout/layout-api.js';
-import { PluginScope } from '../../../src/plugin/plugin-api.js';
-import type { PluginContextApi } from '../../../src/plugin/plugin-api.browser.js';
-import { WindowApi, type WindowApplication } from '../../../src/window/browser/window-api.js';
-import { WindowChrome } from '../../../src/window/browser/window-chrome.js';
+import { flushPromises, mount } from '@vue/test-utils';
+import { defineComponent, effectScope, h, nextTick, shallowRef } from 'vue';
+import {
+	LayoutProfileSchema,
+	resolveLayoutProfile,
+	useVisibleViewport,
+} from '../../../frontend/shell/layout/layout-api.js';
+import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
+import type { PluginContextApi } from '../../../frontend/plugin/runtime/plugin-browser-api.js';
+import { createI18n } from 'vue-i18n';
+import { useDismissLayer } from '../../../frontend/ui/ui-dismiss-layer-api.js';
+import { appMessages } from '../../../frontend/shell/startup/app-messages.js';
+import { WindowApi, WindowLayer, type WindowApplication } from '../../../frontend/shell/window/window-api.js';
+import { WindowChrome } from '../../../frontend/shell/window/window-chrome.js';
 
 const settings: WindowApplication = {
 	key: 'settings',
@@ -19,6 +26,34 @@ const logs: WindowApplication = {
 };
 
 afterEach(() => localStorage.clear());
+
+it('reaches every minimized window from a single dock entry and skips closing windows', () => {
+	const scope = effectScope();
+	const windows = scope.run(() => new WindowApi({ report: vi.fn() }, () => false))!;
+	const app = { ...logs, multipleWindows: true };
+	try {
+		const first = windows.open(app)!;
+		const second = windows.open(app)!;
+		const third = windows.open(app)!;
+		for (const item of windows.items.value) item.minimized = true;
+		windows.toggle(app);
+		expect(windows.active.value).toBe(third);
+		windows.toggle(app);
+		expect(windows.active.value).toBe(first);
+		windows.toggle(app);
+		expect(windows.active.value).toBe(second);
+		third.closing = true;
+		windows.toggle(app);
+		expect(windows.active.value).toBe(first);
+		second.closing = true;
+		windows.toggle(app);
+		expect(windows.active.value).toBeUndefined();
+		windows.toggle(app);
+		expect(windows.active.value).toBe(first);
+	} finally {
+		scope.stop();
+	}
+});
 
 it.each([
 	[0, 'compact'],
@@ -101,7 +136,18 @@ it('waits for the old view to drain before reattaching a window whose dependency
 		const current = item.pluginView?.api;
 		expect(current).toBeDefined();
 		expect(current).not.toBe(old);
-		expect(current?.state.value).toEqual({ focused: true, mode: 'maximized' });
+		expect(current?.state.value).toEqual({ compact: false, focused: true, mode: 'maximized' });
+		windows.resize(639, 390);
+		expect(current?.state.value).toEqual({ compact: true, focused: true, mode: 'maximized' });
+		current?.restore();
+		expect(current?.state.value).toEqual({ compact: true, focused: true, mode: 'normal' });
+		// 安全区缩小内容宽度时分档仍按完整视口计算。
+		windows.resize(612, 390, resolveLayoutProfile(640));
+		expect(current?.state.value.compact).toBe(false);
+		for (const width of [699, 700]) {
+			windows.resize(width, 390);
+			expect(current?.state.value.compact).toBe(false);
+		}
 		expect(windows.items.value).toEqual([item]);
 	} finally {
 		released.resolve();
@@ -145,5 +191,167 @@ it('a pending title action does not repeat or block other actions, and withdrawn
 	} finally {
 		gate.resolve();
 		await scope.close();
+	}
+});
+
+it('窗口开始关闭后不再读取插件动作', async () => {
+	const scope = new PluginScope(() => {});
+	const chrome = new WindowChrome(scope, { report: vi.fn() });
+	const read = vi.fn(() => [{ id: 'save', label: 'Save' }]);
+	const onSelect = vi.fn();
+	chrome.registerActions({ items: read, onSelect });
+	const { registration } = chrome.actions.value[0]!;
+	scope.abort();
+	chrome.action(registration, 'save');
+	expect(chrome.actions.value).toEqual([]);
+	expect(read).toHaveBeenCalledTimes(1);
+	expect(onSelect).not.toHaveBeenCalled();
+	await scope.close();
+});
+
+it('读取标签时关闭窗口，不再执行原标签的动作', async () => {
+	const scope = new PluginScope(() => {});
+	const chrome = new WindowChrome(scope, { report: vi.fn() });
+	const onSelect = vi.fn();
+	let closing = false;
+	chrome.registerTabs({
+		activeId: 'one',
+
+		items() {
+			if (closing) scope.abort();
+			return [{ id: 'one', label: 'One' }];
+		},
+
+		onSelect,
+	});
+	const registration = chrome.tabs.value!.id;
+	closing = true;
+	chrome.tab(registration, 'select', 'one');
+	expect(chrome.tabs.value).toBeUndefined();
+	expect(onSelect).not.toHaveBeenCalled();
+	await scope.close();
+});
+
+it('读取动作列表时撤销登记，不再执行本次选择', async () => {
+	const scope = new PluginScope(() => {});
+	const chrome = new WindowChrome(scope, { report: vi.fn() });
+	const onSelect = vi.fn();
+	let withdrawn = false;
+	const release = chrome.registerActions({
+		items() {
+			if (withdrawn) release();
+			return [{ id: 'save', label: 'Save' }];
+		},
+
+		onSelect,
+	});
+	const { registration } = chrome.actions.value[0]!;
+	withdrawn = true;
+	chrome.action(registration, 'save');
+	expect(chrome.actions.value).toEqual([]);
+	expect(onSelect).not.toHaveBeenCalled();
+	await scope.close();
+});
+
+it('手机桌面按窗口标识恢复最小化的实例', () => {
+	const scope = effectScope();
+	const windows = scope.run(() => new WindowApi({ report: vi.fn() }, () => false))!;
+	windows.resize(320, 640);
+	try {
+		const app = { ...logs, multipleWindows: true };
+		const first = windows.open(app)!;
+		const next = windows.open(app)!;
+		for (const item of windows.items.value) item.minimized = true;
+		windows.focus(first);
+		expect(windows.active.value).toBe(first);
+		expect(next.minimized).toBe(true);
+		windows.focus(next);
+		expect(windows.active.value).toBe(next);
+	} finally {
+		windows.close();
+		scope.stop();
+	}
+});
+
+it('紧凑窗口保留最小化和关闭，返回先退出前台详情和已有最大化状态', async () => {
+	const scope = effectScope();
+	const log = { report: vi.fn() };
+	const windows = scope.run(() => new WindowApi(log, () => false))!;
+	windows.resize(320, 640);
+	const background = windows.open(settings)!;
+	const front = windows.open(logs)!;
+	const dismissed = vi.fn();
+	const Detail = defineComponent({
+		setup() {
+			const open = shallowRef(true);
+			useDismissLayer(
+				() => open.value,
+				() => {
+					open.value = false;
+					dismissed();
+					return true;
+				},
+			);
+			return () => h('input');
+		},
+	});
+	const layer = mount(WindowLayer, {
+		attachTo: document.body,
+		props: { windows, log, profile: 'compact', escapeAction: 'minimize' },
+		slots: { default: Detail },
+		global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: appMessages })] },
+	});
+	try {
+		const first = layer.get('[data-window-id="1"]');
+		const second = layer.get('[data-window-id="2"]');
+		expect(first.attributes()).toHaveProperty('inert');
+		expect(second.findAll('.application-window__controls button')).toHaveLength(2);
+		front.maximized = true;
+		expect(front.maximized).toBe(true);
+		await second.trigger('keydown', { key: 'Escape' });
+		expect(dismissed).toHaveBeenCalledTimes(1);
+		expect(front.maximized).toBe(true);
+		expect(background.dismissLayers?.value).toHaveLength(1);
+		await second.trigger('keydown', { key: 'Escape' });
+		expect(front.maximized).toBe(false);
+		expect(front.minimized).toBe(false);
+		await second.trigger('keydown', { key: 'Escape' });
+		expect(front.minimized).toBe(true);
+		expect(windows.active.value).toBe(background);
+	} finally {
+		layer.unmount();
+		windows.close();
+		scope.stop();
+	}
+});
+
+it('只补偿实际键盘遮挡，不重复缩小布局视口，缩放时和卸载后忽略位移', async () => {
+	const scope = effectScope();
+	const viewport = Object.assign(new EventTarget(), { height: 480, scale: 1, offsetTop: 20 });
+	vi.stubGlobal('visualViewport', viewport);
+	vi.stubGlobal('innerHeight', 800);
+	try {
+		const { viewportTop, viewportBottom } = scope.run(useVisibleViewport)!;
+		await nextTick();
+		expect([viewportTop.value, viewportBottom.value]).toEqual([20, 300]);
+		viewport.scale = 1.5;
+		viewport.dispatchEvent(new Event('resize'));
+		expect([viewportTop.value, viewportBottom.value]).toEqual([0, 0]);
+		viewport.scale = 1;
+		viewport.height = 800;
+		viewport.offsetTop = 0;
+		viewport.dispatchEvent(new Event('resize'));
+		expect([viewportTop.value, viewportBottom.value]).toEqual([0, 0]);
+		viewport.height = 500;
+		viewport.offsetTop = 30;
+		viewport.dispatchEvent(new Event('scroll'));
+		expect([viewportTop.value, viewportBottom.value]).toEqual([30, 270]);
+		scope.stop();
+		viewport.offsetTop = 0;
+		viewport.dispatchEvent(new Event('scroll'));
+		expect([viewportTop.value, viewportBottom.value]).toEqual([30, 270]);
+	} finally {
+		scope.stop();
+		vi.unstubAllGlobals();
 	}
 });

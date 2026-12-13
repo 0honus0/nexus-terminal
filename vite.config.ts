@@ -35,7 +35,7 @@ const allowedHosts = externalOrigin === undefined ? [] : [new URL(externalOrigin
 const proxy = { '/api': backendProxy(process.env.BACKEND_URL ?? 'http://127.0.0.1:9999', externalOrigin) };
 
 export default defineConfig({
-	root: fileURLToPath(new URL('./src/app/browser', import.meta.url)),
+	root: fileURLToPath(new URL('./frontend/shell/startup', import.meta.url)),
 	plugins: [
 		vue(),
 		{
@@ -43,7 +43,7 @@ export default defineConfig({
 
 			configureServer({ watcher }) {
 				// Vue 的仅类型依赖可能在 Vite 根目录之外，源码变化也要让组件重新编译。
-				watcher.add(fileURLToPath(new URL('./src', import.meta.url)));
+				watcher.add(fileURLToPath(new URL('./frontend', import.meta.url)));
 			},
 		},
 	],

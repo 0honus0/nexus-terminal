@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import ranges from '../../../internal/catalog/testdata/ranges.json' with { type: 'json' };
-import { PluginManifestSchema } from '../../../src/plugin/plugin-manifest-types.js';
-import { MarketplaceInstallPlanSchema } from '../../../src/marketplace/marketplace-install-types.js';
+import ranges from '../../../internal/plugin/catalog/testdata/ranges.json' with { type: 'json' };
+import { PluginManifestSchema } from '../../../frontend/plugin/runtime/plugin-manifest-types.js';
+import { marketplaceInstalledPresentation } from '../../../frontend/app/marketplace/marketplace-presentation.js';
+import { MarketplaceConfirmInstallSchema } from '../../../frontend/app/marketplace/marketplace-http-types.js';
+import { MarketplaceInstallPlanSchema } from '../../../frontend/app/marketplace/marketplace-install-types.js';
 import {
 	MarketplaceFrontendsSchema,
 	MarketplacePluginSchema,
 	MarketplaceOperationSchema,
-} from '../../../src/marketplace/marketplace-types.js';
+} from '../../../frontend/app/marketplace/marketplace-types.js';
 
 const source = {
 	kind: 'repository',
@@ -44,8 +46,76 @@ test('市场清单的宿主和插件依赖范围与 Go 目录契约一致', () =
 	}
 });
 
+test('浏览器拒绝宿主不接受的清单字段，并保留合法版本的构建信息', () => {
+	const version = '1.0.0-rc.1+build.2';
+	assert.equal(PluginManifestSchema.parse({ ...manifest, version }).version, version);
+	for (const change of [
+		{ version: 'v1.0.0' },
+		{ version: ' 1.0.0' },
+		{ displayName: ' App' },
+		{ nexus: { ...manifest.nexus, icon: 'Not An Icon' } },
+		{ nexus: { ...manifest.nexus, i18n: { zh: { displayName: '应用 ' } } } },
+	])
+		assert.equal(PluginManifestSchema.safeParse({ ...manifest, ...change }).success, false);
+});
+
+test('应用配置状态合并同版本后端与前端就绪信息，停用和依赖受阻时不开放配置入口', () => {
+	const { pluginId, version } = source;
+	const item = MarketplacePluginSchema.parse({
+		pluginId,
+		version,
+		dependsOn: {},
+		hasBackend: false,
+		source,
+		enabled: true,
+		kind: 'application',
+		issue: null,
+		runtime: null,
+	});
+	const reason = { code: 'PLUGIN_CONFIGURATION_REQUIRED' } as const;
+	const readiness = { state: 'pending', reason: { ...reason, applicationId: 'frontend' } } as const;
+	const frontend = { id: 'frontend', readiness };
+	const backend = { id: 'backend', readiness };
+	const entries = [frontend, backend];
+	const live = {
+		pluginId,
+		version,
+		runtime: 'running',
+		readiness: { state: 'pending', reason: { ...reason, applicationId: 'backend' } },
+		issues: [],
+	} as const;
+	assert.deepEqual(marketplaceInstalledPresentation(item, undefined, entries), {
+		status: 'configuration',
+		configuration: frontend,
+	});
+	assert.equal(marketplaceInstalledPresentation(item, live, entries).configuration, backend);
+	assert.equal(
+		marketplaceInstalledPresentation(item, { ...live, version: '0.9.0' }, entries).configuration,
+		frontend,
+	);
+	assert.deepEqual(marketplaceInstalledPresentation({ ...item, enabled: false }, live, entries), {
+		status: 'disabled',
+	});
+	assert.deepEqual(marketplaceInstalledPresentation(item, live, entries, true), { status: 'blocked' });
+	const blocked = MarketplacePluginSchema.parse({
+		...item,
+		dependsOn: { theme: '^1.0.0' },
+		blocked: { code: 'PLUGIN_DEPENDENCY_NOT_RUNNING', pluginId: 'theme' },
+	});
+	assert.deepEqual(marketplaceInstalledPresentation(blocked, undefined, []), { status: 'blocked' });
+});
+
+const revision = 'a'.repeat(64);
+
+test('安装只提交目标和预览摘要', () => {
+	const confirmation = { target: source, revision };
+	assert.deepEqual(MarketplaceConfirmInstallSchema.parse(confirmation), confirmation);
+	assert.equal(MarketplaceConfirmInstallSchema.safeParse({ ...confirmation, steps: [install] }).success, false);
+	assert.equal(MarketplaceConfirmInstallSchema.safeParse({ target: source, revision: 'invalid' }).success, false);
+});
+
 function accepted(step: unknown) {
-	return MarketplaceInstallPlanSchema.safeParse({ target: source, steps: [step], blockers: [] }).success;
+	return MarketplaceInstallPlanSchema.safeParse({ target: source, revision, steps: [step], blockers: [] }).success;
 }
 
 test('原生安装要求匹配 ABI 和入口，允许复用已安装的后端', () => {

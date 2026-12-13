@@ -6,7 +6,7 @@ COPY scripts/format ./scripts/format
 RUN npm install --global "$(node -p "require('./package.json').packageManager")" \
     && pnpm config set store-dir /pnpm/store
 RUN --mount=type=cache,target=/pnpm/store pnpm install --frozen-lockfile
-COPY src ./src
+COPY frontend ./frontend
 COPY tsconfig.json vite.config.ts ./
 COPY scripts/bundle.mjs ./scripts/bundle.mjs
 RUN pnpm build:frontend && node scripts/bundle.mjs

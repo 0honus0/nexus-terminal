@@ -4,11 +4,12 @@ import {
 	computeDesktopGridMetrics,
 	DesktopApi,
 	paginateDesktopPages,
-} from '../../../src/desktop/browser/desktop-api.js';
-import { useDesktopPreload } from '../../../src/desktop/browser/desktop-preload.js';
-import type { PluginComponentEntry, PluginContextApi } from '../../../src/plugin/plugin-api.browser.js';
-import { PluginScope } from '../../../src/plugin/plugin-api.js';
-import type { WindowApplication } from '../../../src/window/browser/window-api.js';
+} from '../../../frontend/shell/desktop/desktop-api.js';
+import { useDesktopNavigation } from '../../../frontend/shell/desktop/desktop-navigation.js';
+import { useDesktopPreload } from '../../../frontend/shell/desktop/desktop-preload.js';
+import type { PluginComponentEntry, PluginContextApi } from '../../../frontend/plugin/runtime/plugin-browser-api.js';
+import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
+import type { WindowApplication } from '../../../frontend/shell/window/window-api.js';
 
 const layoutKey = 'nexus.desktop.pages';
 const scopes: EffectScope[] = [];
@@ -23,6 +24,49 @@ function openDesktop() {
 afterEach(() => {
 	for (const scope of scopes.splice(0)) scope.stop();
 	localStorage.clear();
+});
+
+it('横滑只翻动画布，保留部件和输入框自身的触摸操作', async () => {
+	const canvas = document.createElement('div');
+	const widget = document.createElement('section');
+	widget.className = 'desktop-widget';
+	const input = document.createElement('input');
+	canvas.append(widget, input);
+	const scope = effectScope();
+	scopes.push(scope);
+	const step = vi.fn();
+	let blocked = false;
+	scope.run(() => useDesktopNavigation(shallowRef(canvas), () => blocked, step));
+	await nextTick();
+
+	function swipe(target: HTMLElement, end = 'touchend', multi = false) {
+		function dispatch(type: string, ...xs: number[]) {
+			const event = new TouchEvent(type, {
+				bubbles: true,
+				cancelable: true,
+				touches: xs.map((clientX) => ({ clientX, clientY: 30 }) as Touch),
+			});
+			target.dispatchEvent(event);
+			return event;
+		}
+
+		dispatch('touchstart', 180);
+		if (multi) dispatch('touchstart', 180, 100);
+		const move = dispatch('touchmove', 50);
+		dispatch(end);
+		return move;
+	}
+
+	expect(swipe(widget).defaultPrevented).toBe(false);
+	expect(swipe(input).defaultPrevented).toBe(false);
+	swipe(canvas, 'touchcancel');
+	swipe(canvas, 'touchend', true);
+	blocked = true;
+	swipe(canvas);
+	expect(step).not.toHaveBeenCalled();
+	blocked = false;
+	swipe(canvas);
+	expect(step).toHaveBeenCalledExactlyOnceWith(1);
 });
 
 it('撤销卡住的预加载后，继续预加载其他桌面应用', async () => {
@@ -95,7 +139,7 @@ it.each([
 ])('%s布局回退到默认桌面，用户编辑后才替换原记录', async (_, invalid) => {
 	localStorage.setItem(layoutKey, invalid);
 	const { desktop, log } = openDesktop();
-	const settings = { key: 'settings', label: 'Settings', w: 2, h: 1 };
+	const settings = { key: 'settings', w: 2, h: 1 };
 	desktop.ensure('compact', [settings]);
 	await nextTick();
 	expect(desktop.page('compact').tiles).toEqual([{ ...settings, x: 0, y: 0 }]);
@@ -113,9 +157,9 @@ it.each([
 
 it('目标页满时保留全部格位，隐藏卡片和视口分档各自持久化', async () => {
 	const { desktop, log } = openDesktop();
-	const settings = { key: 'settings', label: 'Settings', w: 2, h: 1 };
+	const settings = { key: 'settings', w: 2, h: 1 };
 	const fullPage = desktop.page('compact').id;
-	desktop.add('compact', { key: 'full', label: 'Full', w: 4, h: 6 });
+	desktop.add('compact', { key: 'full', w: 4, h: 6 });
 	desktop.addPage('compact');
 	const secondPage = desktop.page('compact').id;
 	desktop.add('compact', settings);
@@ -141,9 +185,9 @@ it('目标页满时保留全部格位，隐藏卡片和视口分档各自持久�
 it('跨页移动能使用第六行，重新打开保留位置', async () => {
 	const { desktop } = openDesktop();
 	const destination = desktop.page('compact').id;
-	desktop.add('compact', { key: 'widget', label: 'Widget', w: 4, h: 5 });
+	desktop.add('compact', { key: 'widget', w: 4, h: 5 });
 	desktop.addPage('compact');
-	const tile = { key: 'settings', label: 'Settings', w: 1, h: 1 };
+	const tile = { key: 'settings', w: 1, h: 1 };
 	desktop.add('compact', tile);
 	expect(desktop.moveTile('compact', tile.key, destination)).toBe(true);
 	await nextTick();
@@ -156,10 +200,10 @@ it('跨页移动能使用第六行，重新打开保留位置', async () => {
 it('跨页拖动使用目标格位附近的空位并保留目标页的既有卡片', () => {
 	const { desktop } = openDesktop();
 	const destination = desktop.page('compact').id;
-	const occupied = { key: 'widget', label: 'Widget', x: 2, y: 2, w: 1, h: 1 };
+	const occupied = { key: 'widget', x: 2, y: 2, w: 1, h: 1 };
 	desktop.setTiles('compact', destination, [occupied]);
 	desktop.addPage('compact');
-	const tile = { key: 'settings', label: 'Settings', w: 2, h: 1 };
+	const tile = { key: 'settings', w: 2, h: 1 };
 	desktop.add('compact', tile);
 
 	expect(desktop.moveTile('compact', tile.key, destination, { x: 2, y: 2 })).toBe(true);
@@ -185,21 +229,21 @@ it('三档网格行高与列宽联动，短视口做无损溢出分页且保留�
 	expect(short).toEqual({ cellHeight: 97, margin: 7, visibleRows: 2 });
 
 	const tiles = [
-		{ key: 'a', label: 'A', x: 0, y: 0, w: 1, h: 1 },
-		{ key: 'tall', label: 'Tall', x: 1, y: 0, w: 1, h: 4 },
-		{ key: 'b', label: 'B', x: 0, y: 2, w: 2, h: 1 },
-		{ key: 'c', label: 'C', x: 0, y: 5, w: 1, h: 1 },
+		{ key: 'a', x: 0, y: 0, w: 1, h: 1 },
+		{ key: 'tall', x: 1, y: 0, w: 1, h: 4 },
+		{ key: 'b', x: 0, y: 2, w: 2, h: 1 },
+		{ key: 'c', x: 0, y: 5, w: 1, h: 1 },
 	];
 	const pages = [{ id: 'home', tiles }];
 	const sliced = paginateDesktopPages(pages, 4, short.visibleRows);
 	expect(sliced).toHaveLength(2);
 	expect(sliced[0]!.page.tiles).toEqual([
-		{ key: 'a', label: 'A', x: 0, y: 0, w: 1, h: 1 },
-		{ key: 'tall', label: 'Tall', x: 1, y: 0, w: 1, h: 2 },
+		{ key: 'a', x: 0, y: 0, w: 1, h: 1 },
+		{ key: 'tall', x: 1, y: 0, w: 1, h: 2 },
 	]);
 	expect(sliced[1]!.page.tiles).toEqual([
-		{ key: 'b', label: 'B', x: 0, y: 0, w: 2, h: 1 },
-		{ key: 'c', label: 'C', x: 2, y: 0, w: 1, h: 1 },
+		{ key: 'b', x: 0, y: 0, w: 2, h: 1 },
+		{ key: 'c', x: 2, y: 0, w: 1, h: 1 },
 	]);
 	expect(tiles[1]!.h).toBe(4);
 	expect(tiles[3]!.y).toBe(5);
@@ -211,31 +255,30 @@ it('三档网格行高与列宽联动，短视口做无损溢出分页且保留�
 
 it('显示应用时使用 1×1 磁贴，手动加入较宽磁贴时受列数约束', () => {
 	const { desktop } = openDesktop();
-	desktop.setTileVisible('plugin:a', 'A', true);
-	for (const profile of ['compact', 'medium', 'wide'] as const)
-		desktop.add(profile, { key: 'plugin:b', label: 'B', w: 6, h: 2 });
+	desktop.setTileVisible('plugin:a', true);
+	for (const profile of ['compact', 'medium', 'wide'] as const) desktop.add(profile, { key: 'plugin:b', w: 6, h: 2 });
 	expect(desktop.page('compact').tiles).toEqual([
-		{ key: 'plugin:a', label: 'A', x: 0, y: 0, w: 1, h: 1 },
-		{ key: 'plugin:b', label: 'B', x: 0, y: 1, w: 4, h: 2 },
+		{ key: 'plugin:a', x: 0, y: 0, w: 1, h: 1 },
+		{ key: 'plugin:b', x: 0, y: 1, w: 4, h: 2 },
 	]);
 	expect(desktop.page('medium').tiles).toEqual([
-		{ key: 'plugin:a', label: 'A', x: 0, y: 0, w: 1, h: 1 },
-		{ key: 'plugin:b', label: 'B', x: 0, y: 1, w: 6, h: 2 },
+		{ key: 'plugin:a', x: 0, y: 0, w: 1, h: 1 },
+		{ key: 'plugin:b', x: 0, y: 1, w: 6, h: 2 },
 	]);
 	expect(desktop.page('wide').tiles).toEqual([
-		{ key: 'plugin:a', label: 'A', x: 0, y: 0, w: 1, h: 1 },
-		{ key: 'plugin:b', label: 'B', x: 1, y: 0, w: 6, h: 2 },
+		{ key: 'plugin:a', x: 0, y: 0, w: 1, h: 1 },
+		{ key: 'plugin:b', x: 1, y: 0, w: 6, h: 2 },
 	]);
 });
 
 it('删除一页时若只放得下部分磁贴，保留原页及已有磁贴的位置', async () => {
 	const { desktop, log } = openDesktop();
 	const original = desktop.page('compact').id;
-	desktop.add('compact', { key: 'original', label: 'Original', w: 4, h: 5 });
+	desktop.add('compact', { key: 'original', w: 4, h: 5 });
 	desktop.addPage('compact');
 	const extra = desktop.page('compact').id;
-	desktop.add('compact', { key: 'wide', label: 'Wide', w: 4, h: 1 });
-	desktop.add('compact', { key: 'small', label: 'Small', w: 1, h: 1 });
+	desktop.add('compact', { key: 'wide', w: 4, h: 1 });
+	desktop.add('compact', { key: 'small', w: 1, h: 1 });
 	await nextTick();
 	const before = localStorage.getItem(layoutKey);
 	desktop.removePage('compact', extra);
@@ -249,4 +292,19 @@ it('删除一页时若只放得下部分磁贴，保留原页及已有磁贴的�
 	desktop.removePage('compact', extra);
 	expect(desktop.page('compact').id).toBe(original);
 	expect(desktop.page('compact').tiles.map(({ key }) => key)).toEqual(['wide', 'small']);
+});
+
+it('布局只保存稳定键和格位，语言变化不改写布局', async () => {
+	const { desktop } = openDesktop();
+	const tile = { key: 'builtin:settings', label: 'Settings', w: 1, h: 1 };
+	desktop.ensure('compact', [tile]);
+	await nextTick();
+	const stored = localStorage.getItem(layoutKey)!;
+	expect(JSON.parse(stored).compact.pages[0].tiles).toEqual([{ key: tile.key, x: 0, y: 0, w: 1, h: 1 }]);
+	const reloaded = openDesktop();
+	tile.label = '设置';
+	reloaded.desktop.ensure('compact', [tile]);
+	await nextTick();
+	expect(localStorage.getItem(layoutKey)).toBe(stored);
+	expect(reloaded.log.report).not.toHaveBeenCalled();
 });

@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
-import UiResizeHandle from '../../../src/ui/browser/components/UiResizeHandle.vue';
-import { uiResizeEdges } from '../../../src/ui/browser/ui-components-api.js';
+import UiResizeHandle from '../../../frontend/ui/components/UiResizeHandle.vue';
+import { uiResizeEdges } from '../../../frontend/ui/ui-components-api.js';
 
 it('opts into explicit outer edges without adding keyboard stops and forwards attributes to the corner button', async () => {
 	const wrapper = mount(UiResizeHandle, {

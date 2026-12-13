@@ -4,8 +4,8 @@
 !pnpm-workspace.yaml
 !tsconfig.json
 !vite.config.ts
-!src
-!src/**
+!frontend
+!frontend/**
 !scripts
 !scripts/format
 !scripts/format/**

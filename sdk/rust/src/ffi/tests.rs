@@ -78,6 +78,37 @@ fn invoke(api: &PluginApi, method: &CStr, input: &[u8]) -> Option<Value> {
 }
 
 #[test]
+fn cancellation_requires_an_explicit_active_request() {
+    struct Probe(Option<Value>);
+
+    impl Host for Probe {
+        fn invoke(&self, method: &CStr, input: Value) -> Result<Value, Problem> {
+            assert_eq!(method, c"request.cancelled");
+            assert_eq!(input, json!({}));
+            self.0.clone().ok_or(INTERNAL)
+        }
+
+        fn get(&self, _: &str) -> Result<Value, Problem> {
+            unreachable!()
+        }
+
+        fn set(&self, _: &str, _: &Value) -> Result<(), Problem> {
+            unreachable!()
+        }
+
+        fn uuid(&self) -> Result<String, Problem> {
+            unreachable!()
+        }
+    }
+
+    assert!(Probe(None).cancelled());
+    assert!(Probe(Some(json!({}))).cancelled());
+    assert!(Probe(Some(json!({"cancelled":"false"}))).cancelled());
+    assert!(Probe(Some(json!({"cancelled":true}))).cancelled());
+    assert!(!Probe(Some(json!({"cancelled":false}))).cancelled());
+}
+
+#[test]
 fn abi_lifecycle_and_callback_ownership() {
     let mut host = HostApi {
         abi_version: 0,

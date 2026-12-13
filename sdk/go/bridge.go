@@ -52,26 +52,39 @@ func (s *storage) Host(method string, input, output any) error {
 	if err != nil || len(raw) > C.NEXUS_BUFFER_MAX || len(method) > C.NEXUS_METHOD_MAX || strings.ContainsRune(method, 0) {
 		return errStorage
 	}
+	reply, err := s.invoke(method, raw, output != nil)
+	if err != nil {
+		return err
+	}
+	// Plugin decoders may make another callback on the same storage object.
+	if output != nil && json.Unmarshal(reply, output) != nil {
+		return errStorage
+	}
+	return nil
+}
+
+// Keep close from retiring the host table until the C buffer is returned.
+func (s *storage) invoke(method string, raw []byte, readReply bool) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return errStorage
+		return nil, errStorage
 	}
 	name := C.CString(method)
 	defer C.free(unsafe.Pointer(name))
 	var result C.nexus_buffer
 	rc := C.nexus_invoke(name, (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(raw))), C.size_t(len(raw)), &result)
 	if result.ptr == nil {
-		return errStorage
+		return nil, errStorage
 	}
 	defer C.nexus_release(result)
 	if rc != 0 || result.len > C.NEXUS_BUFFER_MAX {
-		return errStorage
+		return nil, errStorage
 	}
-	if output != nil && json.Unmarshal(C.GoBytes(result.ptr, C.int(result.len)), output) != nil {
-		return errStorage
+	if !readReply {
+		return nil, nil
 	}
-	return nil
+	return C.GoBytes(result.ptr, C.int(result.len)), nil
 }
 
 func (s *storage) Get(key string) (any, error) {
@@ -88,12 +101,9 @@ func (s *storage) Set(key string, value any) error {
 
 //export nexusGoShutdown
 func nexusGoShutdown() {
-	defer func() { _ = recover() }()
 	instance.mu.Lock()
-	defer instance.mu.Unlock()
-	if instance.shutdown != nil {
-		instance.shutdown()
-	}
+	shutdown := instance.shutdown
+	instance.name, instance.version = "", ""
 	instance.handle = nil
 	instance.rpc = nil
 	instance.socket = nil
@@ -101,4 +111,12 @@ func nexusGoShutdown() {
 	instance.onTick = nil
 	instance.onStop = nil
 	instance.shutdown = nil
+	instance.mu.Unlock()
+
+	// The host keeps the image mapped. Even a panicking hook must not leave
+	// the previous handlers reachable or unwind across the C boundary.
+	if shutdown != nil {
+		defer func() { _ = recover() }()
+		shutdown()
+	}
 }

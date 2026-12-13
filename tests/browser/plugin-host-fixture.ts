@@ -1,17 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { chromium, test as base, type WebSocketRoute } from '@playwright/test';
-import { marketplaceFrontendBase } from '../../src/marketplace/marketplace-http-types.js';
+import { marketplaceFrontendBase } from '../../frontend/app/marketplace/marketplace-http-types.js';
 import {
 	MarketplaceCleanupTopic,
 	MarketplaceFrontendsTopic,
 	MarketplaceOperationsTopic,
 	MarketplacePluginId,
 	type MarketplaceOperation,
-} from '../../src/marketplace/marketplace-types.js';
-import { PluginRuntimeStateTopic, type PluginRuntimeInfo } from '../../src/plugin/plugin-state-types.js';
-import { settingsBase } from '../../src/settings/settings-http-types.js';
-import { defaultSettings, SettingsPatchSchema, SettingsTopic } from '../../src/settings/settings-types.js';
-import { StateCommandSchema, stateTopicKey, type StateTopic } from '../../src/state/state-ws-types.js';
+} from '../../frontend/app/marketplace/marketplace-types.js';
+import { PluginRuntimeStateTopic, type PluginRuntimeInfo } from '../../frontend/plugin/runtime/plugin-state-types.js';
+import { settingsBase } from '../../frontend/app/settings/settings-http-types.js';
+import { defaultSettings, SettingsPatchSchema, SettingsTopic } from '../../frontend/app/settings/settings-types.js';
+import { StateCommandSchema, stateTopicKey, type StateTopic } from '../../frontend/platform/state/state-ws-types.js';
 import manifest from '../fixtures/plugins/test/package.json' with { type: 'json' };
 import { testPluginEntry } from './frontend-fixture.js';
 

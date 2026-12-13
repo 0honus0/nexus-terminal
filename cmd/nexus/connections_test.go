@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0honus0/nexus-terminal/internal/catalog"
+	"github.com/0honus0/nexus-terminal/internal/plugin/catalog"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )

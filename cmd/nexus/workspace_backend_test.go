@@ -15,9 +15,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0honus0/nexus-terminal/internal/backend"
-	"github.com/0honus0/nexus-terminal/internal/catalog"
-	"github.com/0honus0/nexus-terminal/internal/native"
+	"github.com/0honus0/nexus-terminal/internal/plugin/backend"
+	"github.com/0honus0/nexus-terminal/internal/plugin/catalog"
+	"github.com/0honus0/nexus-terminal/internal/plugin/native"
 	_ "modernc.org/sqlite"
 )
 

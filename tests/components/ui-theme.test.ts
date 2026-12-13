@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { nextTick, ref } from 'vue';
-import { UiThemes } from '../../src/ui/browser/ui-theme-api.js';
+import { UiThemes } from '../../frontend/ui/ui-theme-api.js';
 
 const pluginId = '@test/theme';
 const themeId = JSON.stringify([pluginId, 'night']);
@@ -107,4 +107,15 @@ it('预览主题停用时恢复已保存主题的变量和模式', async () => {
 	} finally {
 		themes.close();
 	}
+});
+
+it('关闭时清除预览并防止旧实例覆盖宿主主题选择', async () => {
+	const selected = ref(themeId);
+	const themes = new UiThemes(document.createElement('div'), selected, ref('en'));
+	themes.registerTheme(pluginId, night);
+	themes.previewTheme(themeId);
+	themes.close();
+	expect(themes.state.value.previewThemeId).toBeNull();
+	await expect(themes.selectTheme('')).rejects.toThrow('UI_THEME_NOT_INSTALLED');
+	expect(selected.value).toBe(themeId);
 });

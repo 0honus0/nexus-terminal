@@ -1,0 +1,207 @@
+<script setup lang="ts">
+	import { computed, ref } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import { ScrollText, Search, Trash2 } from '@lucide/vue';
+	import { UiButton, UiEmptyState, UiInput, UiSelect, UiScrollArea, UiToolbar } from '../../ui/ui-components-api.js';
+	import { LogLevelSchema } from '../../platform/log/log-plugin-api.js';
+	import type { LogHistoryApi } from '../../platform/log/log-api.js';
+	import LogRow from './LogRow.vue';
+
+	const { history, minimized } = defineProps<{ history: LogHistoryApi; minimized: boolean }>();
+	const { t, te, locale } = useI18n({ useScope: 'global' });
+	const search = ref('');
+	const level = ref('all');
+	// Keep the rendered snapshot so scroll and expanded details survive minimizing.
+	const records = computed<LogHistoryApi['entries']['value']>((previous) =>
+		minimized && previous ? previous : history.entries.value,
+	);
+	const filtered = computed(() => !!search.value.trim() || level.value !== 'all');
+	const timeFormat = computed(() => new Intl.DateTimeFormat(locale.value, { timeStyle: 'medium' }));
+	const labels = computed(() => ({
+		details: t('logViewer.details'),
+		event: t('logViewer.event'),
+		source: t('logViewer.source'),
+		plugin: t('logViewer.plugin'),
+		correlation: t('logViewer.correlation'),
+		params: t('logViewer.params'),
+		levels: Object.fromEntries(LogLevelSchema.options.map((value) => [value, t('logViewer.levels.' + value)])),
+	}));
+	const options = computed(() => [
+		{ value: 'all', label: t('logViewer.all') },
+		...LogLevelSchema.options.map((value) => ({ value, label: labels.value.levels[value]! })),
+	]);
+	const entries = computed(() => {
+		const language = locale.value;
+		const query = search.value.trim().toLocaleLowerCase(language);
+		return records.value
+			.flatMap((entry) => {
+				const severity = entry.level;
+				if (level.value !== 'all' && severity !== level.value) return [];
+				const key = 'notices.' + entry.code;
+				const message = entry.pluginId !== entry.source && te(key) ? t(key, { ...entry.params }) : entry.code;
+				if (
+					query &&
+					![message, entry.code, entry.source, entry.pluginId, entry.correlationId].some((value) =>
+						value?.toLocaleLowerCase(language).includes(query),
+					) &&
+					!JSON.stringify(entry.params)?.toLocaleLowerCase(language).includes(query)
+				)
+					return [];
+				return [{ entry, message }];
+			})
+			.reverse();
+	});
+</script>
+
+<template>
+	<section class="log-app">
+		<header class="log-header">
+			<div class="log-heading">
+				<span class="log-heading__icon"><ScrollText :size="23" aria-hidden="true" /></span>
+				<div>
+					<h2>{{ t('logViewer.session') }}</h2>
+					<p>{{ t('logViewer.retention', { limit: history.limit }) }}</p>
+				</div>
+			</div>
+			<span class="log-count">{{ t(filtered ? 'logViewer.matching' : 'logViewer.count', entries.length) }}</span>
+		</header>
+		<UiToolbar class="log-toolbar">
+			<UiInput
+				v-model="search"
+				type="search"
+				:aria-label="t('logViewer.search')"
+				:placeholder="t('logViewer.searchPlaceholder')"
+				><template #leading><Search :size="17" aria-hidden="true" /></template
+			></UiInput>
+			<template #actions
+				><UiSelect v-model="level" :options="options" :aria-label="t('logViewer.level')" />
+				<UiButton
+					icon-only
+					density="default"
+					:aria-label="t('logViewer.clear')"
+					:title="t('logViewer.clear')"
+					:disabled="!records.length"
+					@click="history.clear()"
+					><Trash2 :size="18"
+				/></UiButton>
+			</template>
+		</UiToolbar>
+		<UiScrollArea class="log-results" :aria-label="t('logViewer.title')">
+			<UiEmptyState
+				v-if="!entries.length"
+				:icon="ScrollText"
+				:title="t(records.length ? 'logViewer.noMatches' : 'logViewer.empty')"
+				:description="t(records.length ? 'logViewer.noMatchesHint' : 'logViewer.emptyHint')"
+			/>
+			<ol v-else class="log-list">
+				<LogRow
+					v-for="{ entry, message } in entries"
+					:key="entry.id"
+					:entry="entry"
+					:message="message"
+					:labels="labels"
+					:time-format="timeFormat"
+				/>
+			</ol>
+		</UiScrollArea>
+	</section>
+</template>
+
+<style scoped>
+	.log-app {
+		container-type: inline-size;
+		display: flex;
+		flex-direction: column;
+		width: 100%;
+		height: 100%;
+		min-height: 0;
+		color: var(--ui-text);
+		background: var(--ui-surface);
+	}
+	.log-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+		padding: 22px 24px 18px;
+	}
+	.log-heading {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		min-width: 0;
+	}
+	.log-heading__icon {
+		display: grid;
+		place-items: center;
+		width: 44px;
+		height: 44px;
+		flex: none;
+		border: 1px solid color-mix(in srgb, var(--ui-primary) 19%, var(--ui-border));
+		border-radius: 12px;
+		color: var(--ui-primary);
+		background: linear-gradient(
+			155deg,
+			color-mix(in srgb, var(--ui-primary) 16%, var(--ui-surface)),
+			var(--ui-surface)
+		);
+	}
+	h2 {
+		margin: 0;
+		font-size: 15px;
+		font-weight: 600;
+	}
+	.log-heading p {
+		margin: 5px 0 0;
+		font-size: 11px;
+		line-height: 1.6;
+		color: var(--ui-muted);
+	}
+	.log-count {
+		flex: none;
+		padding: 4px 9px;
+		border: 1px solid var(--ui-border);
+		border-radius: 7px;
+		background: color-mix(in srgb, var(--ui-text) 3%, var(--ui-surface));
+		font-size: 11px;
+		font-variant-numeric: tabular-nums;
+		color: var(--ui-muted);
+	}
+	.log-toolbar {
+		padding: 0 24px 18px;
+	}
+	.log-results {
+		flex: 1;
+		min-height: 0;
+		overscroll-behavior: contain;
+		border-top: 1px solid var(--ui-border);
+		background: color-mix(in srgb, var(--ui-text) 3%, var(--ui-surface));
+	}
+	.log-list {
+		margin: 0;
+		padding: 8px 24px 16px;
+		list-style: none;
+	}
+	@container (max-width: 480px) {
+		.log-header {
+			padding: 12px 16px 10px;
+			gap: 8px;
+		}
+		.log-heading__icon {
+			display: none;
+		}
+		.log-toolbar {
+			--ui-toolbar-content-basis: 0px;
+			flex-wrap: nowrap;
+			padding: 0 16px 10px;
+			gap: 8px;
+		}
+		.log-toolbar :deep([data-ui='select']) {
+			--ui-control-padding-inline: 8px;
+			width: 100px;
+		}
+		.log-list {
+			padding: 6px 12px 12px;
+		}
+	}
+</style>

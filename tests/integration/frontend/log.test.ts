@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { LogApi } from '../../../src/log/browser/log-api.js';
-import { PluginScope } from '../../../src/plugin/plugin-api.js';
+import { LogApi } from '../../../frontend/platform/log/log-api.js';
+import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
 
 describe('浏览器日志', () => {
 	it('保留当前实例最近 500 条记录，输出异常时仍可查询，清空不影响通知', () => {

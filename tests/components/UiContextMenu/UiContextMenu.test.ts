@@ -1,7 +1,7 @@
 import { afterAll, afterEach, expect, it, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { nextTick } from 'vue';
-import UiContextMenu from '../../../src/ui/browser/components/UiContextMenu.vue';
+import UiContextMenu from '../../../frontend/ui/components/UiContextMenu.vue';
 
 // JSDOM 没有布局观测器；定位与碰撞由真实浏览器验收，此处验证选项和事件。
 vi.stubGlobal(
@@ -117,5 +117,32 @@ it('consumes the click following a touch long press and preserves ordinary taps'
 		expect(clicked).toHaveBeenCalledOnce();
 	} finally {
 		wrapper.unmount();
+	}
+});
+
+it('moves an open popup into and out of native fullscreen', async () => {
+	const target = document.createElement('div');
+	document.body.append(target);
+	const wrapper = mount(UiContextMenu, {
+		props: { items: [{ id: 'one', label: 'One' }] },
+		slots: { default: '<button>Menu</button>' },
+		attachTo: document.body,
+	});
+	try {
+		await wrapper.get('button').trigger('contextmenu');
+		await flushPromises();
+		const menu = document.querySelector('[role=menu]')!;
+		expect(menu).not.toBeNull();
+		for (const node of [target, null]) {
+			Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: node });
+			document.dispatchEvent(new Event('fullscreenchange'));
+			await flushPromises();
+			expect(target.contains(menu)).toBe(!!node);
+			expect(menu.isConnected).toBe(true);
+		}
+	} finally {
+		Reflect.deleteProperty(document, 'fullscreenElement');
+		wrapper.unmount();
+		target.remove();
 	}
 });

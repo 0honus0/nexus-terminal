@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import UiDropdownMenu from '../../../src/ui/browser/components/UiDropdownMenu.vue';
+import UiDropdownMenu from '../../../frontend/ui/components/UiDropdownMenu.vue';
 
 it.each(['disabled', 'empty'] as const)(
 	'closes an open menu when it becomes %s and does not reopen on recovery',
@@ -31,3 +31,30 @@ it.each(['disabled', 'empty'] as const)(
 		}
 	},
 );
+
+it('moves an open popup into and out of native fullscreen', async () => {
+	const target = document.createElement('div');
+	document.body.append(target);
+	const wrapper = mount(UiDropdownMenu, {
+		props: { items: [{ id: 'one', label: 'One' }] },
+		slots: { default: '<button>Menu</button>' },
+		attachTo: document.body,
+	});
+	try {
+		await wrapper.get('button').trigger('keydown', { key: 'ArrowDown' });
+		await flushPromises();
+		const menu = document.querySelector('[role=menu]')!;
+		expect(menu).not.toBeNull();
+		for (const node of [target, null]) {
+			Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: node });
+			document.dispatchEvent(new Event('fullscreenchange'));
+			await flushPromises();
+			expect(target.contains(menu)).toBe(!!node);
+			expect(menu.isConnected).toBe(true);
+		}
+	} finally {
+		Reflect.deleteProperty(document, 'fullscreenElement');
+		wrapper.unmount();
+		target.remove();
+	}
+});

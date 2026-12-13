@@ -8,8 +8,8 @@
     "node": ">=26.13.1"
   },
   "exports": {
-    "./browser": "./src/sdk/browser/index.ts",
-    "./browser/ui": "./src/sdk/browser/ui-api.ts"
+    "./browser": "./frontend/plugin/sdk/index.ts",
+    "./browser/ui": "./frontend/plugin/sdk/ui-api.ts"
   },
   "scripts": {
     "start:backend": "go run ./cmd/nexus",
@@ -24,6 +24,7 @@
     "test:sdk": "pnpm build:backend && pnpm pack:sdk && tsx --test tests/integration/sdk/sdk-delivery.test.ts",
     "test:backend": "go test ./...",
     "test:unit": "tsx --test \"tests/unit/**/*.test.ts\"",
+    "test:ui-parts": "tsx --test tests/unit/tooling/ui-parts.test.ts",
     "test:component": "vitest run --config tests/vitest.config.ts",
     "test:browser": "pnpm build:backend && node --import tsx node_modules/@playwright/test/cli.js test --config tests/playwright.config.ts",
     "typecheck": "vue-tsc --noEmit && vue-tsc -p tests/tsconfig.json",

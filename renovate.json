@@ -38,11 +38,6 @@
       "groupName": "Test tooling",
       "matchPackageNames": ["vitest", "@vue/test-utils", "jsdom"],
       "matchUpdateTypes": ["minor", "patch"]
-    },
-    {
-      "groupName": "SQLite query tooling",
-      "matchPackageNames": ["kysely", "kysely-generic-sqlite"],
-      "matchUpdateTypes": ["minor", "patch"]
     }
   ]
 }

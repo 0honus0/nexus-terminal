@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { nextTick, shallowRef } from 'vue';
 import { z } from 'zod';
-import { MarketplaceFrontendSource } from '../../../src/marketplace/browser/marketplace-frontend-api.js';
-import { MarketplaceFrontendsTopic } from '../../../src/marketplace/marketplace-types.js';
-import type { BrowserPluginTarget } from '../../../src/plugin/plugin-api.browser.js';
-import { PluginRuntimeStateTopic } from '../../../src/plugin/plugin-state-types.js';
-import { PluginScope } from '../../../src/plugin/plugin-api.js';
-import { StateClient } from '../../../src/state/browser/state-api.js';
-import { PluginStateClient } from '../../../src/state/browser/state-plugin-client-api.js';
+import { MarketplaceFrontendSource } from '../../../frontend/app/marketplace/marketplace-frontend-api.js';
+import { MarketplaceFrontendsTopic } from '../../../frontend/app/marketplace/marketplace-types.js';
+import { AppLifecycle } from '../../../frontend/shell/startup/app-lifecycle-api.js';
+import { LogApi } from '../../../frontend/platform/log/log-api.js';
+import { WindowLauncher } from '../../../frontend/shell/window/window-plugin-api.js';
+import { PluginRuntime, type BrowserPluginTarget } from '../../../frontend/plugin/runtime/plugin-browser-api.js';
+import { PluginRuntimeStateTopic } from '../../../frontend/plugin/runtime/plugin-state-types.js';
+import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
+import { StateClient } from '../../../frontend/platform/state/state-api.js';
+import { PluginStateClient } from '../../../frontend/platform/state/state-plugin-client-api.js';
 
 class TestSocket {
 	readonly send = vi.fn<(data: string) => void>();
@@ -175,6 +179,55 @@ it('restores the live subscription when a topic reappears during resync', () => 
 	}
 });
 
+it('重同步响应结构损坏后延迟重新订阅，恢复增量并在撤销时取消后续重试', () => {
+	vi.useFakeTimers();
+	const client = new StateClient({ log: { report: vi.fn() }, onSessionExpired: vi.fn() });
+	const updated = vi.fn();
+	try {
+		const release = client.subscribe(topic, z.number(), { updated, unconfirmed: vi.fn() });
+		const socket = open(client);
+		snapshot(1);
+		frame({ type: 'patch', baseRevision: 1, revision: 2, changes: [] });
+		frame({ type: 'snapshot', revision: 2 });
+		vi.advanceTimersByTime(900);
+		frame({ type: 'snapshot', revision: 2 });
+		expect(socket.send).toHaveBeenCalledTimes(2);
+		vi.advanceTimersByTime(100);
+		expect(socket.send.mock.calls.map(([data]) => JSON.parse(data).type)).toEqual([
+			'subscribe',
+			'resync',
+			'subscribe',
+		]);
+		snapshot(2, 2);
+		frame({ type: 'patch', baseRevision: 2, revision: 3, changes: [{ op: 'replace', path: '', value: 3 }] });
+		expect(updated.mock.calls).toEqual([[1], [2], [3]]);
+		frame({ type: 'patch', baseRevision: 4, revision: 5, changes: [] });
+		frame({ type: 'snapshot', revision: 5 });
+		release();
+		vi.advanceTimersByTime(1000);
+		expect(socket.send).toHaveBeenCalledTimes(5);
+	} finally {
+		client.close();
+	}
+});
+
+it('结构损坏后若在途重同步仍返回有效快照，取消额外订阅', () => {
+	vi.useFakeTimers();
+	const client = new StateClient({ log: { report: vi.fn() }, onSessionExpired: vi.fn() });
+	try {
+		client.subscribe(topic, z.number(), { updated: vi.fn(), unconfirmed: vi.fn() });
+		const socket = open(client);
+		snapshot(1);
+		frame({ type: 'patch', baseRevision: 1, revision: 2, changes: [] });
+		socket.onmessage(new MessageEvent('message', { data: '{invalid' }));
+		snapshot(2, 2);
+		vi.advanceTimersByTime(1000);
+		expect(socket.send).toHaveBeenCalledTimes(2);
+	} finally {
+		client.close();
+	}
+});
+
 it('still subscribes if an in-flight resync returns a snapshot after the topic was revoked', () => {
 	vi.useFakeTimers();
 	const client = new StateClient({ log: { report: vi.fn() }, onSessionExpired: vi.fn() });
@@ -278,6 +331,76 @@ it('reports asynchronous host and plugin observers independently while continuin
 	}
 });
 
+it('重新确认清单只重试加载超时的入口，迟到模块和激活超时的插件不会重复激活', async () => {
+	vi.useFakeTimers();
+	const page = new AbortController();
+	const log = new LogApi({ write: vi.fn() });
+	const client = new StateClient({ log, onSessionExpired: vi.fn() });
+	const runtime = new PluginRuntime({
+		services: {
+			log,
+			lifecycle: new AppLifecycle(window, page.signal),
+
+			state: () => client,
+
+			windows: new WindowLauncher(),
+		},
+	});
+	const lateLoad = Promise.withResolvers<unknown>();
+	const lateActivation = Promise.withResolvers<void>();
+	const activate = vi.fn();
+	const slowActivate = vi.fn(() => lateActivation.promise);
+	let retryStarted = false;
+	const loadEntry = vi.fn(async (href: string) => {
+		if (href.endsWith('/slow.js')) return { activate: slowActivate };
+		if (retryStarted) return { activate };
+		retryStarted = true;
+		return lateLoad.promise;
+	});
+	const source = new MarketplaceFrontendSource({
+		log,
+		loadEntry,
+
+		sync: (targets) => runtime.sync(targets),
+	});
+	const installed = ['retry', 'slow'].map((name) => ({
+		pluginId: name,
+		version: '1.0.0',
+		dependsOn: {},
+		entryURL: '/api/marketplace/frontends/' + name + '/' + name + '.js',
+		hasBackend: false,
+	}));
+
+	const publish = (revision: number) =>
+		frame({ topic: MarketplaceFrontendsTopic, type: 'snapshot', state: installed, revision });
+
+	try {
+		source.connect(client, vi.fn());
+		open(client);
+		publish(0);
+		await vi.advanceTimersByTimeAsync(16_000);
+		expect(loadEntry).toHaveBeenCalledTimes(2);
+		expect(slowActivate).toHaveBeenCalledOnce();
+		frame({ topic: PluginRuntimeStateTopic, type: 'snapshot', state: [], revision: 0 });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(loadEntry).toHaveBeenCalledTimes(2);
+		publish(1);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(activate).toHaveBeenCalledOnce();
+		lateLoad.resolve({ activate });
+		lateActivation.resolve();
+		publish(2);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(loadEntry).toHaveBeenCalledTimes(3);
+		expect(activate).toHaveBeenCalledOnce();
+		expect(slowActivate).toHaveBeenCalledOnce();
+	} finally {
+		page.abort();
+		client.close();
+		await runtime.close();
+	}
+});
+
 it('keeps plugin dependencies ready during state recovery and applies a confirmed backend stop', async () => {
 	vi.useFakeTimers();
 	const client = new StateClient({ log: { report: vi.fn() }, onSessionExpired: vi.fn() });
@@ -331,5 +454,151 @@ it('keeps plugin dependencies ready during state recovery and applies a confirme
 	} finally {
 		client.close();
 		replacement.close();
+	}
+});
+
+it('stops forwarding and replaying a snapshot immediately when the session changes mid-delivery', async () => {
+	const report = vi.fn();
+	const first = new StateClient({ log: { report }, onSessionExpired: vi.fn() });
+	const next = new StateClient({ log: { report }, onSessionExpired: vi.fn() });
+	const current = shallowRef(first);
+	const scope = new PluginScope(() => {});
+	const pluginId = '@test/fixture';
+	const plugin = new PluginStateClient(pluginId, scope, () => current.value, { report });
+	const existing = vi.fn();
+	const joined = vi.fn();
+	try {
+		plugin.subscribe('fixture', z.number(), {
+			updated(value) {
+				if (value === 1) current.value = next;
+			},
+		});
+		plugin.subscribe('fixture', z.number(), { updated: existing });
+		open(first);
+		frame({ topic: { ...topic, pluginId }, type: 'snapshot', state: 1, revision: 0 });
+		plugin.subscribe('fixture', z.number(), { updated: joined });
+		await nextTick();
+		open(next);
+		frame({ topic: { ...topic, pluginId }, type: 'snapshot', state: 2, revision: 0 });
+		expect([existing.mock.calls, joined.mock.calls]).toEqual([[[2]], [[2]]]);
+		expect(report).not.toHaveBeenCalled();
+	} finally {
+		await scope.close();
+		first.close();
+		next.close();
+	}
+});
+
+it('skips a superseded state client when a disconnect observer switches the session again', async () => {
+	const report = vi.fn();
+	const first = new StateClient({ log: { report }, onSessionExpired: vi.fn() });
+	const skipped = new StateClient({ log: { report }, onSessionExpired: vi.fn() });
+	const next = new StateClient({ log: { report }, onSessionExpired: vi.fn() });
+	const subscribe = vi.spyOn(skipped, 'subscribe');
+	const source = shallowRef(first);
+	const scope = new PluginScope(() => {});
+	const pluginId = '@test/fixture';
+	const plugin = new PluginStateClient(pluginId, scope, () => source.value, { report });
+	const updated = vi.fn();
+	try {
+		plugin.subscribe('fixture', z.number(), {
+			updated,
+
+			unconfirmed() {
+				if (source.value === skipped) source.value = next;
+			},
+		});
+		source.value = skipped;
+		await nextTick();
+		expect(subscribe).not.toHaveBeenCalled();
+		open(next);
+		frame({ topic: { ...topic, pluginId }, type: 'snapshot', state: 3, revision: 0 });
+		expect(updated).toHaveBeenCalledExactlyOnceWith(3);
+	} finally {
+		await scope.close();
+		first.close();
+		skipped.close();
+		next.close();
+	}
+});
+
+it('discards an update when the plugin releases the subscription during schema validation', async () => {
+	const report = vi.fn();
+	const client = new StateClient({ log: { report }, onSessionExpired: vi.fn() });
+	const scope = new PluginScope(() => {});
+	const pluginId = '@test/fixture';
+	const plugin = new PluginStateClient(pluginId, scope, () => client, { report });
+	const updated = vi.fn();
+	try {
+		const schema = z.number().transform((value) => {
+			release();
+			return value;
+		});
+		const release = plugin.subscribe('fixture', schema, { updated });
+		open(client);
+		frame({ topic: { ...topic, pluginId }, type: 'snapshot', state: 1, revision: 0 });
+		expect(updated).not.toHaveBeenCalled();
+		expect(report).not.toHaveBeenCalled();
+	} finally {
+		await scope.close();
+		client.close();
+	}
+});
+
+it('状态连接要求复核会话时同步撤销旧客户端，成功后才暴露新客户端', async () => {
+	const { App } = await import('../../../frontend/shell/startup/app.js');
+	const app = new App();
+	const signedIn = { initialized: true, account: { id: 'owner', username: 'fixture' }, methods: [] };
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async (path: string) => Response.json(path.includes('/auth/') ? signedIn : { items: [] })),
+	);
+	const gate = Promise.withResolvers<void>();
+	try {
+		await app.start();
+		const original = app.state;
+		expect(original).toBeDefined();
+		vi.spyOn(app.auth, 'reconcileSession').mockReturnValueOnce(gate.promise);
+		sockets.at(-1)!.onclose(new CloseEvent('close', { code: 4001 }));
+		expect(app.state).toBeUndefined();
+		gate.resolve();
+		await vi.waitFor(() => expect(app.state).toBeDefined());
+		expect(app.state).not.toBe(original);
+		expect(sockets).toHaveLength(2);
+	} finally {
+		gate.resolve();
+		await app.close();
+	}
+});
+
+it('登录回跳清单持续不可用时仍允许本地登录', async () => {
+	const { App } = await import('../../../frontend/shell/startup/app.js');
+	history.replaceState(history.state, '', '/login/test/callback?code=fixture');
+	const app = new App();
+	const timeout = new AbortController();
+	const expired = AbortSignal.timeout.bind(AbortSignal);
+	vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => (ms === 15000 ? timeout.signal : expired(ms)));
+	const started = Promise.withResolvers<void>();
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async (path: string, init: RequestInit) => {
+			if (path.includes('/auth/')) return Response.json({ initialized: true, account: null, methods: [] });
+			started.resolve();
+			return new Promise<Response>((_, reject) =>
+				init.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true }),
+			);
+		}),
+	);
+	try {
+		await app.start();
+		await started.promise;
+		expect(app.resumingLogin).toBe(true);
+		timeout.abort();
+		await vi.waitFor(() => expect(app.resumingLogin).toBe(false));
+		expect(location.pathname).toBe('/login');
+		expect(location.search).toBe('');
+	} finally {
+		await app.close();
+		history.replaceState(history.state, '', '/');
 	}
 });

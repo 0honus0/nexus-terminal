@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0honus0/nexus-terminal/internal/catalog"
+	"github.com/0honus0/nexus-terminal/internal/plugin/catalog"
 	"github.com/google/uuid"
 )
 
@@ -23,10 +23,6 @@ func TestNativeImage(t *testing.T) {
 	repoURL := packageRepository(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
-	index := packageIndex(t)
-	if len(index) != 10 {
-		t.Fatalf("expected ten packages, got %d", len(index))
-	}
 	name := "nexus-test-" + uuid.NewString()
 	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "--pull=never", "--name", name, "--network=host",
 		"--volume", "/app/data", "-e", "PORT=0", "-e", "HOST=127.0.0.1", image)
@@ -54,28 +50,7 @@ func TestNativeImage(t *testing.T) {
 	c.connect(t, &hostProcess{origin: ready.Origin}, true)
 	var repo catalog.Repository
 	c.call(t, "POST", marketBase+"/repositories", encode(t, map[string]string{"url": repoURL}), 201, &repo)
-	installed := map[string]bool{}
-	for _, item := range index {
-		if installed[item.ID] {
-			continue
-		}
-		if len(item.Versions) != 1 {
-			t.Fatalf("expected one release of %s", item.ID)
-		}
-		target := catalog.Source{Kind: "repository", PluginID: item.ID, RepositoryID: repo.ID, Version: item.Versions[0].Package.Version}
-		var plan catalog.Plan
-		c.call(t, "POST", manager+"/install-plan", encode(t, target), 200, &plan)
-		if len(plan.Blockers) != 0 || len(plan.Steps) == 0 {
-			t.Fatalf("blocked installation: %+v", plan)
-		}
-		nativeOperation(t, &c, "POST", manager+"/install", map[string]any{"plan": plan}, "")
-		for _, step := range plan.Steps {
-			installed[step.Package.Name] = true
-		}
-	}
-	if len(installed) != len(index) {
-		t.Fatalf("only %d of %d plugins installed", len(installed), len(index))
-	}
+	installCatalog(t, &c, repo.ID, nil)
 	const layouts = "/api/plugins/%40nexus-terminal%2Fworkspace/layouts/"
 	const layout = `{"version":4,"locked":true,"dock":{"grid":{"width":640,"height":480,"orientation":"HORIZONTAL","root":{"type":"branch","data":[]}},"panels":{}}}`
 	c.call(t, "PUT", layouts+"wide", layout, 204, nil)

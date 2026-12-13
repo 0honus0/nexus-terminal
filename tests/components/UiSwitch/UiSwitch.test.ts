@@ -1,6 +1,6 @@
 import { mount } from '@vue/test-utils';
 import { it, expect } from 'vitest';
-import UiSwitch from '../../../src/ui/browser/components/UiSwitch.vue';
+import UiSwitch from '../../../frontend/ui/components/UiSwitch.vue';
 it('changes by click and respects disabled state', async () => {
 	const wrapper = mount(UiSwitch, {
 		props: { modelValue: false },

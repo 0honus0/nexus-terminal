@@ -52,7 +52,7 @@ try {
 	execFileSync('pnpm', ['exec', 'vue-tsc', '-p', 'scripts/sdk/tsconfig.json'], { cwd: root, stdio: 'inherit' });
 	// 独立打包各声明入口，公开签名引用的内部类型留在同一份声明里。
 	for (const [name, file] of entries) {
-		const input = join(declarations, file.replace(/^\.\/src\//u, '').replace(/\.ts$/u, '.d.ts'));
+		const input = join(declarations, file.replace(/^\.\/frontend\//u, '').replace(/\.ts$/u, '.d.ts'));
 		const { libReferenceDirectives } = ts.preProcessFile(await readFile(input, 'utf8'));
 		// Rollup can remove the re-export that carries a standard library reference.
 		const banner = libReferenceDirectives

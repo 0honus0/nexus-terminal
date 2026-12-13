@@ -1,7 +1,7 @@
 import { mount } from '@vue/test-utils';
 import { defineComponent } from 'vue';
 import { expect, it } from 'vitest';
-import { UiFormRow, UiInput, UiSwitch } from '../../../src/ui/browser/ui-components-api.js';
+import { UiFormRow, UiInput, UiSwitch } from '../../../frontend/ui/ui-components-api.js';
 
 it('associates generated labels and descriptions with independent native and Reka controls', () => {
 	const wrapper = mount(

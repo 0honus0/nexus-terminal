@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { mount } from '@vue/test-utils';
-import UiCard from '../../../src/ui/browser/components/UiCard.vue';
+import UiCard from '../../../frontend/ui/components/UiCard.vue';
 it('separates the primary action from menu controls and keeps disabled content visible', async () => {
 	const wrapper = mount(UiCard, {
 		props: { title: 'Server', description: 'host:22' },

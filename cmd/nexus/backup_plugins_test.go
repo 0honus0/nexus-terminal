@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0honus0/nexus-terminal/internal/catalog"
+	"github.com/0honus0/nexus-terminal/internal/plugin/catalog"
 )
 
 // Use two independent CLI hosts and the disposable loopback peer. Only an
@@ -59,8 +59,21 @@ func TestNativeBackupAcrossHosts(t *testing.T) {
 		}
 	}
 	must(t, json.Unmarshal(raw, &preview))
-	if len(preview.Tables) != 5 || preview.Token == "" || bytes.Contains(raw, []byte(source.password)) || bytes.Contains(raw, []byte(source.credentialID)) {
+	if preview.Token == "" || bytes.Contains(raw, []byte(source.password)) || bytes.Contains(raw, []byte(source.credentialID)) {
 		t.Fatal("unsafe or incomplete preview")
+	}
+	// Other installed dependencies can contribute their own backup data.
+	tables := map[string]string{}
+	for _, item := range preview.Tables {
+		tables[item.PluginID] = item.Table
+	}
+	if tables["@nexus-terminal/settings"] != "preferences" {
+		t.Fatal("missing preferences in backup preview")
+	}
+	for _, id := range []string{workspace, fileManagerID, "@nexus-terminal/connections", "@nexus-terminal/credentials"} {
+		if tables[id] != "storage" {
+			t.Fatalf("missing %s storage in backup preview", id)
+		}
 	}
 	input["token"] = preview.Token
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)

@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { defineComponent, h, onUnmounted } from 'vue';
-import UiButton from '../../../src/ui/browser/components/UiButton.vue';
+import UiButton from '../../../frontend/ui/components/UiButton.vue';
 
 it.each([false, true])(
 	'keeps content mounted and prevents duplicate clicks during loading (iconOnly=%s)',

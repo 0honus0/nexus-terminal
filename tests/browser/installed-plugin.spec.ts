@@ -13,21 +13,21 @@ import { browserFrontendDirectory, copyTestPluginFrontend } from './frontend-fix
 import { browserTest as test, expect } from './plugin-host-fixture.js';
 import { preview } from 'vite';
 import { GoHost } from '../fixtures/go-host.js';
-import { MarketplaceInstallPlanSchema } from '../../src/marketplace/marketplace-install-types.js';
-import { MarketplaceRepositorySchema } from '../../src/marketplace/marketplace-catalog-types.js';
-import { BackupFileSchema, backupBase } from '../../src/backup/backup-http-types.js';
+import { MarketplaceInstallPlanSchema } from '../../frontend/app/marketplace/marketplace-install-types.js';
+import { MarketplaceRepositorySchema } from '../../frontend/app/marketplace/marketplace-catalog-types.js';
+import { BackupFileSchema, backupBase } from '../../frontend/app/backup/backup-http-types.js';
 import {
 	MarketplacePluginListSchema,
 	MarketplaceRuntimeImpactSchema,
-} from '../../src/marketplace/marketplace-http-types.js';
+} from '../../frontend/app/marketplace/marketplace-http-types.js';
 import {
 	MarketplaceFrontendsTopic,
 	MarketplaceOperationSchema,
 	MarketplacePluginId,
-} from '../../src/marketplace/marketplace-types.js';
-import { settingsBase, SettingsSnapshotSchema } from '../../src/settings/settings-http-types.js';
-import { SettingsTopic } from '../../src/settings/settings-types.js';
-import { StateCommandSchema, StateMessageSchema, stateTopicKey } from '../../src/state/state-ws-types.js';
+} from '../../frontend/app/marketplace/marketplace-types.js';
+import { settingsBase, SettingsSnapshotSchema } from '../../frontend/app/settings/settings-http-types.js';
+import { SettingsTopic } from '../../frontend/app/settings/settings-types.js';
+import { StateCommandSchema, StateMessageSchema, stateTopicKey } from '../../frontend/platform/state/state-ws-types.js';
 import { backendProxy } from '../../vite.config.js';
 
 const pluginId = '@nexus-terminal/test';
@@ -119,7 +119,9 @@ class TestRepository {
 		});
 		const plan = MarketplaceInstallPlanSchema.parse(await response.json());
 		expect(plan.blockers).toEqual([]);
-		const accepted = await request.post(origin + marketplace + '/install', { data: { plan } });
+		const accepted = await request.post(origin + marketplace + '/install', {
+			data: { target: plan.target, revision: plan.revision },
+		});
 		expect(accepted.status()).toBe(202);
 		const { id } = MarketplaceOperationSchema.parse(await accepted.json());
 		await expect
@@ -481,8 +483,8 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 
 		const file = backup.getByLabel('Choose a backup file');
 		const importPanel = backup.locator('.nexus-backup__sections').getByRole('region', { name: 'Import' });
-		const previewButton = importPanel.getByRole('button', { name: 'Restore', exact: true });
-		const preview = page.getByRole('dialog', { name: 'Restore', exact: true });
+		const previewButton = importPanel.getByRole('button', { name: 'Preview restore', exact: true });
+		const preview = page.getByRole('dialog', { name: 'Preview restore', exact: true });
 		const toast = page.locator('[data-ui="toast"]');
 
 		await importPanel.getByLabel('Password').fill('wrong-password');
@@ -524,7 +526,7 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 		).toBe('light');
 		await previewButton.click();
 		await expect(preview.getByText('@nexus-terminal/settings · 1 row')).toBeVisible();
-		await preview.getByRole('button', { name: 'Restore', exact: true }).click();
+		await preview.getByRole('button', { name: 'Overwrite and restore', exact: true }).click();
 		await expect(preview).toHaveCount(0);
 		await expect(toast.getByText('Restore complete.', { exact: true })).toBeVisible();
 		await expect(backup.getByRole('status')).toHaveCount(0);
@@ -540,17 +542,19 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 		const searchLogs = logs.getByRole('searchbox', { name: 'Search messages, sources or event codes' });
 		const level = logs.getByRole('combobox', { name: 'Log level' });
 		await searchLogs.fill('BACKUP_FILE_INVALID');
-		const failedBackups = logs.locator('details').filter({ hasText: 'This backup file is invalid.' });
+		const failedBackups = logs.locator('.log-row').filter({ hasText: 'This backup file is invalid.' });
 		await expect(failedBackups).toHaveCount(2);
 		const failedBackup = failedBackups.first();
 		await expect(failedBackup).toBeVisible();
 		await failedBackup.locator('summary').press('Enter');
 		await expect(failedBackup.locator('dd').filter({ hasText: 'BACKUP_FILE_INVALID' })).toBeVisible();
+		await failedBackup.locator('summary').press('Enter');
+		await expect(failedBackup.locator('summary')).toBeFocused();
 		await level.click();
 		await page.getByRole('option', { name: 'Info', exact: true }).click();
 		await expect(logs.getByText('No matching logs', { exact: true })).toBeVisible();
 		await searchLogs.fill('BACKUP_RESTORED');
-		await expect(logs.locator('details').filter({ hasText: 'Restore complete.' })).toBeVisible();
+		await expect(logs.locator('.log-row').filter({ hasText: 'Restore complete.' })).toBeVisible();
 		await logs.getByRole('button', { name: 'Clear logs', exact: true }).click();
 		await expect(logs.getByText('No logs yet', { exact: true })).toBeVisible();
 		await expect(logs.getByRole('button', { name: 'Clear logs', exact: true })).toBeDisabled();
@@ -801,6 +805,7 @@ test('插件市场加载真实仓库，刷新失败保留目录，编辑和移�
 			await manage.click();
 		}
 
+		await expect(repositories.getByText('127.0.0.1', { exact: true })).toBeVisible();
 		await expect(repositories.getByText(source + '/catalog.json', { exact: true })).toBeVisible();
 		releaseOldReads.resolve();
 		await showVersion('1.0.0');
@@ -942,7 +947,7 @@ test('插件市场安装、并发升级、停用、启用和卸载浏览器插�
 	const repositories = market.getByRole('region', { name: 'Repositories', exact: true });
 	await repositories.getByRole('textbox', { name: 'Repository catalog URL' }).fill(source + '/catalog.json');
 	await repositories.getByRole('button', { name: 'Add repository' }).click();
-	await expect(repositories.getByText(source + '/catalog.json', { exact: true })).toBeVisible();
+	await expect(repositories.getByText('127.0.0.1', { exact: true })).toBeVisible();
 	await discover.click();
 	const listing = market.getByRole('button', { name: 'View Lifecycle Fixture', exact: true });
 	await listing.click();

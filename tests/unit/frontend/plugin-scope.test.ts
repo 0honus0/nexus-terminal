@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PluginScope } from '../../../src/plugin/plugin-api.js';
+import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
 
 test('作用域按逆序释放资源，登记期间和关闭后的迟到资源均被清理', async () => {
 	const reported: unknown[] = [];

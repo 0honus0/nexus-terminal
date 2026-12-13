@@ -8,8 +8,8 @@ import { createServer, type ViteDevServer } from 'vite';
 
 test('仅类型文件变化时，热更新同步 Vue 组件的运行时属性', async ({ page }) => {
 	const directory = await mkdtemp(join(tmpdir(), 'nexus-vite-type-'));
-	const entry = join(directory, 'src/app/browser');
-	const components = join(directory, 'src/ui/browser');
+	const entry = join(directory, 'frontend/shell/startup');
+	const components = join(directory, 'frontend/ui');
 	const types = join(components, 'menu-types.ts');
 	const config = join(directory, 'vite.config.ts');
 	const modules = fileURLToPath(new URL('../../node_modules', import.meta.url));
@@ -24,7 +24,7 @@ test('仅类型文件变化时，热更新同步 Vue 组件的运行时属性', 
 			writeFile(join(entry, 'index.html'), '<div id="app"></div><script type="module" src="/main.ts"></script>'),
 			writeFile(
 				join(entry, 'main.ts'),
-				"import { createApp } from 'vue'; import Menu from '../../ui/browser/Menu.vue'; createApp(Menu, { transition: 'drop' }).mount('#app');",
+				"import { createApp } from 'vue'; import Menu from '../../ui/Menu.vue'; createApp(Menu, { transition: 'drop' }).mount('#app');",
 			),
 			writeFile(types, 'export interface MenuProps { label?: string }'),
 			writeFile(

@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { h } from 'vue';
-import UiScrollArea from '../../../src/ui/browser/components/UiScrollArea.vue';
+import UiScrollArea from '../../../frontend/ui/components/UiScrollArea.vue';
 
 it('preserves the existing element, focus target and native scroll listener with asChild', () => {
 	const onScroll = vi.fn();

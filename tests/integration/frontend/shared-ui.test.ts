@@ -1,17 +1,17 @@
 import { mount } from '@vue/test-utils';
 import { expect, it, vi } from 'vitest';
 import { defineComponent, h, nextTick, onUnmounted, shallowRef, type Component } from 'vue';
-import { AppLifecycle } from '../../../src/app/browser/app-lifecycle-api.js';
-import { LogApi } from '../../../src/log/browser/log-api.js';
-import { PluginViewScope } from '../../../src/plugin/browser/plugin-view-api.js';
+import { AppLifecycle } from '../../../frontend/shell/startup/app-lifecycle-api.js';
+import { LogApi } from '../../../frontend/platform/log/log-api.js';
+import { PluginViewScope } from '../../../frontend/plugin/runtime/plugin-view-api.js';
 import {
 	PluginRuntime,
 	type BrowserPluginTarget,
 	type PluginContextApi,
 	type PluginModuleApi,
-} from '../../../src/plugin/plugin-api.browser.js';
-import { UiBadge } from '../../../src/sdk/browser/ui-api.js';
-import { WindowLauncher } from '../../../src/window/browser/window-plugin-api.js';
+} from '../../../frontend/plugin/runtime/plugin-browser-api.js';
+import { UiBadge } from '../../../frontend/plugin/sdk/ui-api.js';
+import { WindowLauncher } from '../../../frontend/shell/window/window-plugin-api.js';
 
 type VersionBadge = Component<{ version: string }>;
 

@@ -94,10 +94,10 @@ func TestInterruptedUpgrade(t *testing.T) {
 	install := func(v string, interrupt bool) {
 		t.Helper()
 		target := map[string]string{"kind": "repository", "repositoryId": source.ID, "pluginId": pluginID, "version": v}
-		var plan json.RawMessage
+		var plan struct{ Revision string }
 		client.call(t, "POST", manager+"/install-plan", encode(t, target), 200, &plan)
 		var op installOp
-		client.call(t, "POST", manager+"/install", encode(t, map[string]any{"plan": plan}), 202, &op)
+		client.call(t, "POST", manager+"/install", encode(t, map[string]any{"target": target, "revision": plan.Revision}), 202, &op)
 		if interrupt {
 			select {
 			case <-started:

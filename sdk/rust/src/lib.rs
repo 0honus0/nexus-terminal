@@ -43,12 +43,20 @@ pub trait Host {
     fn get(&self, key: &str) -> Result<Value, Problem>;
     fn set(&self, key: &str, value: &Value) -> Result<(), Problem>;
     fn uuid(&self) -> Result<String, Problem>;
+
+    /// Continue work only if the host confirms this request is still active.
+    fn cancelled(&self) -> bool {
+        !self
+            .invoke(c"request.cancelled", json!({}))
+            .is_ok_and(|reply| reply["cancelled"] == false)
+    }
 }
 
 impl Host for ffi::Callbacks {
     fn invoke(&self, method: &std::ffi::CStr, input: Value) -> Result<Value, Problem> {
         self.call(method, input)
     }
+
     fn get(&self, key: &str) -> Result<Value, Problem> {
         self.call(c"storage.get", json!({"key":key}))?
             .get_mut("value")

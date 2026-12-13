@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0honus0/nexus-terminal/internal/catalog"
+	"github.com/0honus0/nexus-terminal/internal/plugin/catalog"
 	"github.com/google/uuid"
 )
 
@@ -81,7 +81,7 @@ func packageRepository(t *testing.T) string {
 	return server.URL + "/catalog.json"
 }
 
-func installPackage(t *testing.T, c *device, repoID, pluginID string) {
+func installPackage(t *testing.T, c *device, repoID, pluginID string) []catalog.Step {
 	t.Helper()
 	target := catalog.Source{Kind: "repository", PluginID: pluginID, RepositoryID: repoID}
 	for _, entry := range packageIndex(t) {
@@ -92,12 +92,70 @@ func installPackage(t *testing.T, c *device, repoID, pluginID string) {
 	if target.Version == "" {
 		t.Fatalf("expected one package version for %s", pluginID)
 	}
-	var plan catalog.Plan
-	c.call(t, "POST", manager+"/install-plan", encode(t, target), 200, &plan)
-	if len(plan.Blockers) != 0 {
-		t.Fatalf("blocked installation of %s: %+v", pluginID, plan.Blockers)
+	return installRelease(t, c, target, "")
+}
+
+func installRelease(t *testing.T, c *device, target catalog.Source, wantError string) []catalog.Step {
+	t.Helper()
+	var plan struct {
+		catalog.Plan
+		Revision string
 	}
-	nativeOperation(t, c, "POST", manager+"/install", map[string]any{"plan": plan}, "")
+	c.call(t, "POST", manager+"/install-plan", encode(t, target), 200, &plan)
+	if len(plan.Blockers) != 0 || len(plan.Steps) == 0 {
+		t.Fatalf("blocked installation of %s: %+v", target.PluginID, plan.Blockers)
+	}
+	nativeOperation(t, c, "POST", manager+"/install", map[string]any{"target": plan.Target, "revision": plan.Revision}, wantError)
+	return plan.Steps
+}
+
+// Install every local release once, including those pulled in as dependencies.
+func installCatalog(t *testing.T, c *device, repoID string, previous []catalog.Step) map[string]catalog.Installed {
+	t.Helper()
+	index := packageIndex(t)
+	expected := make(map[string]catalog.Installed, len(index))
+	planned := make(map[string]bool, len(index))
+	for _, step := range previous {
+		planned[step.Package.Name] = true
+	}
+	for _, item := range index {
+		if len(item.Versions) != 1 {
+			t.Fatalf("expected one release of %s", item.ID)
+		}
+		pkg := item.Versions[0].Package
+		expected[item.ID] = catalog.Installed{Package: pkg}
+		if planned[item.ID] {
+			continue
+		}
+		target := catalog.Source{Kind: "repository", PluginID: item.ID, RepositoryID: repoID, Version: pkg.Version}
+		for _, step := range installRelease(t, c, target, "") {
+			planned[step.Package.Name] = true
+		}
+	}
+	var current struct {
+		Items []struct{ PluginID, Version string }
+	}
+	c.call(t, "GET", manager+"/plugins", "", 200, &current)
+	for _, item := range current.Items {
+		if !planned[item.PluginID] || expected[item.PluginID].Package.Version != item.Version {
+			t.Fatalf("unexpected installed package %s@%s", item.PluginID, item.Version)
+		}
+		delete(planned, item.PluginID)
+	}
+	if len(current.Items) != len(index) || len(planned) != 0 {
+		t.Fatalf("installed %d of %d packages", len(current.Items), len(index))
+	}
+	return expected
+}
+
+func nativeBackends(steps []catalog.Step) int {
+	count := 0
+	for _, step := range steps {
+		if step.Package.Nexus.Entry.Backend != "" {
+			count++
+		}
+	}
+	return count
 }
 
 // Build once. The second release advertises a new version but contains the original
@@ -252,12 +310,10 @@ func TestNativeFileManager(t *testing.T) {
 	c.connect(t, &h, true)
 	var source struct{ ID string }
 	c.call(t, "POST", marketBase+"/repositories", encode(t, map[string]string{"url": repo}), 201, &source)
-	install := func(v, wantError string) {
+	install := func(v, wantError string) []catalog.Step {
 		t.Helper()
 		target := catalog.Source{Kind: "repository", RepositoryID: source.ID, PluginID: fileManagerID, Version: v}
-		var plan json.RawMessage
-		c.call(t, "POST", manager+"/install-plan", encode(t, target), 200, &plan)
-		nativeOperation(t, &c, "POST", manager+"/install", map[string]any{"plan": plan}, wantError)
+		steps := installRelease(t, &c, target, wantError)
 		var item struct {
 			Version             string
 			HasBackend, Enabled bool
@@ -268,6 +324,7 @@ func TestNativeFileManager(t *testing.T) {
 		if item.Version != version || !item.HasBackend || !item.Enabled || item.Issue != nil || item.Runtime.Runtime != "running" {
 			t.Fatalf("expected running %s, got %+v", version, item)
 		}
+		return steps
 	}
 	revision := func(route string) string {
 		t.Helper()
@@ -298,8 +355,9 @@ func TestNativeFileManager(t *testing.T) {
 		must(t, err)
 		return len(files)
 	}
-	// The production manifest installs four providers alongside the file manager.
-	const dependencies = 4
+	cleanup(false)
+	// Only the file manager itself is removed on uninstall.
+	dependencies := nativeBackends(install(version, "")) - 1
 	uninstall := func(mode string) {
 		t.Helper()
 		nativeOperation(t, &c, "POST", manager+"/uninstall", map[string]string{
@@ -317,8 +375,6 @@ func TestNativeFileManager(t *testing.T) {
 		}
 	}
 
-	cleanup(false)
-	install(version, "")
 	cleanup(false)
 	const shadows = ".shadow/nx-*.so"
 	if countFiles("packages/*/native/backend.so") != dependencies+1 || countFiles(shadows) != dependencies+1 {

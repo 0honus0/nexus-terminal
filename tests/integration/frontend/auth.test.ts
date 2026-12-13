@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { flushPromises } from '@vue/test-utils';
-import { AuthApi } from '../../../src/auth/browser/auth-api.js';
-import type { AuthState } from '../../../src/auth/auth-http-types.js';
+import { flushPromises, mount } from '@vue/test-utils';
+import { markRaw, shallowRef } from 'vue';
+import { createI18n } from 'vue-i18n';
+import type { PluginLoginEntry } from '../../../frontend/plugin/runtime/plugin-browser-api.js';
+import type { AuthLoginActionApi } from '../../../frontend/platform/auth/auth-plugin-api.js';
+import { AuthApi, AuthPage, authMessages } from '../../../frontend/platform/auth/auth-api.js';
+import type { AuthState } from '../../../frontend/platform/auth/auth-http-types.js';
 
 const account = { id: 'owner', username: 'fixture' } as const;
 const signedIn: AuthState = { initialized: true, account, methods: [] };
@@ -20,6 +24,63 @@ afterEach(() => {
 });
 
 describe('浏览器认证会话', () => {
+	it.each([true, false])(
+		'本地表单失败后保留用户名、隐藏并清空密码，且只提交一次 (initialized=%s)',
+		async (initialized) => {
+			const { auth, signal, log } = fixture();
+			const request = Promise.withResolvers<Response>();
+			const fetch = vi
+				.fn<typeof globalThis.fetch>()
+				.mockResolvedValueOnce(Response.json({ ...signedOut, initialized }))
+				.mockReturnValueOnce(request.promise);
+			vi.stubGlobal('fetch', fetch);
+			await auth.refresh();
+			const i18n = createI18n({ legacy: false, locale: 'en', messages: authMessages });
+			const wrapper = mount(AuthPage, {
+				attachTo: document.body,
+				props: { auth: markRaw(auth), contributions: shallowRef([]), preloginPending: false },
+				global: { plugins: [i18n] },
+			});
+			try {
+				const username = wrapper.get<HTMLInputElement>('input[name="username"]');
+				const password = wrapper.get<HTMLInputElement>('input[name="password"]');
+				const reveal = wrapper.get('.auth-password-toggle');
+				expect(password.attributes('autocomplete')).toBe(initialized ? 'current-password' : 'new-password');
+				await username.setValue('fixture');
+				await password.setValue('example');
+				await reveal.trigger('click');
+				expect(password.attributes('type')).toBe('text');
+				expect(reveal.attributes('aria-pressed')).toBe('true');
+				i18n.global.locale.value = 'zh';
+				await flushPromises();
+				expect(reveal.attributes('aria-label')).toBe('隐藏密码');
+				expect(password.element.value).toBe('example');
+				await Promise.all([wrapper.get('form').trigger('submit'), wrapper.get('form').trigger('submit')]);
+				expect(fetch).toHaveBeenCalledTimes(2);
+				expect(fetch.mock.calls[1][0]).toBe(initialized ? '/api/auth/login' : '/api/auth/initialize');
+				expect(wrapper.get('button[type="submit"]').attributes('aria-busy')).toBe('true');
+				expect(password.attributes('type')).toBe('password');
+				request.resolve(
+					Response.json(
+						{ type: 'about:blank', status: 401, code: 'AUTH_INVALID_CREDENTIALS' },
+						{ status: 401 },
+					),
+				);
+				await flushPromises();
+				expect(password.element.value).toBe('');
+				expect(username.element.value).toBe('fixture');
+				expect(password.element.disabled).toBe(false);
+				expect(document.activeElement).toBe(password.element);
+				expect(log.report).toHaveBeenCalledExactlyOnceWith(
+					expect.objectContaining({ code: 'AUTH_INVALID_CREDENTIALS', userVisible: true }),
+				);
+			} finally {
+				wrapper.unmount();
+				signal.abort();
+			}
+		},
+	);
+
 	it('服务端撤销会话后丢弃迟到的已登录状态', async () => {
 		const late = Promise.withResolvers<Response>();
 		const fetch = vi
@@ -80,6 +141,87 @@ describe('浏览器认证会话', () => {
 			expect(auth.state.value).toEqual(signedIn);
 			expect(fetch.mock.calls.map(([, options]) => options?.method ?? 'GET')).toEqual(['GET', 'POST', 'GET']);
 		} finally {
+			signal.abort();
+		}
+	});
+
+	it('本地登录提交和会话核对各自限时，超时后不重发登录', async () => {
+		const { auth, signal } = fixture();
+		const fetch = vi
+			.fn<typeof globalThis.fetch>()
+			.mockResolvedValueOnce(Response.json(signedOut))
+			.mockImplementation(
+				(_url, init) =>
+					new Promise<Response>((_, reject) => {
+						init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+					}),
+			);
+		vi.stubGlobal('fetch', fetch);
+		try {
+			await auth.refresh();
+			const post = new AbortController();
+			const check = new AbortController();
+			vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(post.signal).mockReturnValueOnce(check.signal);
+			const rejected = vi.fn();
+			const login = auth
+				.signIn({ username: account.username, password: 'fixture password' }, signal.signal)
+				.catch(rejected);
+			const timeout = new DOMException('Request timed out', 'TimeoutError');
+			post.abort(timeout);
+			await flushPromises();
+			expect(fetch.mock.calls.map(([, options]) => options?.method ?? 'GET')).toEqual(['GET', 'POST', 'GET']);
+			expect(auth.checking.value).toBe(true);
+			check.abort(timeout);
+			await flushPromises();
+			expect(rejected).toHaveBeenCalledExactlyOnceWith(timeout);
+			await login;
+			expect(auth.checking.value).toBe(false);
+			expect(auth.state.value).toEqual(signedOut);
+		} finally {
+			signal.abort();
+		}
+	});
+
+	it('插件登录超过交互时限即恢复本地登录，迟到的完成回调无效', async () => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		const { auth, signal, log } = fixture();
+		const method = { id: 'fixture', pluginId: 'fixture', label: 'Fixture', baseURL: '/api/auth/plugins/fixture/' };
+		const fetch = vi
+			.fn<typeof globalThis.fetch>()
+			.mockResolvedValueOnce(Response.json({ ...signedOut, methods: [method] }));
+		vi.stubGlobal('fetch', fetch);
+		await auth.refresh();
+		const pending = Promise.withResolvers<void>();
+		const start = vi.fn((_action: AuthLoginActionApi) => pending.promise);
+		const entry = {
+			...method,
+			kind: 'login',
+			context: { self: { id: method.pluginId } },
+			lifetime: signal,
+			start,
+		} as unknown as PluginLoginEntry;
+		const wrapper = mount(AuthPage, {
+			props: { auth: markRaw(auth), contributions: shallowRef([entry]), preloginPending: false },
+			global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: authMessages })] },
+		});
+		try {
+			await wrapper.get('.auth-method').trigger('click');
+			const action = start.mock.calls[0]![0];
+			await vi.advanceTimersByTimeAsync(300_000);
+			expect(action.signal.aborted).toBe(false);
+			expect(wrapper.get('form').attributes('aria-busy')).toBe('true');
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(action.signal.aborted).toBe(true);
+			expect(wrapper.get('form').attributes('aria-busy')).toBe('false');
+			expect(wrapper.get('button[type=submit]').attributes('disabled')).toBeUndefined();
+			expect(log.report).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ code: 'AUTH_REQUEST_FAILED', userVisible: true }),
+			);
+			await expect(action.onComplete()).rejects.toMatchObject({ name: 'AbortError' });
+			expect(fetch).toHaveBeenCalledTimes(1);
+		} finally {
+			wrapper.unmount();
+			pending.resolve();
 			signal.abort();
 		}
 	});
@@ -147,6 +289,43 @@ describe('浏览器认证会话', () => {
 			expect(auth.state.value).toBeUndefined();
 			expect(auth.checking.value).toBe(false);
 		} finally {
+			signal.abort();
+		}
+	});
+
+	it('并发改密不会共享上次的成功结果，原请求结束后可重新提交', async () => {
+		const saving = Promise.withResolvers<Response>();
+		const fetch = vi
+			.fn<typeof globalThis.fetch>()
+			.mockReturnValueOnce(saving.promise)
+			.mockResolvedValueOnce(Response.json(signedIn))
+			.mockResolvedValueOnce(new Response(null, { status: 204 }))
+			.mockResolvedValueOnce(Response.json(signedIn));
+		vi.stubGlobal('fetch', fetch);
+		const { auth, signal, log } = fixture();
+		const input = { currentPassword: 'first password', newPassword: 'second password' };
+		const first = auth.changePassword({ currentPassword: 'initial password', newPassword: input.currentPassword });
+		try {
+			const second = auth.changePassword(input).catch((cause: unknown) => auth.reportFailure(cause));
+			await flushPromises();
+			expect(log.report).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ code: 'AUTH_BUSY', userVisible: true }),
+			);
+			await second;
+			expect(fetch).toHaveBeenCalledTimes(1);
+			saving.resolve(new Response(null, { status: 204 }));
+			await first;
+			await auth.changePassword(input);
+			expect(fetch.mock.calls.map(([, options]) => options?.method ?? 'GET')).toEqual([
+				'POST',
+				'GET',
+				'POST',
+				'GET',
+			]);
+			expect(fetch.mock.calls[2]?.[1]?.body).toBe(JSON.stringify(input));
+		} finally {
+			saving.resolve(new Response(null, { status: 204 }));
+			await first;
 			signal.abort();
 		}
 	});

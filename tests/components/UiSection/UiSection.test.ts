@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { h } from 'vue';
-import UiSection from '../../../src/ui/browser/components/UiSection.vue';
+import UiSection from '../../../frontend/ui/components/UiSection.vue';
 
 it('preserves form state while collapsing content and keeps heading actions independent', async () => {
 	const manage = vi.fn();

@@ -29,9 +29,10 @@ type Request struct {
 type Response struct {
 	Status        int               `json:"status"`
 	Body          any               `json:"body"`
-	Data          []byte            `json:"data,omitempty"`
+	Data          []byte            `json:"data,omitzero"`
 	Headers       map[string]string `json:"headers,omitempty"`
 	Stream        string            `json:"stream,omitempty"`
+	ChallengeID   string            `json:"challengeId,omitempty"`
 	Authenticated bool              `json:"authenticated,omitempty"`
 }
 
@@ -57,8 +58,9 @@ type Frame struct {
 }
 
 type SocketResponse struct {
-	Frames []Frame `json:"frames,omitempty"`
-	Close  int     `json:"close,omitempty"`
+	Frames      []Frame `json:"frames,omitempty"`
+	Close       int     `json:"close,omitempty"`
+	PollAfterMS int64   `json:"pollAfterMs,omitempty"`
 }
 
 type StreamRequest struct {
