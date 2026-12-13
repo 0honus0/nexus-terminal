@@ -1,0 +1,217 @@
+import { mount } from '@vue/test-utils';
+import { createI18n } from 'vue-i18n';
+import { expect, it, vi } from 'vitest';
+import { appMessages } from '../../../frontend/shell/startup/app-messages.js';
+import MarketplaceDependencyResult from '../../../frontend/app/marketplace/MarketplaceDependencyResult.vue';
+import MarketplaceInstallDialog from '../../../frontend/app/marketplace/MarketplaceInstallDialog.vue';
+import type { MarketplaceInstallDialogState } from '../../../frontend/app/marketplace/marketplace-install-dialog-types.js';
+import { MarketplaceInstallPlanSchema } from '../../../frontend/app/marketplace/marketplace-install-types.js';
+
+const target = {
+	kind: 'repository',
+	repositoryId: '00000000-0000-4000-8000-000000000001',
+	pluginId: '@nexus-terminal/workspace',
+	version: '0.0.2',
+} as const;
+
+const plan = MarketplaceInstallPlanSchema.parse({
+	target,
+	revision: 'b'.repeat(64),
+	blockers: [],
+	steps: [
+		{
+			package: {
+				name: target.pluginId,
+				version: target.version,
+				type: 'module',
+				peerDependencies: { 'nexus-terminal': '>=0.0.2' },
+				nexus: { kind: 'application', entry: { backend: 'native/backend.so' } },
+			},
+			source: target,
+			distribution: {
+				tarball: 'https://fixture.example/workspace.tgz',
+				platform: { os: 'linux', arch: 'amd64', libc: 'glibc', abi: '1' },
+			},
+			action: 'install',
+			enabled: true,
+		},
+	],
+});
+
+const base: MarketplaceInstallDialogState = {
+	target,
+	targetPackage: plan.steps[0].package,
+	planning: false,
+	requireConfirmation: false,
+	nativeSteps: [],
+	submissionFailed: false,
+	submitting: false,
+	busy: false,
+	loadingInstalled: false,
+	presentations: new Map(),
+};
+
+const ready = { ...base, plan, nativeSteps: plan.steps, requireConfirmation: true };
+const blocked = {
+	...ready,
+	plan: {
+		...plan,
+		blockers: [{ pluginId: '@test/missing', code: 'PLUGIN_DEPENDENCY_MISSING' as const }],
+	},
+};
+
+function render(installation: MarketplaceInstallDialogState) {
+	return mount(MarketplaceInstallDialog, {
+		props: { open: true, installation },
+		global: {
+			plugins: [createI18n({ legacy: false, locale: 'en', messages: appMessages })],
+			stubs: {
+				UiDialog: { template: '<div><slot name="body" /><footer><slot name="footer" /></footer></div>' },
+				UiTransition: { props: ['preset', 'appear'], template: '<slot />' },
+				UiScrollArea: { template: '<div><slot /></div>', methods: { scrollTop: vi.fn() } },
+			},
+		},
+	});
+}
+
+it('首次解析无计划，连续重试保持错误区和操作位；仅新计划可确认，提交时不闪回骨架', async () => {
+	vi.useFakeTimers();
+	const wrapper = render({ ...base, planning: true });
+	try {
+		await wrapper.setProps({ installation: base });
+		const error = wrapper.get('.resolution-hint').element;
+		const result = wrapper.get('.install-plan').element;
+		const action = wrapper.get('.install-retry');
+		const view = wrapper.get('.install-stage-view').element;
+		expect(wrapper.text()).toContain(appMessages.en.notices.MARKETPLACE_INSTALL_PLAN_FAILED);
+		for (let attempt = 1; attempt <= 2; attempt++) {
+			await action.trigger('click');
+			expect(wrapper.emitted('retry')).toHaveLength(attempt);
+			await wrapper.setProps({ installation: { ...base, planning: true } });
+			await vi.advanceTimersByTimeAsync(500);
+			expect(wrapper.get('.install-stage-view').element).toBe(view);
+			expect(wrapper.get('.resolution-hint').element).toBe(error);
+			expect(wrapper.get('.install-plan').element).toBe(result);
+			expect(wrapper.text()).toContain(appMessages.en.notices.MARKETPLACE_INSTALL_PLAN_FAILED);
+			expect(wrapper.find('.impact-placeholder').exists()).toBe(false);
+			expect(wrapper.get('.install-retry').element).toBe(action.element);
+			expect(action.attributes('aria-busy')).toBe('true');
+			await action.trigger('click');
+			expect(wrapper.emitted('retry')).toHaveLength(attempt);
+			expect(wrapper.emitted('confirmInstall')).toBeUndefined();
+			await wrapper.setProps({ installation: attempt === 1 ? base : ready });
+		}
+		const list = wrapper.get('.install-plan').element;
+		expect(list).toBe(result);
+		expect(wrapper.get('.native-packages').text()).toContain('fixture.example');
+		expect(wrapper.findComponent(MarketplaceDependencyResult).exists()).toBe(false);
+		await wrapper.get('.install-primary').trigger('click');
+		expect(wrapper.emitted('confirmInstall')).toHaveLength(1);
+		await wrapper.setProps({ installation: { ...ready, submitting: true, busy: true } });
+		await vi.advanceTimersByTimeAsync(200);
+		expect(wrapper.get('.install-plan').element).toBe(list);
+		await vi.advanceTimersByTimeAsync(200);
+		expect(wrapper.find('.install-progress').exists()).toBe(true);
+	} finally {
+		wrapper.unmount();
+		vi.useRealTimers();
+	}
+});
+
+it.each([{ pluginId: '@test/other' }, { version: '0.0.3' }, { repositoryId: '00000000-0000-4000-8000-000000000002' }])(
+	'阻断计划仅在原目标重试时只读保留，切换 %o 清除旧内容',
+	async (change) => {
+		const wrapper = render(blocked);
+		try {
+			const list = wrapper.get('.install-plan').element;
+			await wrapper.get('.install-retry').trigger('click');
+			await wrapper.setProps({ installation: { ...base, planning: true } });
+			expect(wrapper.get('.install-plan').element).toBe(list);
+			expect(wrapper.find('.install-blocker').exists()).toBe(true);
+			await wrapper.get('.install-primary').trigger('click');
+			expect(wrapper.emitted('confirmInstall')).toBeUndefined();
+			expect(wrapper.emitted('retry')).toHaveLength(1);
+			await wrapper.setProps({ installation: { ...base, planning: true, target: { ...target, ...change } } });
+			expect(wrapper.find('.install-plan').exists()).toBe(false);
+			expect(wrapper.find('.install-blocker').exists()).toBe(false);
+		} finally {
+			wrapper.unmount();
+		}
+	},
+);
+
+it('不兼容平台和正常计划复用标题、提示、清单和操作栏，阻断只允许重试', async () => {
+	const unavailable = {
+		...base,
+		plan: {
+			...plan,
+			steps: [],
+			blockers: [{ pluginId: target.pluginId, code: 'PLUGIN_ARTIFACT_UNAVAILABLE' as const }],
+		},
+	};
+	const wrapper = render(unavailable);
+	try {
+		await wrapper.setProps({ repositoryLabel: 'Nexus Terminal' });
+		const same = [
+			'.install-stage-view h3',
+			'.marketplace-action-notice',
+			'.install-plan',
+			'.install-plan-row',
+			'.install-plan-action',
+			'.install-primary',
+		];
+		const nodes = same.map((selector) => wrapper.get(selector).element);
+		expect(wrapper.get('.marketplace-action-notice').text()).toContain(
+			appMessages.en.marketplace.blocker.PLUGIN_ARTIFACT_UNAVAILABLE,
+		);
+		expect(wrapper.get('.resolution-hint').text()).toBe(
+			appMessages.en.marketplace.blockerAction.PLUGIN_ARTIFACT_UNAVAILABLE,
+		);
+		const issue = wrapper.get('.install-blocker');
+		expect(issue.text()).toContain('Nexus Terminal');
+		expect(issue.text()).toContain(target.pluginId);
+		expect(issue.get('dd').text()).toBe(target.version);
+		expect(issue.get('.install-plan-action').text()).toBe(appMessages.en.marketplace.planAction.blocked);
+		await wrapper.get('.install-retry').trigger('click');
+		expect(wrapper.emitted('retry')).toHaveLength(1);
+		await wrapper.setProps({ installation: { ...base, planning: true } });
+		expect(wrapper.get('.install-blocker').element).toBe(issue.element);
+		await wrapper.get('.install-primary').trigger('click');
+		expect(wrapper.emitted('confirmInstall')).toBeUndefined();
+		await wrapper.setProps({ installation: ready });
+		same.forEach((selector, index) => expect(wrapper.get(selector).element).toBe(nodes[index]));
+		expect(wrapper.find('.install-blocker').exists()).toBe(false);
+		expect(wrapper.find('.native-packages').exists()).toBe(true);
+		expect(wrapper.get('.install-plan-action').text()).toBe(appMessages.en.marketplace.planAction.install);
+	} finally {
+		wrapper.unmount();
+	}
+});
+
+it('同类阻断只提示一次，保留每项名称、包名、版本和可展开路径', async () => {
+	const blockers = ['credentials', 'remote-tools'].map((id) => ({
+		code: 'PLUGIN_DEPENDENCY_VERSION_MISMATCH' as const,
+		pluginId: '@nexus-terminal/' + id,
+		required: '^0.0.1',
+		actual: '0.0.2',
+		path: [target.pluginId, '@nexus-terminal/' + id],
+	}));
+	const wrapper = render({ ...base, plan: { ...plan, steps: [], blockers } });
+	try {
+		await wrapper.setProps({
+			dependencyName: (id: string) => (id.endsWith('/credentials') ? 'Credentials' : undefined),
+		});
+		expect(wrapper.findAll('.marketplace-action-notice')).toHaveLength(1);
+		const rows = wrapper.findAll('.install-blocker');
+		expect(rows).toHaveLength(2);
+		expect(rows[0].text()).toContain('Credentials');
+		for (const [index, row] of rows.entries()) {
+			expect(row.text()).toContain(blockers[index].pluginId);
+			expect(row.findAll('dd').map((item) => item.text())).toEqual(['^0.0.1', '0.0.2']);
+			expect(row.get('details').attributes('open')).toBeUndefined();
+			expect(row.get('details').text()).toContain(blockers[index].path.join(' → '));
+		}
+	} finally {
+		wrapper.unmount();
+	}
+});

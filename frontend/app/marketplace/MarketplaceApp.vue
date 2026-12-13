@@ -1,6 +1,19 @@
 <script setup lang="ts">
 	import { getOverflowAncestors } from '@floating-ui/vue';
-	import { AppWindow, Blocks, CircleHelp, Database, Package, Puzzle, RotateCw, Search, Trash2 } from '@lucide/vue';
+	import {
+		AppWindow,
+		Blocks,
+		CircleHelp,
+		Database,
+		LayoutGrid,
+		Package,
+		Puzzle,
+		RotateCw,
+		Search,
+		SquareCheck,
+		Trash2,
+		X,
+	} from '@lucide/vue';
 	import {
 		computed,
 		nextTick,
@@ -113,6 +126,10 @@
 	const { t, n, locale } = useI18n({ useScope: 'global' });
 	const root = ref<HTMLElement>();
 	const content = useTemplateRef<HTMLElement>('content');
+	const searchOpen = ref(false);
+	const searchId = useId();
+	const searchToggle = useTemplateRef<InstanceType<typeof UiButton>>('searchToggle');
+	const searchInput = useTemplateRef<InstanceType<typeof UiInput>>('searchInput');
 	const { fadeIn } = useUiMotion();
 	const { catalog, repositories } = api;
 	const catalogById = computed(() => new Map(catalog.value?.map((plugin) => [plugin.id, plugin])));
@@ -323,6 +340,13 @@
 			const viewport = scrollViewport();
 			if (viewport?.scrollTop) viewport.scrollTo(0, 0);
 		},
+	});
+	const searchLabel = computed(() =>
+		t(managing.value ? 'marketplaceTile.searchInstalled' : 'marketplaceTile.search'),
+	);
+	// 依赖跳转和切回之前筛选的页面也要显示查询条件，但不把焦点从卡片或对话框抢走。
+	watch(query, (value) => {
+		if (value) searchOpen.value = true;
 	});
 	const repositoriesOpen = ref(true);
 	const repositoryUrl = ref('');
@@ -570,7 +594,7 @@
 		) {
 			inspectInstalled(pluginId);
 			void nextTick(() => {
-				if (managedOpen.value && managedId.value === pluginId) managedDependencyTable.value?.$el.focus();
+				if (managedOpen.value && managedId.value === pluginId) managedDependencyTable.value?.focus();
 			});
 			return;
 		}
@@ -945,11 +969,29 @@
 		buttons[next ? 1 : 0]?.focus({ preventScroll: true });
 	}
 
-	function clearSearch(event: KeyboardEvent): void {
-		if (event.isComposing || !query.value) return;
-		event.stopPropagation();
-		event.preventDefault();
+	function clearSearch(): void {
 		query.value = '';
+		searchInput.value?.focus({ preventScroll: true });
+	}
+
+	function closeSearch(): void {
+		query.value = '';
+		searchOpen.value = false;
+		searchToggle.value?.$el.focus({ preventScroll: true });
+	}
+
+	function toggleSearch(): void {
+		if (searchOpen.value) return closeSearch();
+		searchOpen.value = true;
+		void nextTick(() => searchInput.value?.focus({ preventScroll: true }));
+	}
+
+	function handleSearchEscape(event: KeyboardEvent): void {
+		if (!searchOpen.value || event.defaultPrevented) return;
+		event.stopPropagation();
+		if (event.isComposing) return;
+		event.preventDefault();
+		closeSearch();
 	}
 
 	// 复用窗口的滚动区域。切换前记录旧列表，等新列表完成布局再恢复位置。
@@ -973,7 +1015,7 @@
 
 <template>
 	<div ref="root" class="marketplace-app">
-		<UiToolbar class="marketplace-toolbar">
+		<UiToolbar class="marketplace-toolbar" @keydown.esc="handleSearchEscape">
 			<div class="marketplace-nav" role="group" @keydown="navigate" :aria-label="t('market')">
 				<button
 					type="button"
@@ -982,6 +1024,7 @@
 					:aria-pressed="!managing"
 					@click="setManaging(false)"
 				>
+					<LayoutGrid :size="16" aria-hidden="true" />
 					{{ t('marketplace.discover') }}
 				</button>
 				<button
@@ -992,34 +1035,58 @@
 					:aria-pressed="managing"
 					@click="setManaging(true)"
 				>
+					<SquareCheck :size="16" aria-hidden="true" />
 					{{ t('marketplace.installed') }}
 				</button>
 			</div>
 			<UiInput
+				v-if="searchOpen"
+				:id="searchId"
+				ref="searchInput"
 				v-model="query"
 				type="search"
 				enterkeyhint="search"
 				autocapitalize="none"
 				:spellcheck="false"
-				@keydown.esc="clearSearch"
-				:placeholder="t('marketplaceTile.search')"
-				:aria-label="t('marketplaceTile.search')"
+				:placeholder="searchLabel"
+				:aria-label="searchLabel"
 			>
-				<template #leading><Search :size="17" aria-hidden="true" /></template>
-				<template #trailing>
+				<template v-if="query" #trailing>
 					<UiButton
-						class="marketplace-refresh"
+						class="marketplace-search-clear"
 						appearance="ghost"
 						icon-only
-						:aria-label="t('desktop.refresh')"
-						:title="t('desktop.refresh')"
-						:loading="refreshing || (managing && loading)"
-						@click="refresh()"
+						:aria-label="t('marketplace.clearSearch')"
+						@click="clearSearch"
 					>
-						<RotateCw :size="17" aria-hidden="true" />
+						<X :size="16" aria-hidden="true" />
 					</UiButton>
 				</template>
 			</UiInput>
+			<div class="marketplace-tools">
+				<UiButton
+					ref="searchToggle"
+					class="marketplace-search-toggle"
+					appearance="ghost"
+					icon-only
+					:aria-label="t(searchOpen ? 'marketplace.closeSearch' : 'marketplace.search')"
+					:aria-expanded="searchOpen"
+					:aria-controls="searchOpen ? searchId : undefined"
+					@click="toggleSearch"
+				>
+					<Search :size="18" aria-hidden="true" />
+				</UiButton>
+				<UiButton
+					class="marketplace-refresh"
+					appearance="ghost"
+					icon-only
+					:aria-label="t('desktop.refresh')"
+					:loading="refreshing || (managing && loading)"
+					@click="refresh()"
+				>
+					<RotateCw :size="18" aria-hidden="true" />
+				</UiButton>
+			</div>
 		</UiToolbar>
 		<div ref="content" class="marketplace-content">
 			<MarketplaceDiscover
@@ -1028,6 +1095,7 @@
 				:installed="installed"
 				:query="query"
 				:refreshing="refreshing || (loading && installed === undefined)"
+				@clear-search="clearSearch()"
 				@inspect="inspect"
 			/>
 			<template v-else>
@@ -1042,7 +1110,11 @@
 						v-if="results?.length === 0 && !builtinResults.length"
 						:icon="Package"
 						:title="t(query.trim() ? 'marketplace.noMatchingPlugins' : 'marketplaceTile.empty')"
-					/>
+					>
+						<template v-if="query.trim()" #default>
+							<UiButton @click="clearSearch()">{{ t('marketplace.clearSearch') }}</UiButton>
+						</template>
+					</UiEmptyState>
 					<template v-for="group in installedGroups" :key="group.kind ?? 'unknown'">
 						<UiSection
 							v-if="group.items.length"
@@ -1243,7 +1315,7 @@
 		</UiDialog>
 		<UiDialog
 			v-model:open="managedOpen"
-			class="marketplace-operation-dialog"
+			class="marketplace-operation-dialog marketplace-management-dialog"
 			draggable
 			transition-preset="fade"
 			@close-auto-focus="restoreManagedFocus"
@@ -1379,6 +1451,7 @@
 		<MarketplaceActionDialog
 			v-if="runtimeChange"
 			v-model:open="runtimeChangeOpen"
+			class="marketplace-management-dialog"
 			:title="t('marketplace.disableConfirmTitle')"
 			:name="managedName || marketplaceLabel(runtimeChange.pluginId)"
 			:plugin-id="runtimeChange.pluginId"
@@ -1448,69 +1521,84 @@
 		container-type: inline-size;
 	}
 	.marketplace-toolbar {
-		--ui-control-height: 38px;
+		--ui-control-height: 40px;
+		--ui-button-radius: 8px;
+		--marketplace-active-color: color-mix(in srgb, var(--ui-primary) 78%, var(--ui-text));
 		position: sticky;
 		top: 0;
 		z-index: 5;
-		padding: 16px 28px;
+		padding: 14px 28px 12px;
 		background: color-mix(in srgb, var(--ui-surface) 92%, transparent);
 		backdrop-filter: blur(16px);
 	}
 	.marketplace-toolbar :deep([data-ui-part='toolbar-content']) {
 		display: grid;
-		grid-template-columns: auto minmax(0, 1fr);
+		grid-template-columns: auto minmax(0, 1fr) auto;
 		align-items: center;
-		gap: inherit;
+		gap: 8px;
+		padding: 5px 6px;
+		border: 1px solid var(--ui-border);
+		border-radius: var(--marketplace-card-radius);
+		background: color-mix(in srgb, var(--ui-surface) 36%, light-dark(white, var(--ui-surface)));
 	}
 	.marketplace-toolbar :deep([data-ui='input']) {
+		grid-column: 2;
+		grid-row: 1;
+		justify-self: end;
+		width: min(100%, 310px);
 		padding-inline-end: 3px;
 	}
 	.marketplace-toolbar :deep(input[type='search']::-webkit-search-cancel-button) {
-		filter: brightness(0) invert(var(--marketplace-search-clear-invert, 0));
+		appearance: none;
 	}
-	:where([data-ui-mode='dark']:not([data-ui-theme-mode='light']), [data-ui-theme-mode='dark']) .marketplace-toolbar {
-		--marketplace-search-clear-invert: 1;
+	.marketplace-nav,
+	.marketplace-tools {
+		display: flex;
+		align-items: center;
+		gap: 4px;
 	}
-	.marketplace-nav {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 2px;
-		padding: 3px;
-		border-radius: 11px;
-		background: color-mix(in srgb, var(--ui-text) 5%, transparent);
-		border: 1px solid color-mix(in srgb, var(--ui-border) 60%, transparent);
+	.marketplace-tools {
+		grid-column: 3;
+		grid-row: 1;
+		--ui-button-text: var(--ui-muted);
 	}
 	.marketplace-nav__item {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		height: calc(var(--ui-control-height) - 8px);
-		padding: 0 12px;
-		border: 0;
-		border-radius: 8px;
+		gap: 6px;
+		height: var(--ui-control-height);
+		padding: 0 11px;
+		border: 1px solid transparent;
+		border-radius: var(--ui-button-radius);
 		background: transparent;
 		color: var(--ui-muted);
 		font: inherit;
-		font-size: 13px;
-		font-weight: 600;
+		font-size: 14px;
+		font-weight: 550;
 		white-space: nowrap;
 		cursor: pointer;
 		transition:
 			background-color var(--ui-motion-duration, 140ms) ease,
-			color var(--ui-motion-duration, 140ms) ease,
-			box-shadow var(--ui-motion-duration, 140ms) ease;
+			color var(--ui-motion-duration, 140ms) ease;
 	}
 	.marketplace-nav__item:hover:not([aria-pressed='true']) {
+		background: color-mix(in srgb, var(--ui-text) 6%, transparent);
 		color: var(--ui-text);
 	}
-	.marketplace-nav__item[aria-pressed='true'] {
-		background: var(--ui-surface);
-		color: var(--ui-primary);
-		box-shadow: 0 1px 4px color-mix(in srgb, #241b35 10%, transparent);
+	.marketplace-nav__item[aria-pressed='true'],
+	.marketplace-search-toggle[aria-expanded='true'] {
+		--ui-button-background: color-mix(in srgb, var(--ui-primary) 12%, var(--ui-surface));
+		--ui-button-border: color-mix(in srgb, var(--ui-primary) 20%, var(--ui-surface));
+		--ui-button-text: var(--marketplace-active-color);
 	}
-	.marketplace-refresh {
+	.marketplace-nav__item[aria-pressed='true'] {
+		background: var(--ui-button-background);
+		border-color: var(--ui-button-border);
+		color: var(--ui-button-text);
+	}
+	.marketplace-search-clear {
 		--ui-button-height: calc(var(--ui-control-height) - 8px);
-		--ui-button-radius: 6px;
 		--ui-button-text: var(--ui-muted);
 	}
 	.marketplace-content {
@@ -1519,20 +1607,38 @@
 		flex-direction: column;
 		padding: 0 28px 34px;
 	}
+	.marketplace-cleanup {
+		margin-block-end: 10px;
+	}
 	@container (max-width: 560px) {
 		.marketplace-toolbar {
 			--ui-control-height: 44px;
-			--ui-toolbar-gap: 8px;
-			padding: 10px 16px;
+			padding: 11px 16px;
 		}
 		.marketplace-toolbar :deep([data-ui-part='toolbar-content']) {
-			grid-template-columns: minmax(0, 1fr);
+			display: flex;
+			flex-wrap: wrap;
+			gap: 5px 7px;
 		}
-		.marketplace-nav__item {
-			padding-inline: 4px;
+		.marketplace-nav,
+		.marketplace-tools {
+			flex: none;
+		}
+		.marketplace-tools {
+			margin-inline-start: auto;
+		}
+		.marketplace-toolbar :deep([data-ui='input']) {
+			order: 1;
+			width: 100%;
 		}
 		.marketplace-content {
 			padding: 0 16px 28px;
+		}
+	}
+	@container (max-width: 359px) {
+		.marketplace-toolbar :deep([data-ui-part='toolbar-content']) {
+			padding-inline: 4px;
+			column-gap: 4px;
 		}
 	}
 	.marketplace-managed-summary {
@@ -1560,6 +1666,13 @@
 	:global(.marketplace-operation-dialog) {
 		--ui-dialog-width: 680px;
 		block-size: 560px;
+	}
+	:global(.marketplace-management-dialog),
+	:global(.marketplace-management-dialog .marketplace-operation-details) {
+		block-size: auto;
+	}
+	:global(.marketplace-management-dialog [data-empty] .impact-status) {
+		min-block-size: calc(100% - 8px);
 	}
 	.marketplace-uninstall-data {
 		--data-accent: var(--ui-muted);

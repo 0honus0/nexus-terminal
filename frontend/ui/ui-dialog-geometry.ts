@@ -40,7 +40,7 @@ export function useDialogGeometry(
 			if (!open.value || next >= previous) return;
 			const field = element.value?.ownerDocument.activeElement;
 			if (!(field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement)) return;
-			const body = field.closest('.ui-dialog__body');
+			const body = field.closest('.ui-dialog__body > [data-ui-scroll-viewport], .ui-dialog__body');
 			if (!body || !element.value?.contains(body) || field.offsetHeight > body.clientHeight) return;
 			const visible = body.getBoundingClientRect();
 			const rect = field.getBoundingClientRect();

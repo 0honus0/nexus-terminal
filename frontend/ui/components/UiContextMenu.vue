@@ -1,4 +1,5 @@
 <script setup lang="ts">
+	import UiScrollArea from './UiScrollArea.vue';
 	import UiTransition from './UiTransition.vue';
 	import type { UiContextMenuProps } from '../ui-component-types.js';
 
@@ -88,18 +89,20 @@
 					:side-offset="5"
 					:collision-padding="overlay.collisionPadding.value"
 				>
-					<template v-for="item in items" :key="item.id">
-						<ContextMenuSeparator v-if="item.separatorBefore" class="ui-menu__separator" />
-						<ContextMenuItem
-							class="ui-menu__item"
-							:data-tone="item.tone ?? 'neutral'"
-							:disabled="item.disabled"
-							@select="select(item.id)"
-						>
-							<component :is="item.icon" v-if="item.icon" :size="16" aria-hidden="true" />
-							<span>{{ item.label }}</span>
-						</ContextMenuItem>
-					</template>
+					<UiScrollArea>
+						<template v-for="item in items" :key="item.id">
+							<ContextMenuSeparator v-if="item.separatorBefore" class="ui-menu__separator" />
+							<ContextMenuItem
+								class="ui-menu__item"
+								:data-tone="item.tone ?? 'neutral'"
+								:disabled="item.disabled"
+								@select="select(item.id)"
+							>
+								<component :is="item.icon" v-if="item.icon" :size="16" aria-hidden="true" />
+								<span>{{ item.label }}</span>
+							</ContextMenuItem>
+						</template>
+					</UiScrollArea>
 				</ContextMenuContent></UiTransition
 			>
 		</ContextMenuPortal>

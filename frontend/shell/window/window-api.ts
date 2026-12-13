@@ -31,6 +31,7 @@ export interface WindowApplication {
 	readonly plugin?: PluginComponentEntry;
 	readonly multipleWindows?: boolean;
 	readonly size?: Pick<WindowBounds, 'width' | 'height'>;
+	readonly minWidth?: number;
 	readonly scrollMode?: 'content' | 'window';
 	readonly scrollbarGutter?: 'auto' | 'stable';
 }
@@ -167,14 +168,19 @@ export class WindowApi {
 		if (item.closing) this.#dismiss(item, true);
 	}
 
+	minimumWidth(application: WindowApplication): number {
+		return Math.max(320, application.minWidth ?? 0);
+	}
+
 	visibleBounds(item: DesktopWindow): WindowBounds {
 		const { width, height } = this.#viewport.value;
 		if (item.maximized || this.profile.value === 'compact') return { x: 0, y: 0, width, height };
-		return this.#fit(item.bounds);
+		return this.#fit(item.bounds, item.application);
 	}
 
 	updateBounds(item: DesktopWindow, bounds: WindowBounds): void {
-		if (!item.closing && !item.maximized && this.profile.value !== 'compact') item.bounds = this.#fit(bounds);
+		if (!item.closing && !item.maximized && this.profile.value !== 'compact')
+			item.bounds = this.#fit(bounds, item.application);
 	}
 
 	resizeFromCorner(item: DesktopWindow, widthDelta: number, heightDelta: number): void {
@@ -259,14 +265,14 @@ export class WindowApi {
 		return {
 			x: Math.max(82, Math.round((viewport.width + 64 - fittedWidth) / 2) + offset - 24),
 			y: Math.max(20, Math.round((viewport.height - fittedHeight) / 2) + offset - 24),
-			width: Math.max(320, fittedWidth),
+			width: Math.max(this.minimumWidth(application), fittedWidth),
 			height: Math.max(240, fittedHeight),
 		};
 	}
 
-	#fit(bounds: WindowBounds): WindowBounds {
+	#fit(bounds: WindowBounds, application: WindowApplication): WindowBounds {
 		const viewport = this.#viewport.value;
-		const width = Math.min(viewport.width, Math.max(320, bounds.width));
+		const width = Math.min(viewport.width, Math.max(this.minimumWidth(application), bounds.width));
 		const height = Math.min(viewport.height, Math.max(240, bounds.height));
 		return {
 			width,

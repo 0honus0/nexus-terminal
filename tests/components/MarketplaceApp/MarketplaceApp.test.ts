@@ -144,6 +144,40 @@ it('首次安装预览发现另一个窗口已安装新版本时，更新列表�
 	}
 });
 
+it('清空搜索保留输入框，刷新保留查询，收起后只清除本页条件', async () => {
+	const { wrapper, refresh } = render();
+	document.body.append(wrapper.element);
+	try {
+		await flushPromises();
+		const toggle = wrapper.get('.marketplace-search-toggle');
+		expect(toggle.attributes('aria-expanded')).toBe('false');
+		await toggle.trigger('click');
+		const input = wrapper.get<HTMLInputElement>('input[type="search"]');
+		await input.setValue('workspace');
+		refresh.mockClear();
+		await wrapper.get('.marketplace-refresh').trigger('click');
+		await flushPromises();
+		expect(refresh).toHaveBeenCalledExactlyOnceWith(true, expect.any(AbortSignal));
+		expect(input.element.value).toBe('workspace');
+		await wrapper.get('.marketplace-search-clear').trigger('click');
+		expect(input.element.value).toBe('');
+		expect(document.activeElement).toBe(input.element);
+		await input.setValue('workspace');
+		await toggle.trigger('click');
+		expect(toggle.attributes('aria-expanded')).toBe('false');
+		expect(document.activeElement).toBe(toggle.element);
+		expect(wrapper.find('input[type="search"]').exists()).toBe(false);
+		await toggle.trigger('click');
+		const fresh = wrapper.get<HTMLInputElement>('input[type="search"]');
+		expect(fresh.element.value).toBe('');
+		await fresh.trigger('keydown', { key: 'Escape' });
+		expect(toggle.attributes('aria-expanded')).toBe('false');
+		expect(document.activeElement).toBe(toggle.element);
+	} finally {
+		wrapper.unmount();
+	}
+});
+
 it('两页的搜索和滚动独立，键盘切页后保留仓库草稿，安装完成不丢失已安装筛选', async () => {
 	const { wrapper } = render();
 	const viewport = document.createElement('div');
@@ -157,13 +191,20 @@ it('两页的搜索和滚动独立，键盘切页后保留仓库草稿，安装�
 	viewport.append(wrapper.element);
 	try {
 		const [discover, manage] = wrapper.findAll('.marketplace-nav__item');
+		const toggle = wrapper.get('.marketplace-search-toggle');
+		expect(wrapper.find('input[type="search"]').exists()).toBe(false);
+		await toggle.trigger('click');
 		const query = wrapper.get<HTMLInputElement>('input[type="search"]');
+		expect(document.activeElement).toBe(query.element);
+		expect(toggle.attributes('aria-controls')).toBe(query.attributes('id'));
+		expect(query.attributes('placeholder')).toBe('Search marketplace');
 		await query.setValue('source');
 		viewport.scrollTop = 246;
 		await discover.trigger('keydown', { key: 'ArrowRight' });
 		expect(document.activeElement).toBe(manage.element);
 		expect(viewport.scrollTop).toBe(0);
 		expect(query.element.value).toBe('');
+		expect(query.attributes('placeholder')).toBe('Search installed plugins');
 		await query.setValue('installed');
 		await wrapper.get('.repository-add input').setValue(repository.url);
 		viewport.scrollTop = 86;
@@ -177,12 +218,18 @@ it('两页的搜索和滚动独立，键盘切页后保留仓库草稿，安装�
 		expect(wrapper.get<HTMLInputElement>('.repository-add input').element.value).toBe(repository.url);
 		await query.trigger('keydown', { key: 'Escape', isComposing: true });
 		expect(query.element.value).toBe('installed');
+		expect(toggle.attributes('aria-expanded')).toBe('true');
 		await query.trigger('keydown', { key: 'Escape' });
-		expect(query.element.value).toBe('');
+		expect(wrapper.find('input[type="search"]').exists()).toBe(false);
+		expect(document.activeElement).toBe(toggle.element);
 		expect(viewport.scrollTop).toBe(0);
-		await discover.trigger('click');
-		expect(query.element.value).toBe('source');
+		await manage.trigger('keydown', { key: 'Home' });
+		expect(toggle.attributes('aria-expanded')).toBe('true');
+		expect(wrapper.get<HTMLInputElement>('input[type="search"]').element.value).toBe('source');
+		expect(document.activeElement).toBe(discover.element);
 		expect(viewport.scrollTop).toBe(246);
+		await manage.trigger('click');
+		expect(wrapper.get<HTMLInputElement>('input[type="search"]').element.value).toBe('');
 	} finally {
 		wrapper.unmount();
 		viewport.remove();

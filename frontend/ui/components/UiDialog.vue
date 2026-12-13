@@ -37,7 +37,7 @@
 		closeDisabled: false,
 		closeOnEscape: true,
 		closeOnInteractOutside: true,
-		gutter: 'symmetric',
+		gutter: 'auto',
 		resizable: true,
 	});
 	const translate = getCurrentInstance()?.appContext.config.globalProperties.$t;
@@ -178,6 +178,7 @@
 									:gutter="props.gutter"
 									:scrollbar="props.scrollbar"
 									class="ui-dialog__body"
+									:aria-label="props.title"
 									data-ui-part="dialog-body"
 									><slot :close="close"
 								/></UiScrollArea>

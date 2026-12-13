@@ -24,7 +24,11 @@
 </script>
 
 <template>
-	<section class="marketplace-operation-impact" :aria-label="title">
+	<section
+		class="marketplace-operation-impact"
+		:aria-label="title"
+		:data-empty="(!pending && !error && dependents?.length === 0) || undefined"
+	>
 		<header class="impact-header">
 			<h3>{{ title }}</h3>
 			<div class="impact-indicators">

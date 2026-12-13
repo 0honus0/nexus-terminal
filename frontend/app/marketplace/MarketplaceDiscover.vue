@@ -3,7 +3,7 @@
 	import { AppWindow, Puzzle, Boxes, PackageOpen } from '@lucide/vue';
 	import { useI18n } from 'vue-i18n';
 	import { resolvePluginIcon } from '../../plugin/runtime/plugin-browser-api.js';
-	import { UiEmptyState, UiLoadingTiles, vSelectableAction } from '../../ui/ui-components-api.js';
+	import { UiButton, UiEmptyState, UiLoadingTiles, vSelectableAction } from '../../ui/ui-components-api.js';
 	import type { MarketplaceCatalogPlugin } from './marketplace-catalog-types.js';
 	import type { MarketplacePlugin } from './marketplace-types.js';
 	import { marketplaceDescription, marketplacePackageName } from './marketplace-presentation.js';
@@ -13,7 +13,10 @@
 		query: string;
 		refreshing: boolean;
 	}>();
-	const emit = defineEmits<{ inspect: [pluginId: string, trigger: HTMLButtonElement] }>();
+	const emit = defineEmits<{
+		inspect: [pluginId: string, trigger: HTMLButtonElement];
+		clearSearch: [];
+	}>();
 	const { t, n, locale } = useI18n({ useScope: 'global' });
 	const loadingIcons = [AppWindow, PackageOpen, Boxes, Puzzle];
 	const installedIds = computed(() => new Set(props.installed?.map(({ pluginId }) => pluginId)));
@@ -57,7 +60,7 @@
 
 <template>
 	<div class="market-discover">
-		<div class="market-hero">
+		<div v-if="!searchQuery" class="market-hero">
 			<div>
 				<h1>{{ t('marketplace.heading') }}</h1>
 			</div>
@@ -73,7 +76,9 @@
 			:icon="Puzzle"
 			:title="t('marketplace.catalogUnavailable')"
 		/>
-		<UiEmptyState v-else-if="!groups.length" :icon="Puzzle" :title="t('marketplace.noMatchingPlugins')" />
+		<UiEmptyState v-else-if="!groups.length" :icon="Puzzle" :title="t('marketplace.noMatchingPlugins')">
+			<UiButton v-if="searchQuery" @click="emit('clearSearch')">{{ t('marketplace.clearSearch') }}</UiButton>
+		</UiEmptyState>
 		<template v-else>
 			<section v-for="group in groups" :key="group.kind" class="catalog-section" :data-kind="group.kind">
 				<header class="catalog-heading">
@@ -151,12 +156,13 @@
 		--ui-loading-icon-size: 20px;
 	}
 	.market-hero {
+		--hero-inset: clamp(20px, 5cqi - 5px, 30px);
 		position: relative;
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
-		gap: 16px;
-		padding: 28px 30px;
+		min-block-size: clamp(78px, 34cqi - 92px, 146px);
+		padding: 8px var(--hero-inset);
+		padding-inline-end: calc(var(--hero-inset) + clamp(0px, 66cqi - 330px, 132px));
 		margin-bottom: 28px;
 		overflow: hidden;
 		border: 1px solid color-mix(in srgb, var(--ui-primary) 10%, transparent);
@@ -170,12 +176,15 @@
 		margin: 0;
 	}
 	.market-hero__art {
+		position: absolute;
+		inset-inline-end: var(--hero-inset);
+		top: 50%;
 		display: flex;
 		align-items: center;
-		flex: none;
 		color: var(--ui-primary);
 		opacity: 0.55;
-		transform: rotate(-10deg);
+		opacity: clamp(0, (100cqi - 600px) / 180px, 0.55);
+		transform: translateY(-50%) rotate(-10deg);
 	}
 	.market-hero__art > :first-child {
 		box-sizing: content-box;
@@ -314,10 +323,7 @@
 		line-height: 1.55;
 		-webkit-line-clamp: 3;
 	}
-	@container (max-width: 699px) {
-		.market-hero {
-			padding: 24px 20px;
-		}
+	@container (max-width: 600px) {
 		.market-hero__art {
 			display: none;
 		}

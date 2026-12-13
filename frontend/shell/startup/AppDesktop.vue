@@ -75,7 +75,6 @@
 
 			icon: Store,
 			scrollMode: 'window',
-			scrollbarGutter: 'stable',
 			color: 'var(--ui-app-rose)',
 		},
 		{
@@ -87,6 +86,12 @@
 
 			icon: Settings,
 			color: 'var(--ui-app-slate)',
+			minWidth: 400,
+			scrollMode: 'content',
+
+			get size() {
+				return { width: 800, height: 416 + WindowTitlebarHeights[settings.value.windowTitlebarSize] };
+			},
 		},
 		{
 			key: 'builtin:log',

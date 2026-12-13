@@ -1,4 +1,5 @@
 <script setup lang="ts">
+	import { useTemplateRef } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { UiBadge, UiButton, UiScrollArea } from '../../ui/ui-components-api.js';
 	import type { MarketplaceDependencyBlock } from './marketplace-types.js';
@@ -6,10 +7,17 @@
 	defineProps<{ rows: readonly MarketplaceDependencyBlock[] }>();
 	defineEmits<{ recover: [pluginId: string] }>();
 	const { t } = useI18n({ useScope: 'global' });
+	const area = useTemplateRef<InstanceType<typeof UiScrollArea>>('area');
+	defineExpose({ focus: () => area.value?.focus() });
 </script>
 
 <template>
-	<UiScrollArea class="marketplace-dependency-table" scrollbar="hidden" tabindex="0">
+	<UiScrollArea
+		ref="area"
+		class="marketplace-dependency-table"
+		:aria-label="t('marketplace.dependency.table')"
+		tabindex="0"
+	>
 		<table :aria-label="t('marketplace.dependency.table')">
 			<colgroup>
 				<col />

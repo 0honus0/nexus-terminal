@@ -39,7 +39,7 @@
 	}
 }
 
-/* UiScrollArea attaches these rules to the existing native scroll container. */
+/* 原生视口仍处理触控、滚轮和键盘。仅浮动滑块拦截指针，空轨道下的菜单项仍可点击。 */
 .ui-scroll-area {
 	min-width: 0;
 	min-height: 0;
@@ -47,14 +47,98 @@
 	overscroll-behavior: contain;
 	scrollbar-gutter: auto;
 }
+.ui-scroll-area[data-scroll-overflow='auto'][data-scrollbar-gutter='stable']:not(.ui-scroll-frame) {
+	scrollbar-gutter: stable;
+}
+.ui-scroll-area[data-scroll-overflow='auto'][data-scrollbar-gutter='symmetric']:not(.ui-scroll-frame) {
+	scrollbar-gutter: stable both-edges;
+}
+.ui-scroll-frame,
 .ui-scroll-area[data-scroll-overflow='hidden'] {
 	overflow: hidden;
 }
-.ui-scroll-area[data-scrollbar-gutter='stable'] {
-	scrollbar-gutter: stable;
+/* 将 Reka 的行内定位降为默认值，绝对定位的详情页等仍由调用方决定位置。 */
+:where(.ui-scroll-frame) {
+	position: relative;
 }
-.ui-scroll-area[data-scrollbar-gutter='symmetric'] {
-	scrollbar-gutter: stable both-edges;
+.ui-scroll-frame {
+	display: flex;
+	flex-direction: column;
+}
+.ui-scroll-viewport {
+	gap: inherit;
+	min-block-size: 0;
+	min-inline-size: 0;
+	flex: 1 1 auto;
+	overscroll-behavior: contain;
+	scrollbar-gutter: auto;
+}
+.ui-scroll-viewport:focus-visible {
+	outline: 2px solid var(--ui-primary);
+	outline-offset: -3px;
+}
+.ui-scroll-content {
+	/* 将调用方的行间距和子项自动外边距保留在真实内容层。 */
+	display: flex;
+	flex-direction: column;
+	gap: inherit;
+	min-block-size: 100%;
+	/* Reka 双轴模式默认 fit-content，不能使宽表格撑开同级可折行内容。 */
+	min-width: 0 !important;
+}
+.ui-scrollbar {
+	z-index: 2;
+	pointer-events: none;
+	touch-action: none;
+	user-select: none;
+}
+.ui-scrollbar[data-orientation='vertical'] {
+	inline-size: 14px;
+	padding-block: 4px;
+}
+.ui-scrollbar[data-orientation='horizontal'] {
+	display: flex;
+	block-size: 14px;
+	padding-inline: 4px;
+}
+.ui-scroll-thumb {
+	pointer-events: auto;
+	touch-action: none;
+}
+.ui-scroll-thumb[data-state='hidden'] {
+	visibility: hidden;
+}
+.ui-scroll-thumb::before {
+	content: '';
+	display: block;
+	inline-size: var(--ui-scrollbar-size, 6px);
+	block-size: 100%;
+	margin-inline: auto;
+	border-radius: 999px;
+	background: var(--ui-scrollbar-thumb);
+}
+.ui-scrollbar[data-orientation='horizontal'] .ui-scroll-thumb {
+	display: grid;
+	align-items: center;
+	block-size: 100%;
+}
+.ui-scrollbar[data-orientation='horizontal'] .ui-scroll-thumb::before {
+	inline-size: 100%;
+	block-size: var(--ui-scrollbar-size, 6px);
+}
+.ui-scroll-thumb:hover::before {
+	background: var(--ui-scrollbar-thumb-hover);
+}
+.ui-scroll-thumb:active::before {
+	background: var(--ui-scrollbar-thumb-active);
+}
+@media (forced-colors: active) {
+	.ui-scroll-thumb::before,
+	.ui-scroll-thumb:hover::before,
+	.ui-scroll-thumb:active::before {
+		background: ButtonText;
+		forced-color-adjust: none;
+	}
 }
 .ui-scroll-area[data-scrollbar='hidden'] {
 	scrollbar-width: none;

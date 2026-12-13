@@ -1,4 +1,5 @@
 <script setup lang="ts">
+	import UiScrollArea from './UiScrollArea.vue';
 	import UiTransition from './UiTransition.vue';
 	import { computed, ref, type VNodeChild } from 'vue';
 	import { unrefElement } from '@vueuse/core';
@@ -39,18 +40,20 @@
 					@interact-outside="overlay.interactOutside"
 					@close-auto-focus="overlay.closeAutoFocus"
 				>
-					<template v-for="item in items" :key="item.id">
-						<DropdownMenuSeparator v-if="item.separatorBefore" class="ui-menu__separator" />
-						<DropdownMenuItem
-							class="ui-menu__item"
-							:data-tone="item.tone ?? 'neutral'"
-							:disabled="item.disabled"
-							@select="select(item.id)"
-						>
-							<component :is="item.icon" v-if="item.icon" :size="16" aria-hidden="true" />
-							<span>{{ item.label }}</span>
-						</DropdownMenuItem>
-					</template>
+					<UiScrollArea>
+						<template v-for="item in items" :key="item.id">
+							<DropdownMenuSeparator v-if="item.separatorBefore" class="ui-menu__separator" />
+							<DropdownMenuItem
+								class="ui-menu__item"
+								:data-tone="item.tone ?? 'neutral'"
+								:disabled="item.disabled"
+								@select="select(item.id)"
+							>
+								<component :is="item.icon" v-if="item.icon" :size="16" aria-hidden="true" />
+								<span>{{ item.label }}</span>
+							</DropdownMenuItem>
+						</template>
+					</UiScrollArea>
 				</DropdownMenuContent></UiTransition
 			>
 		</DropdownMenuPortal>

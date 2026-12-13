@@ -4,7 +4,9 @@
 	min-width: var(--ui-menu-min-width, 0px);
 	max-width: min(300px, calc(100vw - 24px));
 	max-height: var(--reka-popper-available-height, calc(100dvh - 24px));
-	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
 	overscroll-behavior: contain;
 	padding: 4px;
 	border: 1px solid var(--ui-menu-border, var(--ui-border));

@@ -76,6 +76,9 @@ it('uses one gutter policy for scrolling content and fixed header and footer', a
 	expect(gutters()).toEqual(['auto', 'auto', 'auto']);
 	await wrapper.setProps({ gutter: 'symmetric' });
 	expect(gutters()).toEqual(['symmetric', 'symmetric', 'symmetric']);
+	expect(dialog().querySelectorAll('[data-ui-scroll-viewport]')).toHaveLength(1);
+	expect(dialog().querySelector('[data-ui-part="dialog-body"] > [data-ui-scroll-viewport]')).not.toBeNull();
+	expect(dialog().querySelector('header [data-ui-scroll-viewport], footer [data-ui-scroll-viewport]')).toBeNull();
 });
 
 it('enables resize by default without fixing natural dimensions and supports opting out and fullscreen', async () => {

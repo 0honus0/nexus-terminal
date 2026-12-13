@@ -54,7 +54,7 @@
 </script>
 
 <template>
-	<div class="ui-loading" :role="label ? 'status' : undefined" :aria-label="label">
+	<div class="ui-loading" data-ui="loading-tiles" :role="label ? 'status' : undefined" :aria-label="label">
 		<div ref="tiles" class="ui-loading-tiles" aria-hidden="true">
 			<span v-for="(icon, index) in icons" :key="index" class="ui-loading-tiles__tile">
 				<component :is="icon" :stroke-width="1.5" />
@@ -68,6 +68,7 @@
 	.ui-loading {
 		display: grid;
 		justify-items: center;
+		align-content: center;
 		gap: var(--ui-loading-caption-gap, 16px);
 		color: var(--ui-muted);
 		text-align: center;

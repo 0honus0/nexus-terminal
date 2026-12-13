@@ -181,7 +181,9 @@
 					edges: uiResizeEdges,
 					modifiers: [
 						interact.modifiers.restrictEdges({ outer: 'parent' }),
-						interact.modifiers.restrictSize({ min: { width: 320, height: 240 } }),
+						interact.modifiers.restrictSize({
+							min: { width: windows.minimumWidth(item.application), height: 240 },
+						}),
 					],
 					listeners: {
 						move: (event) => {
@@ -327,6 +329,7 @@
 					ref="body"
 					class="application-window__body"
 					:data-scroll-mode="scrollMode"
+					:aria-label="scrollMode === 'window' ? title : undefined"
 					:overflow="scrollMode === 'window' ? 'auto' : 'hidden'"
 					:gutter="scrollMode === 'window' ? item.application.scrollbarGutter : undefined"
 				>
@@ -536,7 +539,30 @@
 	.application-window__body {
 		flex: 1;
 	}
-	.application-window__resume {
+	/* 应用页面保持普通文档流，避免容器查询配合自动外边距时被当作 flex 项收窄。 */
+	.application-window__body[data-scroll-mode='window'] :deep(> [data-ui-scroll-viewport] > [data-ui-scroll-content]) {
+		display: flow-root;
+	}
+	/* 只在独占等待时补齐高度链。普通页面仍按内容自然增高，列表和弹层的局部等待不参与。 */
+	.application-window__body[data-scroll-mode='window']
+		:deep(
+			> [data-ui-scroll-viewport]
+				> [data-ui-scroll-content]:has(
+					> [data-ui='loading-tiles']:only-child,
+					> :only-child > [data-ui='loading-tiles']:only-child
+				)
+		) {
+		block-size: 100%;
+	}
+	.application-window__body[data-scroll-mode='content']
+		:deep(> :only-child:is([data-ui='loading-tiles'], :has(> [data-ui='loading-tiles']:only-child))),
+	.application-window__body[data-scroll-mode='window']
+		:deep(
+			> [data-ui-scroll-viewport]
+				> [data-ui-scroll-content]
+				> :only-child:is([data-ui='loading-tiles'], :has(> [data-ui='loading-tiles']:only-child))
+		) {
+		display: grid;
 		min-block-size: 100%;
 		align-content: center;
 	}

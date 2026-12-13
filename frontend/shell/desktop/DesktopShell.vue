@@ -20,7 +20,7 @@
 		type PluginContributionList,
 		type PluginIconAppearance,
 	} from '../../plugin/runtime/plugin-browser-api.js';
-	import { UiButton, UiContextMenu, UiDialog, UiList, UiListItem } from '../../ui/ui-components-api.js';
+	import { UiButton, UiContextMenu, UiDialog, UiList, UiListItem, UiScrollArea } from '../../ui/ui-components-api.js';
 	import { provideDismissLayers, type DismissLayer } from '../../ui/ui-dismiss-layer-api.js';
 	import { useUiMotion } from '../../ui/ui-motion-api.js';
 	import { WindowApi, WindowLayer, type DesktopWindow, type WindowApplication } from '../window/window-api.js';
@@ -618,8 +618,9 @@
 										</slot>
 									</div>
 								</UiContextMenu>
-								<section
+								<UiScrollArea
 									v-else-if="widgets.has(tile.key)"
+									role="region"
 									class="desktop-widget"
 									:aria-label="toValue(widgets.get(tile.key)!.label)"
 									:inert="editing"
@@ -629,7 +630,7 @@
 										:entry="widgets.get(tile.key)!"
 										:log="log"
 									/>
-								</section>
+								</UiScrollArea>
 								<DesktopTileCover
 									v-else-if="pendingPluginNames.has(contributionPluginId(tile.key) ?? '')"
 									class="application-tile"
@@ -887,7 +888,6 @@
 	.desktop-widget {
 		width: 100%;
 		height: 100%;
-		overflow: auto;
 		padding: 12px;
 		background: color-mix(in srgb, var(--ui-surface) 84%, transparent);
 	}

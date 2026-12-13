@@ -972,7 +972,7 @@ test('插件市场安装、并发升级、停用、启用和卸载浏览器插�
 	await management.getByRole('button', { name: 'Close application', exact: true }).click();
 	await expect(management).toHaveCount(0);
 	await expect(manageCard).toBeFocused();
-	await market.getByRole('searchbox', { name: 'Search plugins' }).fill('');
+	await expect(market.getByRole('searchbox')).toHaveCount(0);
 	expect(downloads).toHaveLength(2);
 	catalog = [
 		{ id: dependency, versions: [support] },

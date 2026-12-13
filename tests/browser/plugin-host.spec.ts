@@ -1605,7 +1605,7 @@ test('必需依赖停用后统一暂停打开入口，原窗口可定位依赖�
 	await market.getByRole('button', { name: 'Manage installed plugins', exact: true }).click();
 	await card.getByRole('button', { name: 'Resolve dependencies for Counter', exact: true }).click();
 	await expect(dependencies.getByRole('rowheader')).toHaveText([providerId, ...otherProviders.map(([id]) => id)]);
-	const scrollArea = dependencies.locator('..');
+	const scrollArea = dependencies.locator('xpath=ancestor::*[@data-ui-scroll-viewport][1]');
 	await expect(scrollArea).toBeFocused();
 	for (const width of [390, 320]) {
 		await page.setViewportSize({ width, height: 780 });
@@ -2321,6 +2321,7 @@ test.describe('窄屏触屏历史导航', () => {
 		const market = page.getByRole('region', { name: 'Plugin Marketplace', exact: true });
 		await tile.tap();
 		await market.getByRole('button', { name: 'Manage installed plugins' }).tap();
+		await market.getByRole('button', { name: 'Search', exact: true }).tap();
 		await market.getByRole('searchbox').fill('Logs');
 		await market.getByRole('button', { name: 'Manage Logs', exact: true }).tap();
 		const details = page.getByRole('dialog', { name: 'Logs', exact: true });
@@ -2952,6 +2953,7 @@ test('发现仅显示未安装的应用和扩展', async ({ page, host: _host })
 	await expect(market.getByRole('button', { name: 'View Counter', exact: true })).toHaveCount(0);
 	await expect(market.getByRole('button', { name: 'View Gateway', exact: true })).toHaveCount(0);
 	await expect(market.getByRole('combobox', { name: 'Installation status' })).toHaveCount(0);
+	await market.getByRole('button', { name: 'Search', exact: true }).click();
 	await market.getByRole('searchbox').fill('Support');
 	await expect(market.locator('.catalog-section')).toHaveCount(1);
 	await expect(support).toBeVisible();
@@ -3322,6 +3324,7 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 	const card = market.getByRole('button', { name: '查看 Remote Tools' });
 	await expect(card.getByText('管理远程文件和进程。')).toBeVisible();
 	await expect(card.locator('.catalog-card__art svg.lucide-wrench')).toBeVisible();
+	await market.getByRole('button', { name: '搜索', exact: true }).click();
 	const marketplaceSearch = market.getByRole('searchbox');
 	await expect(marketplaceSearch).toHaveAttribute('id', /\S/u);
 	await expect(marketplaceSearch).toHaveAccessibleName(/\S/u);
@@ -3353,7 +3356,9 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 	await expect(dependencies.getByRole('heading', { name: '共享包依赖' })).toBeVisible();
 	const viewport = page.viewportSize()!;
 	await page.setViewportSize({ width: 320, height: 360 });
-	const dependencyBody = dependencies.locator('.ui-dialog__body');
+	const dependencyBody = dependencies.locator(
+		'.ui-dialog__body > [data-ui-scroll-viewport], .ui-dialog__body[data-scrollbar="hidden"]',
+	);
 	await expect.poll(() => dependencyBody.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
 	await expect
 		.poll(() => dependencyBody.evaluate((element) => element.scrollHeight > element.clientHeight))
@@ -3643,6 +3648,7 @@ test('市场管理页展示内置应用，隐藏卡片后仍可打开和恢复�
 		await expect(open).toBeVisible();
 	}
 
+	await market.getByRole('button', { name: 'Search', exact: true }).click();
 	await market.getByRole('searchbox').fill('Logs');
 	await expect(market.getByRole('button', { name: 'Manage Settings' })).toHaveCount(0);
 	await market.getByRole('button', { name: 'Manage Logs' }).click();
@@ -3673,19 +3679,35 @@ test('点搜索图标和密码框边缘时焦点进入输入框', async ({ page,
 	const market = page.getByRole('region', { name: 'Plugin Marketplace', exact: true });
 	const search = market.getByRole('searchbox');
 	const searchField = search.locator('..');
-	const refresh = searchField.getByRole('button', { name: 'Refresh', exact: true });
+	const refresh = market.getByRole('button', { name: 'Refresh', exact: true });
+	const toggle = market.getByRole('button', { name: 'Search', exact: true });
 	await expect(market).toBeFocused();
+	await expect(search).toHaveCount(0);
+	await toggle.click();
+	await expect(search).toBeFocused();
+	await refresh.focus();
 	await expect(search).toHaveCSS('caret-color', 'rgba(0, 0, 0, 0)');
-	await searchField.locator('svg.lucide-search').click();
+	await expect(searchField.locator('svg.lucide-search')).toHaveCount(0);
+	await expect(market.locator('.marketplace-nav__item svg:visible')).toHaveCount(2);
+	await search.click();
 	await expect(search).toBeFocused();
 	await page.keyboard.type('fixture');
 	await expect(refresh).toBeEnabled();
 	await page.keyboard.press('Tab');
+	await expect(searchField.getByRole('button', { name: 'Clear search', exact: true })).toBeFocused();
+	await page.keyboard.press('Tab');
+	await expect(market.getByRole('button', { name: 'Close search', exact: true })).toBeFocused();
+	await page.keyboard.press('Tab');
 	await expect(refresh).toBeFocused();
 	await expect(search).toHaveValue('fixture');
+	await search.press('Escape');
+	await expect(search).toHaveCount(0);
+	await expect(toggle).toBeFocused();
+	await expect(market).toBeVisible();
 	await market.getByRole('button', { name: 'Close application' }).click();
 
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	await page.getByRole('button', { name: 'Account', exact: true }).click();
 	await page.getByRole('button', { name: 'Change password', exact: true }).click();
 	const dialog = page.getByRole('dialog', { name: 'Change password', exact: true });
 	await dialog.getByLabel('New password', { exact: true }).focus();
@@ -4547,7 +4569,7 @@ for (const later of [false, true]) {
 		}
 
 		await expect.poll(() => installRequests).toBe(1);
-		const stageScroll = dialog.locator('.install-body');
+		const stageScroll = dialog.locator('.install-scroll > [data-ui-scroll-viewport]');
 		await expect(currentStage).toHaveText(/Install packages/u);
 		await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeEnabled();
 		await expect(dialog.getByRole('button', { name: 'Install', exact: true })).toHaveAttribute('aria-busy', 'true');
@@ -4606,6 +4628,7 @@ for (const later of [false, true]) {
 				await expect(pendingCard.locator('.installed-card__version')).toBeVisible();
 				expect(await pendingCard.evaluate((card) => card.scrollWidth - card.clientWidth)).toBe(0);
 			}
+			await market.getByRole('button', { name: 'Search', exact: true }).click();
 			await market.getByRole('searchbox').fill('nothing-matches-this');
 			await expect(market.getByText('No matching plugins', { exact: true })).toHaveCount(1);
 			await expect(

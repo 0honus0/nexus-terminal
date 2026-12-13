@@ -42,7 +42,6 @@
 	}
 	.app-startup__content {
 		--ui-loading-caption-gap: 34px;
-		transform: translateY(-3vh);
 	}
 	.app-startup__brand {
 		font-size: 10px;

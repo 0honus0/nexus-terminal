@@ -110,6 +110,8 @@
 		v-model:open="open"
 		@close-auto-focus="emit('closeAutoFocus', $event)"
 		:installation="installation"
+		:repository-label="repositories.find((item) => item.id === installation?.target.repositoryId)?.label"
+		:dependency-name="dependencyName"
 		:preview-package="displayPackage"
 		:preview-version="selected?.package.version"
 		@confirm-install="emit('confirmInstall')"
@@ -163,9 +165,9 @@
 		<template v-if="plugin && displayPackage" #detailsFooter>
 			<UiButton
 				:disabled="!selected"
-				:aria-label="t('marketplace.dependencyDetails')"
+				:aria-label="t('marketplace.viewDependencies')"
 				@click="dependenciesOpen = true"
-				>{{ t('marketplace.details') }}</UiButton
+				>{{ t('marketplace.viewDependencies') }}</UiButton
 			>
 			<UiButton
 				v-if="installed && !selectedUpdate"

@@ -114,7 +114,7 @@ export interface UiDialogProps {
 	resizeLabel?: string;
 	/** 稳定的业务标识。仅在当前浏览器按公共布局分档记忆位置、大小，不写入后端。 */
 	persistenceKey?: string;
-	/** Apply the same gutter to the fixed header/footer and scrolling body. */
+	/** 传递滚动区的原生占位偏好。浮动模式下标题、正文与页脚均不占位。 */
 	gutter?: UiScrollAreaProps['gutter'];
 	/** 正文滚动条的可见性；隐藏时仍保留原生滚动。 */
 	scrollbar?: UiScrollAreaProps['scrollbar'];
@@ -224,13 +224,13 @@ export interface UiListItemProps {
 	icon?: Component;
 }
 
-/** 原生滚动条容器；不模拟滚动，也不添加业务布局或文案。 */
+/** 通用滚动区：默认使用原生视口与按轴浮现的滑块，data-ui-scroll-viewport 标识真实视口，data-ui-scroll-content 标识内容层。 */
 export interface UiScrollAreaProps {
 	/** 将样式和属性交给唯一子元素，保留现有 DOM、语义与事件，不增加包装层。 */
 	asChild?: boolean;
-	/** auto 按需占位；stable 固定单侧占位；symmetric 对称占位，适合居中弹窗。 */
+	/** 原生占位偏好，仅适用于保留原滚动节点的 asChild，浮动滚动条始终不占位。 */
 	gutter?: 'auto' | 'stable' | 'symmetric';
-	/** hidden 用于与滚动正文对齐的固定标题和页脚，共用同一 gutter 规则。 */
+	/** hidden 用于固定标题和页脚，不挂载视口和滑块。 */
 	overflow?: 'auto' | 'hidden';
 	/** hidden 只隐藏滚动条，不禁用鼠标、触摸或键盘滚动，也不保留滚动条占位。 */
 	scrollbar?: 'auto' | 'hidden';

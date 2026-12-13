@@ -58,8 +58,8 @@
 		flex: none;
 	}
 	.marketplace-operation-details > :deep(.marketplace-operation-impact) {
-		--marketplace-impact-content-height: auto;
-		flex: 1 0 172px;
+		/* 查询、空结果和列表共用两行高度，避免确认按钮随返回结果移动。 */
+		--marketplace-impact-content-height: 88px;
 	}
 	.marketplace-operation-target {
 		display: grid;

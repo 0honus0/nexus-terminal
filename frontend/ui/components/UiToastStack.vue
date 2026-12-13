@@ -571,11 +571,6 @@
 		min-width: 26px;
 	}
 	.ui-toast-stack[data-compact] {
-		--toast-enter-y: 24px;
-		--toast-bounce-y: -3px;
-		--toast-leave-y: 16px;
-		top: auto;
-		bottom: calc(72px + env(safe-area-inset-bottom));
 		left: max(8px, env(safe-area-inset-left));
 		right: max(8px, env(safe-area-inset-right));
 		width: auto;
@@ -583,9 +578,6 @@
 		max-width: 440px;
 		margin-inline: auto;
 		transform: none;
-	}
-	body:has([data-ui='dialog-overlay']) .ui-toast-stack[data-compact] {
-		bottom: max(8px, env(safe-area-inset-bottom));
 	}
 	.ui-toast-stack[data-compact] .ui-toast {
 		grid-template-columns: 26px minmax(0, 1fr) auto;
