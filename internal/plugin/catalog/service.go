@@ -18,7 +18,8 @@ import (
 )
 
 const (
-	officialURL = "https://raw.githubusercontent.com/0honus0/nexus-plugin/main/catalog.json"
+	// Go dev 使用独立目录；合入 main 时切回正式目录。
+	officialURL = "https://raw.githubusercontent.com/0honus0/nexus-plugin/dev/catalog-dev.json"
 	base        = "/api/plugins/%40nexus-terminal%2Fmarketplace"
 	maxCatalog  = 8 << 20
 )
