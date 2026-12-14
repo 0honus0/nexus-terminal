@@ -340,6 +340,7 @@ export const appMessages = {
 			MARKETPLACE_PLUGIN_DATA_REFERENCED:
 				'Another plugin uses this data. Remove its references before clearing the data, or keep the data when uninstalling.',
 			MARKETPLACE_PLUGIN_NOT_INSTALLED: 'The plugin is no longer installed.',
+			MARKETPLACE_CATALOG_READ_FAILED: 'Could not read the plugin catalog.',
 			MARKETPLACE_REPOSITORY_SAVED: 'Repository updated.',
 			MARKETPLACE_REPOSITORY_URL_COPIED: 'Repository URL copied.',
 			MARKETPLACE_REPOSITORY_COPY_FAILED: 'Select the address to copy it manually.',
@@ -717,6 +718,7 @@ export const appMessages = {
 			MARKETPLACE_PLUGIN_DATA_CLEAR_FAILED: '插件数据清除失败。',
 			MARKETPLACE_PLUGIN_DATA_REFERENCED: '其他插件仍在使用这些数据。请先解除引用，或在卸载时保留数据。',
 			MARKETPLACE_PLUGIN_NOT_INSTALLED: '插件已不在安装列表中。',
+			MARKETPLACE_CATALOG_READ_FAILED: '无法读取插件目录。',
 			MARKETPLACE_REPOSITORY_SAVED: '仓库已更新。',
 			MARKETPLACE_REPOSITORY_URL_COPIED: '仓库地址已复制。',
 			MARKETPLACE_REPOSITORY_COPY_FAILED: '复制失败，请选中仓库地址手动复制。',

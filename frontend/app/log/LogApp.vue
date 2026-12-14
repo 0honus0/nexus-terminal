@@ -109,7 +109,7 @@
 
 <style scoped>
 	.log-app {
-		container-type: inline-size;
+		container-type: size;
 		display: flex;
 		flex-direction: column;
 		width: 100%;
@@ -202,6 +202,18 @@
 		}
 		.log-list {
 			padding: 6px 12px 12px;
+		}
+	}
+	@container (max-height: 240px) {
+		.log-header {
+			padding-block: 6px;
+		}
+		.log-heading p,
+		.log-heading__icon {
+			display: none;
+		}
+		.log-toolbar {
+			padding-block-end: 6px;
 		}
 	}
 </style>

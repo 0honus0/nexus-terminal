@@ -101,6 +101,7 @@
 			description: () => t('logViewer.description'),
 
 			icon: Logs,
+			scrollMode: 'content',
 			color: 'var(--ui-app-cyan)',
 		},
 		{

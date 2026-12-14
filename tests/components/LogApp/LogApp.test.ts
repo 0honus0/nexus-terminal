@@ -71,3 +71,20 @@ it('keeps plugin event codes distinct from host notices with the same identifier
 		wrapper.unmount();
 	}
 });
+
+it.each([
+	['zh', '无法读取插件目录。'],
+	['en', 'Could not read the plugin catalog.'],
+])('显示宿主插件目录读取错误的本地化提示而非事件代码：%s', (locale, message) => {
+	const log = new LogApi({ write() {} });
+	log.report({ level: 'warn', source: 'marketplace', code: 'MARKETPLACE_CATALOG_READ_FAILED' });
+	const wrapper = mount(LogApp, {
+		props: { history: log.history, minimized: false },
+		global: { plugins: [createI18n({ legacy: false, locale, messages: appMessages })] },
+	});
+	try {
+		expect(wrapper.get('.log-row__message').text()).toBe(message);
+	} finally {
+		wrapper.unmount();
+	}
+});
