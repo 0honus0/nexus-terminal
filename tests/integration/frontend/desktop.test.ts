@@ -1,5 +1,5 @@
 import { effectScope, nextTick, shallowRef, type EffectScope } from 'vue';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
 	computeDesktopGridMetrics,
 	DesktopApi,
@@ -21,7 +21,17 @@ function openDesktop() {
 	return { desktop: scope.run(() => new DesktopApi(log))!, log };
 }
 
+// jsdom 不提供 Web Locks。普通模型测试立即授锁，竞争场景显式控制授锁时机。
+function installLocks(request: (name: string, commit: () => void) => Promise<void>): void {
+	Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
+}
+
+beforeEach(() => {
+	installLocks(async (_name, commit) => commit());
+});
+
 afterEach(() => {
+	Reflect.deleteProperty(navigator, 'locks');
 	for (const scope of scopes.splice(0)) scope.stop();
 	localStorage.clear();
 });
@@ -400,4 +410,139 @@ it('编辑期间存储变为无效时，自动排布不抹除原始数据，明�
 	const { desktop: reopened } = openDesktop();
 	expect(reopened.get('medium').pages).toHaveLength(2);
 	expect(reopened.get('compact').pages[0]?.tiles[0]?.key).toBe('new');
+});
+
+it('两页同时新增同档页面，延迟授锁后保留双方页面且不改写已卸载的视图', async () => {
+	const pending: (() => void)[] = [];
+	installLocks(async (name, commit) => {
+		expect(name).toBe(layoutKey);
+		pending.push(commit);
+	});
+	const first = openDesktop().desktop;
+	const second = openDesktop().desktop;
+	first.addPage('wide');
+	second.addPage('wide');
+	const a = first.page('wide').id,
+		b = second.page('wide').id;
+	scopes[1]!.stop();
+	expect(localStorage.getItem(layoutKey)).toBeNull();
+	expect(pending).toHaveLength(2);
+	for (const commit of pending) commit();
+	await nextTick();
+	const reloaded = openDesktop().desktop;
+	expect(reloaded.get('wide').pages.map((page) => page.id)).toEqual(['home', a, b]);
+	expect(reloaded.page('wide').id).toBe(b);
+	expect(second.get('wide').pages.map((page) => page.id)).toEqual(['home', b]);
+});
+
+it('同页保存只合并变动磁贴，旧页翻页不撤销另一页的移动、隐藏或新增', () => {
+	const first = openDesktop().desktop;
+	first.ensure('wide', [
+		{ key: 'a', w: 1, h: 1 },
+		{ key: 'b', w: 1, h: 1 },
+		{ key: 'c', w: 1, h: 1 },
+	]);
+	first.addPage('wide');
+	const target = first.page('wide').id;
+	first.selectPage('wide', 'home');
+	const second = openDesktop().desktop;
+	first.remove('wide', 'c');
+	first.addPage('wide');
+	const extra = first.page('wide').id;
+	expect(first.moveTile('wide', 'a', target)).toBe(true);
+	second.setTiles(
+		'wide',
+		'home',
+		second.page('wide').tiles.map((tile) => (tile.key === 'b' ? { ...tile, y: 2 } : tile)),
+	);
+	expect(second.page('wide').id).toBe('home');
+	expect(openDesktop().desktop.page('wide').id).toBe(extra);
+	second.selectPage('wide', target);
+	const saved = openDesktop().desktop.get('wide');
+	expect(saved.pages.map((page) => page.id)).toEqual(['home', target, extra]);
+	expect(saved.pages[0]!.tiles).toEqual([{ key: 'b', x: 1, y: 2, w: 1, h: 1 }]);
+	expect(saved.pages[1]!.tiles.map((tile) => tile.key)).toEqual(['a']);
+	expect(saved.hidden).toEqual(['c']);
+	expect(saved.current).toBe(target);
+});
+
+it.each(['same tile', 'same cell', 'deleted target', 'new occupant'])(
+	'同档冲突 %s 不覆盖已提交布局，恢复最新格位并提示',
+	(scenario) => {
+		const first = openDesktop().desktop;
+		first.ensure('compact', [
+			{ key: 'a', w: 1, h: 1 },
+			{ key: 'b', w: 1, h: 1 },
+		]);
+		first.addPage('compact');
+		const target = first.page('compact').id;
+		first.selectPage('compact', 'home');
+		const { desktop: second, log } = openDesktop();
+		if (scenario === 'deleted target') first.removePage('compact', target);
+		else if (scenario === 'new occupant') first.moveTile('compact', 'a', target);
+		else
+			first.setTiles(
+				'compact',
+				'home',
+				first.page('compact').tiles.map((tile) => (tile.key === 'a' ? { ...tile, x: 0, y: 2 } : tile)),
+			);
+		const before = localStorage.getItem(layoutKey);
+		if (scenario === 'deleted target') second.moveTile('compact', 'a', target);
+		else if (scenario === 'new occupant') second.removePage('compact', target);
+		else
+			second.setTiles(
+				'compact',
+				'home',
+				second
+					.page('compact')
+					.tiles.map((tile) =>
+						tile.key === (scenario === 'same tile' ? 'a' : 'b')
+							? { ...tile, x: 0, y: scenario === 'same tile' ? 3 : 2 }
+							: tile,
+					),
+			);
+		expect(localStorage.getItem(layoutKey)).toBe(before);
+		expect(second.get('compact').pages).toEqual(first.get('compact').pages);
+		expect(log.report).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ code: 'DESKTOP_LAYOUT_CONFLICT', userVisible: true }),
+		);
+	},
+);
+
+it('锁请求被拒绝时不执行无锁写入，下一次操作仍可提交', async () => {
+	const { desktop, log } = openDesktop();
+	installLocks(async () => {
+		throw new DOMException('Denied', 'SecurityError');
+	});
+	desktop.addPage('wide');
+	await vi.waitFor(() =>
+		expect(log.report).toHaveBeenCalledWith(
+			expect.objectContaining({ code: 'DESKTOP_STORAGE_UNAVAILABLE', userVisible: true }),
+		),
+	);
+	expect(localStorage.getItem(layoutKey)).toBeNull();
+	expect(desktop.get('wide').pages).toHaveLength(1);
+	installLocks(async (_name, commit) => commit());
+	desktop.addPage('wide');
+	expect(openDesktop().desktop.get('wide').pages).toHaveLength(2);
+});
+
+it('两种互斥能力均不可用时保留原有布局，不执行无锁降级写入', async () => {
+	const { desktop, log } = openDesktop();
+	desktop.ensure('compact', [{ key: 'a', w: 1, h: 1 }]);
+	const before = localStorage.getItem(layoutKey);
+	Reflect.deleteProperty(navigator, 'locks');
+	vi.stubGlobal('indexedDB', undefined);
+	try {
+		desktop.addPage('compact');
+		await vi.waitFor(() =>
+			expect(log.report).toHaveBeenCalledWith(
+				expect.objectContaining({ code: 'DESKTOP_STORAGE_UNAVAILABLE', userVisible: true }),
+			),
+		);
+		expect(localStorage.getItem(layoutKey)).toBe(before);
+		expect(desktop.get('compact').pages).toHaveLength(1);
+	} finally {
+		vi.unstubAllGlobals();
+	}
 });

@@ -28,6 +28,7 @@ import {
 import { settingsBase, SettingsSnapshotSchema } from '../../frontend/app/settings/settings-http-types.js';
 import { SettingsTopic } from '../../frontend/app/settings/settings-types.js';
 import { StateCommandSchema, StateMessageSchema, stateTopicKey } from '../../frontend/platform/state/state-ws-types.js';
+import type { DesktopProfile } from '../../frontend/shell/desktop/desktop-api.js';
 import { backendProxy } from '../../vite.config.js';
 
 const pluginId = '@nexus-terminal/test';
@@ -1222,3 +1223,80 @@ test('键盘调整动画速度或拖回原值后释放预览，接受别页写�
 		}
 	}
 });
+
+for (const fallback of [false, true]) {
+	test(
+		'同档双页新增不会相互覆盖，冲突移动保留已保存的位置：' + (fallback ? 'IndexedDB' : 'Web Locks'),
+		async ({ page, context }) => {
+			const directory = await mkdtemp(join(tmpdir(), 'nexus-concurrent-desktop-'));
+			const app = new GoHost(join(directory, 'data'));
+			const other = await context.newPage();
+			let server: Awaited<ReturnType<typeof preview>> | undefined;
+			try {
+				server = await serveFrontend(app);
+				const origin = frontendOrigin(server);
+				if (fallback)
+					await context.addInitScript(() => {
+						Object.defineProperty(navigator, 'locks', { value: undefined });
+					});
+				const tabs = [page, other];
+				for (const tab of tabs) {
+					await tab.emulateMedia({ reducedMotion: 'reduce' });
+					await tab.setViewportSize({ width: fallback ? 390 : 1440, height: 844 });
+					await tab.goto(origin);
+					if (tab === page) {
+						await tab.getByRole('textbox', { name: 'Username' }).fill('owner');
+						await tab.getByLabel('Password', { exact: true }).fill('desktop-fixture-password');
+						await tab.getByRole('button', { name: 'Create account' }).click();
+					}
+					await expect(tab.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
+					await tab.locator('.dock-reveal').evaluate((button: HTMLElement) => button.click());
+					await tab.getByRole('button', { name: 'Edit desktop', exact: true }).click();
+				}
+
+				const read = () =>
+					page.evaluate(
+						(profile) =>
+							JSON.parse(localStorage.getItem('nexus.desktop.pages') ?? 'null')?.[profile] as
+								DesktopProfile | undefined,
+						fallback ? 'compact' : 'wide',
+					);
+
+				const status = async () => (await read())?.pages.map((p) => p.id);
+
+				await expect.poll(status).toEqual(['home']);
+				await Promise.all(
+					tabs.map((tab) => tab.getByRole('button', { name: 'Add page', exact: true }).click()),
+				);
+				await expect.poll(status).toHaveLength(3);
+				const ids = await status();
+				expect(new Set(ids).size).toBe(3);
+				for (const tab of tabs) {
+					await tab.getByRole('button', { name: 'Page 1', exact: true }).click();
+					await expect(tab.getByRole('status', { name: 'Page 1 of 3' })).toBeAttached();
+				}
+				await page.getByRole('button', { name: 'Move Settings', exact: true }).press('PageDown');
+				await expect(page.getByRole('status', { name: 'Page 2 of 3' })).toBeAttached();
+				await expect
+					.poll(async () => (await read())?.pages[1]?.tiles.map((tile) => tile.key))
+					.toContain('builtin:settings');
+				const saved = await read();
+				await other.getByRole('button', { name: 'Move Settings', exact: true }).press('ArrowDown');
+				await expect(
+					other.locator('[data-ui="toast"]').filter({ hasText: 'Another tab changed this layout.' }),
+				).toBeVisible();
+				await other.reload();
+				await expect(other.getByRole('status', { name: 'Page 2 of 3' })).toBeAttached();
+				await expect(other.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
+				expect(await read()).toEqual(saved);
+			} finally {
+				await Promise.all([page.close(), other.close()]);
+				try {
+					await Promise.all([server?.close(), app.close()]);
+				} finally {
+					await rm(directory, { recursive: true, force: true });
+				}
+			}
+		},
+	);
+}
