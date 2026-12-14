@@ -118,7 +118,7 @@ it('新装推荐可选功能，连续改选、预览失败和重试后只确认�
 		name: target.pluginId,
 		version: target.version,
 		type: 'module',
-		peerDependencies: { 'nexus-terminal': '>=0.0.2' },
+		peerDependencies: { 'nexus-terminal': '>=0.0.1' },
 		nexus: { kind: 'application', entry: { frontend: 'index.js' }, optionalServices: { [pluginId]: '^1' } },
 	};
 	const panel = {
@@ -297,7 +297,7 @@ it('首次安装预览发现另一个窗口已安装新版本时，更新列表�
 						name: target.pluginId,
 						version: target.version,
 						type: 'module',
-						peerDependencies: { 'nexus-terminal': '>=0.0.2' },
+						peerDependencies: { 'nexus-terminal': '>=0.0.1' },
 						nexus: { kind: 'application', entry: { frontend: 'index.js' } },
 					},
 					action: 'update',
@@ -440,7 +440,7 @@ it('更新图标标注目标版本，取消预览后恢复触发按钮且忽略�
 		name: pluginId,
 		version: '1.2.3',
 		type: 'module',
-		peerDependencies: { 'nexus-terminal': '>=0.0.2' },
+		peerDependencies: { 'nexus-terminal': '>=0.0.1' },
 		nexus: { kind: 'application', entry: { frontend: 'index.js' }, optionalServices: { panel: '*' } },
 	};
 	const preview = Promise.withResolvers<ReturnType<typeof MarketplaceInstallPlanSchema.parse>>();

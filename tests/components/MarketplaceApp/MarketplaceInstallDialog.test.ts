@@ -24,7 +24,7 @@ const plan = MarketplaceInstallPlanSchema.parse({
 				name: target.pluginId,
 				version: target.version,
 				type: 'module',
-				peerDependencies: { 'nexus-terminal': '>=0.0.2' },
+				peerDependencies: { 'nexus-terminal': '>=0.0.1' },
 				nexus: { kind: 'application', entry: { backend: 'native/backend.so' } },
 			},
 			source: target,

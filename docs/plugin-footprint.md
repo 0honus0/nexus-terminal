@@ -39,7 +39,7 @@
 
 预读请求本身的中位数为 40 毫秒。六包按需打开耗时范围为 150–542 毫秒，预读对照为 165–238 毫秒。样本只覆盖回环连接的小目录，测试负载有波动，无法据此推断远程链路、大目录的收益或首次输入的稳定差异。
 
-工作区清单在 `optionalServices` 中将文件管理器的版本范围声明为 `~0.1.0`。未选择可选服务时，[市场计划](../internal/plugin/catalog/plan.go)只包含工作区及必需依赖。[浏览器运行时](../frontend/plugin/runtime/plugin-dependencies.ts)在服务可用时通过 `ctx.use` 绑定[当前工作区窗口](../../plugin/plugins/workspace/src/browser/WorkspaceApp.vue)，随作用域失效撤销文件入口。终端会话由工作区持有。
+工作区清单在 `optionalServices` 中将文件管理器的版本范围声明为 `~0.0.1`。未选择可选服务时，[市场计划](../internal/plugin/catalog/plan.go)只包含工作区及必需依赖。[浏览器运行时](../frontend/plugin/runtime/plugin-dependencies.ts)在服务可用时通过 `ctx.use` 绑定[当前工作区窗口](../../plugin/plugins/workspace/src/browser/WorkspaceApp.vue)，随作用域失效撤销文件入口。终端会话由工作区持有。
 
 仅终端一行在加装前完成全部采样。之后在同一页用市场管理接口安装文件管理器，打开文件面板，等目录可见再停用。入口和面板消失后重新启用，此时旧文件会话已清除。再打开目录会创建新的文件会话。安装、停用、重新启用后逐次输入字符，核对原终端会话 ID、终端连接标识 `attachmentId`、SSH 对端的二进制回显与屏幕显示。
 

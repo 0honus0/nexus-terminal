@@ -71,7 +71,7 @@ test('发现卡片与详情的默认正式版本一致，同版本保留宿主�
 			version,
 			displayName,
 			type: 'module',
-			peerDependencies: { 'nexus-terminal': '>=0.0.2' },
+			peerDependencies: { 'nexus-terminal': '>=0.0.1' },
 			nexus: { kind: 'application', entry: { frontend: 'index.js' } },
 		},
 	}));

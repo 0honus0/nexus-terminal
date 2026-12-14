@@ -46,7 +46,7 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory ../plugin/dist/native
 {
 	"schemaVersion": 1,
 	"pluginId": "@nexus-terminal/file-manager",
-	"version": "0.1.0",
+	"version": "0.0.1",
 	"methods": ["http.handle", "ws.handle", "stream.handle", "plugin.tick", "plugin.stop"]
 }
 ```

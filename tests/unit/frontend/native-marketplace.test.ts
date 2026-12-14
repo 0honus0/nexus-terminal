@@ -26,7 +26,7 @@ const manifest = {
 	name: source.pluginId,
 	version: source.version,
 	type: 'module',
-	peerDependencies: { 'nexus-terminal': '>=0.0.2' },
+	peerDependencies: { 'nexus-terminal': '>=0.0.1' },
 	nexus: { kind: 'extension', entry },
 };
 const distribution = {

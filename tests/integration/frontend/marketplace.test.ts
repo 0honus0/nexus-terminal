@@ -44,7 +44,7 @@ function catalog(version: string) {
 						name: '@test/plugin',
 						version,
 						type: 'module',
-						peerDependencies: { 'nexus-terminal': '>=0.0.2' },
+						peerDependencies: { 'nexus-terminal': '>=0.0.1' },
 						nexus: { kind: 'extension', entry: { frontend: './browser.js' } },
 					},
 					distributions: [],
