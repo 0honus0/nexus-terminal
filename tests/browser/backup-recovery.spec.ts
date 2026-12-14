@@ -50,13 +50,11 @@ for (const width of [320, 1440]) {
 			const opener = backup.getByRole('button', { name: 'Preview restore', exact: true });
 			const dialog = page.getByRole('dialog', { name: 'Preview restore', exact: true });
 			const confirm = dialog.getByRole('button', { name: 'Overwrite and restore', exact: true });
-			await backup
-				.locator('input[type=file]')
-				.setInputFiles({
-					name: 'example.json',
-					mimeType: 'application/json',
-					buffer: Buffer.from('{"format":1,"payload":"AA=="}'),
-				});
+			await backup.locator('input[type=file]').setInputFiles({
+				name: 'example.json',
+				mimeType: 'application/json',
+				buffer: Buffer.from('{"format":1,"payload":"AA=="}'),
+			});
 			await backup.locator('input[autocomplete=off]').fill('fixture');
 			await opener.click();
 			const requirements = backup.getByRole('alert');
