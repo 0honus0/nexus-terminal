@@ -134,3 +134,59 @@ for (const [width, height, touch] of [
 		});
 	});
 }
+
+for (const [width, height, touch] of [
+	[1440, 900, false],
+	[390, 844, true],
+] as const) {
+	test.describe('最小化期间的阅读位置 ' + width, () => {
+		test.use({ viewport: { width, height }, isMobile: touch, hasTouch: touch });
+
+		test('隐藏时追加日志仍停在原记录，原记录全部淘汰后回到最新', async ({ page }) => {
+			await page.goto('/');
+			const launcher = page.getByRole('button', { name: 'Logs', exact: true });
+			const minimize = page.getByRole('button', { name: 'Minimize', exact: true });
+			const viewport = page.locator('.log-results [data-ui-scroll-viewport]');
+			const rows = page.locator('.log-row');
+			const opened = rows.locator('details[open] summary');
+
+			const report = (detail: number) =>
+				page.evaluate(
+					(count) => dispatchEvent(new CustomEvent('log-review-events', { detail: count })),
+					detail,
+				);
+
+			await launcher.click();
+			await expect(rows).toHaveCount(12);
+			await report(64);
+			await page.getByRole('searchbox').fill('TEST_NEWEST_ORDER');
+			await expect(rows).toHaveCount(64);
+			await rows.nth(30).locator('summary').click();
+			await expect(opened).toBeInViewport();
+			const before = (await opened.boundingBox())!.y;
+			await minimize.click();
+			await expect(viewport).toBeHidden();
+			await report(15);
+			await launcher.click();
+			await expect(rows).toHaveCount(79);
+			await expect(opened).toBeInViewport();
+			// An odd number of fractional-height rows may land between two scroll pixels.
+			await expect.poll(async () => Math.abs((await opened.boundingBox())!.y - before)).toBeLessThanOrEqual(1);
+
+			await minimize.click();
+			await expect(viewport).toBeHidden();
+			await report(500);
+			await launcher.click();
+			await expect(rows).toHaveCount(500);
+			await expect(opened).toHaveCount(0);
+			await expect(rows.first()).toBeInViewport();
+
+			await minimize.click();
+			await expect(viewport).toBeHidden();
+			await report(12);
+			await launcher.click();
+			await expect(rows.first()).toBeInViewport();
+			await expect.poll(() => viewport.evaluate((node) => node.scrollTop)).toBe(0);
+		});
+	});
+}

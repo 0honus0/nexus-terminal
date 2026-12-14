@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { computed, ref, useTemplateRef, watch } from 'vue';
+	import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { ScrollText, Search, Trash2 } from '@lucide/vue';
 	import { UiButton, UiEmptyState, UiInput, UiSelect, UiScrollArea, UiToolbar } from '../../ui/ui-components-api.js';
@@ -12,6 +12,34 @@
 	const search = ref('');
 	const level = ref('all');
 	const results = useTemplateRef<InstanceType<typeof UiScrollArea>>('results');
+	const list = useTemplateRef<HTMLOListElement>('list');
+	let anchor: { row: HTMLElement; offset: number } | undefined;
+	// WindowFrame restores a pixel offset. Prepending records while hidden moves
+	// the keyed rows, so keep the first visible row and its in-row position.
+	watch(
+		() => minimized,
+		async (hidden) => {
+			const viewport = list.value?.closest<HTMLElement>('[data-ui-scroll-viewport]');
+			if (hidden) {
+				anchor = undefined;
+				if (!viewport?.scrollTop || !list.value) return;
+				for (const row of list.value.children) {
+					if (row instanceof HTMLElement && row.offsetTop + row.offsetHeight > viewport.scrollTop) {
+						anchor = { row, offset: row.offsetTop - viewport.scrollTop };
+						break;
+					}
+				}
+				return;
+			}
+			const saved = anchor;
+			anchor = undefined;
+			if (!saved || !viewport) return;
+			await nextTick();
+			if (minimized || !list.value) return;
+			// The 500-record cap may have evicted the original anchor.
+			viewport.scrollTop = list.value.contains(saved.row) ? saved.row.offsetTop - saved.offset : 0;
+		},
+	);
 	const query = computed(() => search.value.trim().toLocaleLowerCase(locale.value));
 	// A different filter starts at the newest match; incoming logs keep the reader's position.
 	watch([query, level], () => results.value?.scrollTop(), { flush: 'post' });
@@ -97,7 +125,7 @@
 				:title="t(records.length ? 'logViewer.noMatches' : 'logViewer.empty')"
 				:description="t(records.length ? 'logViewer.noMatchesHint' : 'logViewer.emptyHint')"
 			/>
-			<ol v-else class="log-list">
+			<ol v-else ref="list" class="log-list">
 				<LogRow
 					v-for="{ entry, message } in entries"
 					:key="entry.id"
@@ -182,6 +210,7 @@
 		background: color-mix(in srgb, var(--ui-text) 3%, var(--ui-surface));
 	}
 	.log-list {
+		position: relative;
 		margin: 0;
 		padding: 8px 24px 16px;
 		list-style: none;
