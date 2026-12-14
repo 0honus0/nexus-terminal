@@ -58,6 +58,7 @@
 	const busy = computed(() => !!loading.value || job.value?.state === 'restoring');
 
 	let expectedJobId: string | undefined;
+	let pendingReceipt: AbortController | undefined;
 	let notifiedJob: string | undefined;
 	let statusRead: AbortController | undefined;
 	let statusRevision = 0;
@@ -69,6 +70,9 @@
 	function notifyFinished(next: NonNullable<typeof job.value>): void {
 		if (next.state === 'restoring' || notifiedJob === next.id) return;
 		if (expectedJobId && next.id !== expectedJobId) return;
+		// The host has finished this exact job. A delayed HTTP receipt must
+		// not trap the user in a disabled confirmation dialog.
+		if (next.id === expectedJobId) pendingReceipt?.abort();
 		expectedJobId = undefined;
 		notifiedJob = next.id;
 		log.report({
@@ -240,9 +244,12 @@
 			const revision = statusRevision;
 			const { jobId, token } = selection.preview;
 			expectedJobId = jobId;
+			const receipt = new AbortController();
+			pendingReceipt = receipt;
 			let next: z.infer<typeof BackupStatusSchema>;
 			try {
-				next = await api.restore(selection.archive, restorePassword.value, token, lifetime.signal);
+				const signal = AbortSignal.any([lifetime.signal, receipt.signal]);
+				next = await api.restore(selection.archive, restorePassword.value, token, signal);
 				lifetime.signal.throwIfAborted();
 				if (next.id !== jobId) throw new CodedError('BACKUP_REQUEST_FAILED');
 			} catch (cause) {
@@ -265,6 +272,8 @@
 						userVisible: true,
 					});
 				return;
+			} finally {
+				pendingReceipt = undefined;
 			}
 			// 受理响应可能晚于重启后的空快照或下一次恢复，保留新状态并重新核对。
 			if (revision === statusRevision || job.value?.id === next.id) accept(next, true);

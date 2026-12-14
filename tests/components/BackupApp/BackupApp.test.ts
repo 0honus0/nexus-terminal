@@ -445,3 +445,46 @@ it('accepts a matching live completion before the restore receipt is lost', asyn
 		wrapper.unmount();
 	}
 });
+
+it.each(['succeeded', 'failed'] as const)(
+	'stops waiting for an outstanding HTTP receipt only when its own job has %s',
+	async (state) => {
+		let receipt!: AbortSignal;
+		const restore = vi.fn(
+			(_file, _password, _token, signal: AbortSignal) =>
+				new Promise<Job>((_resolve, reject) => {
+					receipt = signal;
+					signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+				}),
+		);
+		const { wrapper, report, update } = render(null, true, {
+			preview: async () => restorePlan,
+
+			restore,
+		});
+		try {
+			await submitRestore(wrapper);
+			update({ ...job, id: previewToken, state: 'succeeded' });
+			update(null);
+			update(job);
+			await flushPromises();
+			expect(receipt.aborted).toBe(false);
+			expect(document.querySelector('.backup-dialog')).not.toBeNull();
+			expect(report).not.toHaveBeenCalled();
+			update({ ...job, state });
+			await flushPromises();
+			expect(receipt.aborted).toBe(true);
+			expect(document.querySelector('.backup-dialog')).toBeNull();
+			const input = wrapper.get<HTMLInputElement>('input[autocomplete=off]').element;
+			expect(input.disabled).toBe(false);
+			expect(input.value).toBe('');
+			update({ ...job, state });
+			expect(restore).toHaveBeenCalledOnce();
+			expect(report).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ code: state === 'succeeded' ? 'BACKUP_RESTORED' : 'BACKUP_RESTORE_FAILED' }),
+			);
+		} finally {
+			wrapper.unmount();
+		}
+	},
+);
