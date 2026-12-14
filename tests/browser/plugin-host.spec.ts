@@ -1432,11 +1432,14 @@ test('必需依赖停用后统一暂停打开入口，原窗口可定位依赖�
 		['@example/tunnel', 'Tunnel'],
 	] as const;
 	const version = '1.0.0';
+	const installedDescription = 'An example application';
+	const betaDescription = 'A different preview of the example application';
 	const installed: readonly MarketplacePlugin[] = (
 		[
 			{
 				pluginId: appId,
 				displayName: 'Counter',
+				description: installedDescription,
 				kind: 'application',
 				dependsOn: { [serviceId]: '^1.0.0', [providerId]: '^1.0.0' },
 			},
@@ -1468,7 +1471,6 @@ test('必需依赖停用后统一暂停打开入口，原窗口可定位依赖�
 	}));
 	let items = installed;
 	await page.route(installedPluginsPath, (route) => route.fulfill({ json: { items } }));
-	const description = 'An example application';
 	await page.route('**/api/plugins/*/plugins', (route) =>
 		route.fulfill({
 			json: {
@@ -1480,8 +1482,8 @@ test('必需依赖停用后统一暂停打开入口，原窗口可定位依赖�
 								repositoryId: randomUUID(),
 								package: {
 									name: appId,
-									description,
-									version,
+									description: betaDescription,
+									version: '2.0.0-beta.1',
 									type: 'module',
 									peerDependencies: { 'nexus-terminal': '^' + hostVersion },
 									nexus: { kind: 'application', entry: { frontend: 'index.js' } },
@@ -1561,7 +1563,8 @@ test('必需依赖停用后统一暂停打开入口，原窗口可定位依赖�
 	await market.getByRole('searchbox').fill('');
 	const card = market.locator(`[data-marketplace-plugin="${appId}"] > article`);
 	await expect(card).toHaveAttribute('data-status', 'blocked');
-	await expect(card.getByText(description, { exact: true })).toBeVisible();
+	await expect(card.getByText(installedDescription, { exact: true })).toBeVisible();
+	await expect(card.getByText(betaDescription, { exact: true })).toHaveCount(0);
 	await expect(card.getByRole('status')).toHaveCount(0);
 	const recoverCard = card.getByRole('button', { name: 'Enable dependency for Counter', exact: true });
 	await expect(recoverCard).toBeVisible();
@@ -3056,6 +3059,8 @@ test('刷新显示可更新版本，确认版本变更后开始更新', async ({
 		peerDependencies: { 'nexus-terminal': '^' + hostVersion },
 		nexus: { kind: 'application', entry: { frontend: 'index.js' } },
 	};
+	const installedDescription = 'Count values and compare recent activity in the installed release.';
+	const betaDescription = 'Preview an unrelated future package.';
 	let installed = installedVersion;
 	let refreshed = 0;
 	const installGate = Promise.withResolvers<void>();
@@ -3078,6 +3083,11 @@ test('刷新显示可更新版本，确认版本变更后开始更新', async ({
 								package: { ...manifest, version: refreshed > 1 ? newVersion : installedVersion },
 							},
 							{ repositoryId: other.id, package: { ...manifest, version: '2.0.0' }, distributions: [] },
+							{
+								repositoryId: other.id,
+								package: { ...manifest, description: betaDescription, version: '2.0.0-beta.1' },
+								distributions: [],
+							},
 						],
 					},
 				],
@@ -3091,6 +3101,7 @@ test('刷新显示可更新版本，确认版本变更后开始更新', async ({
 					{
 						pluginId,
 						version: installed,
+						description: installed === newVersion ? manifest.description : installedDescription,
 						kind: 'application',
 						hasBackend: false,
 						dependsOn: {},
@@ -3180,7 +3191,7 @@ test('刷新显示可更新版本，确认版本变更后开始更新', async ({
 
 	await expect(card.getByRole('heading', { name: 'Counter', exact: true })).toBeVisible();
 	await expect(version).toHaveText('v' + installedVersion);
-	await expect(description).toHaveText(manifest.description);
+	await expect(description).toHaveText(installedDescription);
 	await expect(card).toHaveAttribute('data-status', 'available');
 	await expect(status).toHaveCount(0);
 	await expect(card.locator('.installed-card__release').getByRole('button')).toHaveAccessibleName(
@@ -3221,6 +3232,7 @@ test('刷新显示可更新版本，确认版本变更后开始更新', async ({
 	}
 	await plan.getByRole('button', { name: 'Done', exact: true }).click();
 	await expect(version).toHaveText('v' + newVersion);
+	await expect(description).toHaveText(manifest.description);
 	await expect(update).toHaveCount(0);
 	await expect(open).toBeEnabled();
 	await expect(status).toHaveCount(0);
