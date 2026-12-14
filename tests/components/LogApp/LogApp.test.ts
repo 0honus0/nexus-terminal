@@ -28,12 +28,16 @@ it('keeps the inline event expanded with its original filters and position when 
 	);
 	try {
 		const input = wrapper.get<HTMLInputElement>('input[type="search"]');
+		const viewport = wrapper.get<HTMLElement>('.log-results [data-ui-scroll-viewport]').element;
+		// JSDOM has no layout or scrollTo; record the actual viewport, not its frame.
+		viewport.scrollTo = (options?: ScrollToOptions | number, y?: number) => {
+			viewport.scrollTop = typeof options === 'number' ? (y ?? 0) : (options?.top ?? 0);
+		};
 		await input.setValue('TEST');
 		wrapper.getComponent(UiSelect).vm.$emit('update:modelValue', 'warn');
 		await nextTick();
 		expect(wrapper.findAll('.log-row')).toHaveLength(1);
 		const button = wrapper.get<HTMLElement>('.log-row summary');
-		const viewport = wrapper.get('.log-results').element;
 		viewport.scrollTop = 32;
 		button.element.focus();
 		await button.trigger('click');

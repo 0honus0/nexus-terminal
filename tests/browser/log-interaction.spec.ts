@@ -10,6 +10,14 @@ test.beforeEach(async ({ page, host: _host }) => {
 				export function activate(context) {
 					for (let i = 0; i < 12; i++)
 						context.app.log.report({ level: 'info', code: 'TEST_LOG_SAMPLE', params: { index: i } });
+					window.addEventListener('log-review-events', ({ detail }) => {
+						for (let i = 0; i < detail; i++)
+							context.app.log.report({
+								level: i % 2 ? 'warn' : 'info',
+								code: 'TEST_NEWEST_ORDER',
+								params: { message: i % 3 ? 'batch-a' : 'batch-b', index: i },
+							});
+					});
 					context.self.readiness.set({ state: 'ready' });
 				}
 			`,
@@ -56,3 +64,73 @@ test.describe('手机日志详情', () => {
 		await expect(search).toBeHidden();
 	});
 });
+
+for (const [width, height, touch] of [
+	[1440, 900, false],
+	[390, 844, true],
+	[320, 240, true],
+] as const) {
+	test.describe('筛选后的日志位置 ' + width + '×' + height, () => {
+		test.use({ viewport: { width, height }, isMobile: touch, hasTouch: touch });
+
+		test('筛选后从最新开始，同一查询与实时日志保持阅读位置', async ({ page }) => {
+			await page.goto('/');
+			await page.getByRole('button', { name: 'Logs', exact: true }).click();
+			const search = page.getByRole('searchbox');
+			const severity = page.getByRole('combobox', { name: 'Log level' });
+			const viewport = page.locator('.log-results [data-ui-scroll-viewport]');
+			const rows = page.locator('.log-row summary');
+
+			const position = () => viewport.evaluate((node) => node.scrollTop);
+
+			const report = (detail: number) =>
+				page.evaluate(
+					(count) => dispatchEvent(new CustomEvent('log-review-events', { detail: count })),
+					detail,
+				);
+
+			await expect(rows).toHaveCount(12);
+			await report(92);
+			await expect(rows).toHaveCount(104);
+
+			const goToEnd = async () => {
+				await rows.last().scrollIntoViewIfNeeded();
+				await expect.poll(position).toBeGreaterThan(100);
+			};
+
+			const expectLatest = async (count: number) => {
+				await expect(rows).toHaveCount(count);
+				await expect.poll(position).toBe(0);
+				await expect(rows.first()).toBeInViewport();
+			};
+
+			await goToEnd();
+			await search.fill('batch-a');
+			await expectLatest(61);
+			await goToEnd();
+			await search.fill(' BATCH-A ');
+			await expect(rows).toHaveCount(61);
+			await expect.poll(position).toBeGreaterThan(100);
+
+			const pinned = rows.last();
+			await expect(pinned).toBeInViewport();
+			await report(5);
+			await expect(rows).toHaveCount(64);
+			await expect(pinned).toBeInViewport();
+			await expect.poll(position).toBeGreaterThan(100);
+
+			if (touch) await severity.tap();
+			else {
+				await severity.focus();
+				await severity.press('Enter');
+			}
+			await page.getByRole('option', { name: 'Warning', exact: true }).click();
+			await expectLatest(32);
+			await goToEnd();
+			await search.fill('no such test log');
+			await expect(page.getByText('No matching logs', { exact: true })).toBeVisible();
+			await search.clear();
+			await expectLatest(48);
+		});
+	});
+}

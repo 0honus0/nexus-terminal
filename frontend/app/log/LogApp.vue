@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { computed, ref } from 'vue';
+	import { computed, ref, useTemplateRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { ScrollText, Search, Trash2 } from '@lucide/vue';
 	import { UiButton, UiEmptyState, UiInput, UiSelect, UiScrollArea, UiToolbar } from '../../ui/ui-components-api.js';
@@ -11,11 +11,15 @@
 	const { t, te, locale } = useI18n({ useScope: 'global' });
 	const search = ref('');
 	const level = ref('all');
+	const results = useTemplateRef<InstanceType<typeof UiScrollArea>>('results');
+	const query = computed(() => search.value.trim().toLocaleLowerCase(locale.value));
+	// A different filter starts at the newest match; incoming logs keep the reader's position.
+	watch([query, level], () => results.value?.scrollTop(), { flush: 'post' });
 	// Keep the rendered snapshot so scroll and expanded details survive minimizing.
 	const records = computed<LogHistoryApi['entries']['value']>((previous) =>
 		minimized && previous ? previous : history.entries.value,
 	);
-	const filtered = computed(() => !!search.value.trim() || level.value !== 'all');
+	const filtered = computed(() => !!query.value || level.value !== 'all');
 	const timeFormat = computed(() => new Intl.DateTimeFormat(locale.value, { timeStyle: 'medium' }));
 	const labels = computed(() => ({
 		details: t('logViewer.details'),
@@ -32,7 +36,7 @@
 	]);
 	const entries = computed(() => {
 		const language = locale.value;
-		const query = search.value.trim().toLocaleLowerCase(language);
+		const keyword = query.value;
 		return records.value
 			.flatMap((entry) => {
 				const severity = entry.level;
@@ -40,11 +44,11 @@
 				const key = 'notices.' + entry.code;
 				const message = entry.pluginId !== entry.source && te(key) ? t(key, { ...entry.params }) : entry.code;
 				if (
-					query &&
+					keyword &&
 					![message, entry.code, entry.source, entry.pluginId, entry.correlationId].some((value) =>
-						value?.toLocaleLowerCase(language).includes(query),
+						value?.toLocaleLowerCase(language).includes(keyword),
 					) &&
-					!JSON.stringify(entry.params)?.toLocaleLowerCase(language).includes(query)
+					!JSON.stringify(entry.params)?.toLocaleLowerCase(language).includes(keyword)
 				)
 					return [];
 				return [{ entry, message }];
@@ -86,7 +90,7 @@
 				/></UiButton>
 			</template>
 		</UiToolbar>
-		<UiScrollArea class="log-results" :aria-label="t('logViewer.title')">
+		<UiScrollArea ref="results" class="log-results" :aria-label="t('logViewer.title')">
 			<UiEmptyState
 				v-if="!entries.length"
 				:icon="ScrollText"
