@@ -137,13 +137,35 @@ describe('浏览器认证会话', () => {
 			await auth.refresh();
 			await expect(
 				auth.signIn({ username: account.username, password: 'fixture password' }, signal.signal),
-			).rejects.toThrow('connection interrupted');
+			).resolves.toBeUndefined();
 			expect(auth.state.value).toEqual(signedIn);
 			expect(fetch.mock.calls.map(([, options]) => options?.method ?? 'GET')).toEqual(['GET', 'POST', 'GET']);
 		} finally {
 			signal.abort();
 		}
 	});
+
+	it.each([signedOut, { ...signedIn, account: { ...account, username: 'another' } }])(
+		'登录回执丢失且会话不匹配时不宣布成功或重发',
+		async (state) => {
+			const fetch = vi
+				.fn<typeof globalThis.fetch>()
+				.mockResolvedValueOnce(Response.json(signedOut))
+				.mockRejectedValueOnce(new TypeError('connection interrupted'))
+				.mockResolvedValueOnce(Response.json(state));
+			vi.stubGlobal('fetch', fetch);
+			const { auth, signal } = fixture();
+			try {
+				await auth.refresh();
+				await expect(
+					auth.signIn({ username: account.username, password: 'fixture' }, signal.signal),
+				).rejects.toMatchObject({ code: 'AUTH_LOGIN_UNCONFIRMED' });
+				expect(fetch.mock.calls.map(([, options]) => options?.method ?? 'GET')).toEqual(['GET', 'POST', 'GET']);
+			} finally {
+				signal.abort();
+			}
+		},
+	);
 
 	it('本地登录提交和会话核对各自限时，超时后不重发登录', async () => {
 		const { auth, signal } = fixture();
@@ -173,7 +195,9 @@ describe('浏览器认证会话', () => {
 			expect(auth.checking.value).toBe(true);
 			check.abort(timeout);
 			await flushPromises();
-			expect(rejected).toHaveBeenCalledExactlyOnceWith(timeout);
+			expect(rejected).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ code: 'AUTH_LOGIN_UNCONFIRMED', cause: timeout }),
+			);
 			await login;
 			expect(auth.checking.value).toBe(false);
 			expect(auth.state.value).toEqual(signedOut);
