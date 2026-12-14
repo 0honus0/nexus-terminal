@@ -24,3 +24,6 @@
 !sdk
 !sdk/native
 !sdk/native/nexus.h
+
+!dist/bundle
+!dist/bundle/**

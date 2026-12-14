@@ -1,4 +1,5 @@
 # syntax=docker/dockerfile:1
+ARG WEB_SOURCE=web
 FROM --platform=$BUILDPLATFORM node:26.13.1-bookworm-slim AS web
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -11,6 +12,10 @@ COPY tsconfig.json vite.config.ts ./
 COPY scripts/bundle.mjs ./scripts/bundle.mjs
 RUN pnpm build:frontend && node scripts/bundle.mjs
 
+FROM scratch AS prepared
+COPY dist/bundle /app/dist/bundle
+FROM ${WEB_SOURCE} AS assets
+
 FROM golang:1.27.5-bookworm AS build
 WORKDIR /app
 COPY go.mod go.sum ./
@@ -19,7 +24,7 @@ COPY *.go ./
 COPY cmd ./cmd
 COPY internal ./internal
 COPY sdk/native/nexus.h ./sdk/native/
-COPY --from=web /app/dist/bundle ./dist/bundle
+COPY --from=assets /app/dist/bundle ./dist/bundle
 ARG RELEASE_CHANNEL=dev
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     case "$RELEASE_CHANNEL" in \

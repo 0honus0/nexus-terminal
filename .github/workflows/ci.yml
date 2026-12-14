@@ -6,37 +6,41 @@ on:
   pull_request:
     branches: [dev, main]
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
-  checks:
-    env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+  web:
+    name: Check / Frontend
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '26.13.1'
-          cache: pnpm
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version: '1.27.5'
-      - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/web
       - run: pnpm check
       - run: pnpm test:unit
       - run: pnpm test:component
+
+  backend:
+    name: Check / Host and native SDKs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.27.5'
       - run: test -z "$(gofmt -l cmd internal sdk/go tests/host *.go)"
       - run: go vet ./...
       - run: CGO_ENABLED=0 go test ./...
@@ -45,38 +49,44 @@ jobs:
       - run: cd sdk/go && go vet ./... && go test -race ./...
       - run: cd tests/host/testdata/ssh && go vet ./... && go build ./...
       - run: cargo test --manifest-path sdk/rust/Cargo.toml
-      - run: pnpm build:host
+
+  bundle:
+    name: Build / Web assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/web
+      - run: pnpm build:frontend && node scripts/bundle.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-bundle
+          path: dist/bundle
+          if-no-files-found: error
+          retention-days: 2
 
   browser:
+    name: Verify / Browser and SDK consumer
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '26.13.1'
-          cache: pnpm
+      - uses: ./.github/actions/web
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: '1.27.5'
-      - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps --only-shell chromium
       - run: pnpm test:browser
-      - name: Test and locate the SDK for the host version
-        id: sdk
-        shell: bash
-        run: |
-          set -euo pipefail
-          pnpm test:sdk
-          version=$(node -p "require('./package.json').version")
-          echo "artifact=dist/nexus-terminal-$version.tgz" >> "$GITHUB_OUTPUT"
+      - run: pnpm pack:sdk
+      - run: pnpm exec tsx --test tests/integration/sdk/sdk-delivery.test.ts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nexus-terminal-sdk
-          path: ${{ steps.sdk.outputs.artifact }}
+          path: dist/nexus-terminal-*.tgz
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -87,35 +97,57 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  container:
-    env:
-      RELEASE_CHANNEL: ${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-dev') && 'latest' || 'dev' }}
+  image:
+    name: Verify / Image (${{ matrix.arch }})
+    needs: bundle
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON(startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-dev') && '["ubuntu-latest", "ubuntu-24.04-arm"]' || '["ubuntu-latest"]') }}
+        include:
+          - runner: ubuntu-latest
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    env:
+      RELEASE_CHANNEL: ${{ (github.base_ref || github.ref_name) == 'main' && 'latest' || 'dev' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-bundle
+          path: dist/bundle
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '26.13.1'
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version: '1.27.5'
+          package-manager-cache: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          load: true
-          tags: nexus-terminal:ci
-          build-args: RELEASE_CHANNEL=${{ env.RELEASE_CHANNEL }}
+          outputs: type=oci,dest=${{ runner.temp }}/image.tar
+          provenance: mode=max
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          build-args: |
+            WEB_SOURCE=prepared
+            RELEASE_CHANNEL=${{ env.RELEASE_CHANNEL }}
           cache-from: type=gha,scope=nexus-terminal-${{ runner.arch }}
           cache-to: type=gha,scope=nexus-terminal-${{ runner.arch }},mode=max
-      - run: bash scripts/docker/smoke.sh nexus-terminal:ci
+      - name: Smoke test the exported image
+        run: |
+          if ! command -v skopeo; then sudo apt-get update && sudo apt-get install -y skopeo; fi
+          mkdir "$RUNNER_TEMP/oci"
+          tar xf "$RUNNER_TEMP/image.tar" -C "$RUNNER_TEMP/oci"
+          skopeo copy "oci:$RUNNER_TEMP/oci" docker-daemon:nexus-terminal:ci
+          bash scripts/docker/smoke.sh nexus-terminal:ci
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nexus-terminal-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/image.tar
+          if-no-files-found: error
+          retention-days: 14
