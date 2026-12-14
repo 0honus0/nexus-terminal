@@ -29,6 +29,8 @@
 		getPluginRuntime: () => ReadonlyMap<string, PluginRuntimeInfo> | undefined;
 		getInitialInstalled: () => Promise<readonly MarketplacePlugin[] | undefined> | undefined;
 		desktopPluginsReady: () => boolean;
+		sessionUnavailable: () => boolean;
+		retrySession: () => void;
 		preloginPending: () => boolean;
 		resumingLogin: () => boolean;
 		preparePlugins: () => void;
@@ -193,8 +195,9 @@
 		{ immediate: true },
 	);
 
-	function reload(): void {
-		location.reload();
+	function retryStartup(): void {
+		if (desktopFailed.value) location.reload();
+		else props.retrySession();
 	}
 
 	const dark = usePreferredDark();
@@ -296,8 +299,9 @@
 		<AppStartup
 			v-if="!loginVisible && !desktopReady"
 			:motion-enabled="motionEnabled"
-			:failed="desktopFailed"
-			@retry="reload"
+			:failure="desktopFailed ? 'desktop' : sessionUnavailable() ? 'session' : undefined"
+			:retrying="checkingSession && auth.checking.value"
+			@retry="retryStartup"
 		/>
 	</UiTransition>
 	<AuthPage

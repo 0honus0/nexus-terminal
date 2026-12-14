@@ -62,6 +62,7 @@ export class App {
 	#sessionRetry: ReturnType<typeof setTimeout> | undefined;
 	#recoveringState: StateClient | undefined;
 	readonly #state = shallowRef<StateClient>();
+	readonly #initialReadFailures = shallowRef(0);
 	readonly #desktopPluginsReady = shallowRef(false);
 	readonly #preloginPending = shallowRef(false);
 	readonly #resumingLogin = shallowRef(loginRedirectRoute.test(location.pathname) && !!location.search);
@@ -72,6 +73,15 @@ export class App {
 
 	get state(): Pick<StateClient, 'subscribe'> | undefined {
 		return this.#state.value;
+	}
+
+	get sessionUnavailable(): boolean {
+		return this.auth.state.value === undefined && this.#initialReadFailures.value >= 3;
+	}
+
+	retrySession(): void {
+		// Share the current check and timer with automatic retries and browser resume.
+		if (this.sessionUnavailable) void this.#checkSession();
 	}
 
 	get desktopPluginsReady(): boolean {
@@ -231,6 +241,7 @@ export class App {
 			this.#connect();
 		} catch {
 			if (signal.aborted) return;
+			if (this.auth.state.value === undefined && !this.sessionUnavailable) this.#initialReadFailures.value++;
 			// Mobile browsers can resume the page before the connection is usable.
 			this.#sessionRetry = setTimeout(() => void this.#checkSession(), 3000);
 		}

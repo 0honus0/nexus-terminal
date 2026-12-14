@@ -42,6 +42,10 @@ const vue = createApp(AppView, {
 
 	desktopPluginsReady: () => app.desktopPluginsReady,
 
+	sessionUnavailable: () => app.sessionUnavailable,
+
+	retrySession: () => app.retrySession(),
+
 	preloginPending: () => app.preloginPending,
 
 	resumingLogin: () => app.resumingLogin,

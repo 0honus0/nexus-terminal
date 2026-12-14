@@ -2,7 +2,11 @@
 	import { useI18n } from 'vue-i18n';
 	import { UiButton, UiLoadingTiles } from '../../ui/ui-base-api.js';
 
-	const { failed, motionEnabled } = defineProps<{ failed: boolean; motionEnabled: boolean }>();
+	const { failure, retrying, motionEnabled } = defineProps<{
+		failure: 'desktop' | 'session' | undefined;
+		retrying: boolean;
+		motionEnabled: boolean;
+	}>();
 	defineEmits<{ retry: [] }>();
 	const { t } = useI18n({ useScope: 'global' });
 </script>
@@ -11,13 +15,19 @@
 	<div class="app-startup">
 		<UiLoadingTiles
 			class="app-startup__content"
-			:active="motionEnabled && !failed"
-			:label="failed ? undefined : t('startup.loading')"
+			:active="motionEnabled && !failure"
+			:label="failure ? undefined : t('startup.loading')"
 		>
 			<template #caption>
 				<div class="app-startup__caption">
 					<span class="app-startup__brand" aria-hidden="true">NEXUS TERMINAL</span>
-					<template v-if="failed">
+					<template v-if="failure === 'session'">
+						<p role="alert">{{ t('notices.AUTH_STATE_READ_FAILED') }}</p>
+						<UiButton tone="primary" :disabled="retrying" @click="$emit('retry')">{{
+							t('auth.retry')
+						}}</UiButton>
+					</template>
+					<template v-else-if="failure === 'desktop'">
 						<p role="alert">{{ t('notices.APP_DESKTOP_LOAD_FAILED') }}</p>
 						<UiButton tone="primary" @click="$emit('retry')">{{ t('startup.reload') }}</UiButton>
 					</template>
