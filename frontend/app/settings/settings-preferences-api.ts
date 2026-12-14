@@ -71,12 +71,14 @@ export class SettingsPreferencesApi {
 		}
 		this.#patches.value = [...this.#patches.value, patch];
 		this.#task = this.#task.then(async () => {
+			let patchSent = false;
 			try {
 				signal.throwIfAborted();
 				if (this.#confirmed.value.revision === 0 && patch.locale === undefined) {
 					await this.#initializeLocale(signal);
 					signal.throwIfAborted();
 				}
+				patchSent = true;
 				const response = await fetch(settingsBase, {
 					method: 'PATCH',
 					signal: AbortSignal.any([signal, AbortSignal.timeout(settingsRequestTimeout)]),
@@ -91,7 +93,7 @@ export class SettingsPreferencesApi {
 			} catch {
 				if (signal.aborted) return;
 				// 读取核对已提交的结果，避免在响应丢失时重放写入。
-				await this.#refresh(signal).catch(() => undefined);
+				if (patchSent) await this.#read(signal).catch(() => undefined);
 				if (
 					!signal.aborted &&
 					Object.entries(patch).some(
@@ -111,6 +113,12 @@ export class SettingsPreferencesApi {
 	}
 
 	async #refresh(signal: AbortSignal): Promise<void> {
+		await this.#read(signal);
+		signal.throwIfAborted();
+		if (this.#confirmed.value.revision === 0) await this.#initializeLocale(signal);
+	}
+
+	async #read(signal: AbortSignal): Promise<void> {
 		signal.throwIfAborted();
 		const response = await fetch(settingsBase, {
 			signal: AbortSignal.any([signal, AbortSignal.timeout(settingsRequestTimeout)]),
@@ -121,7 +129,6 @@ export class SettingsPreferencesApi {
 		}
 		const snapshot = SettingsSnapshotSchema.parse(await response.json());
 		signal.throwIfAborted();
-		if (snapshot.revision === 0 && this.#confirmed.value.revision === 0) return this.#initializeLocale(signal);
 		this.#accept(snapshot, signal);
 	}
 
@@ -139,6 +146,13 @@ export class SettingsPreferencesApi {
 					throw new Error('SETTINGS_SAVE_FAILED');
 				}
 				this.#accept(SettingsSnapshotSchema.parse(await response.json()), signal);
+				if (this.#confirmed.value.revision === 0) throw new Error('SETTINGS_SAVE_FAILED');
+			})
+			.catch(async (cause: unknown) => {
+				// POST 可能已经提交。仅用订阅或只读核对确认初始化，不能重发 POST 或丢弃等待中的 PATCH。
+				signal.throwIfAborted();
+				if (this.#confirmed.value.revision === 0) await this.#read(signal).catch(() => undefined);
+				if (this.#confirmed.value.revision === 0) throw cause;
 			})
 			.finally(() => {
 				if (!signal.aborted) this.#initializing = undefined;

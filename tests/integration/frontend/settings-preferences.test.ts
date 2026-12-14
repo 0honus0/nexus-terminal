@@ -259,6 +259,130 @@ describe('浏览器偏好', () => {
 		}
 	});
 
+	it.each(['read', 'subscription', 'subscriptionDuringRead'] as const)(
+		'首次语言写入回执丢失，%s 确认后才依序发送尚未发出的偏好',
+		async (source) => {
+			const initialize = Promise.withResolvers<Response>();
+			const started = Promise.withResolvers<void>();
+			const requests: string[] = [];
+			let observer!: PluginStateObserver<SettingsSnapshot>;
+			let current = snapshot(0, 'system');
+			vi.stubGlobal('fetch', async (_url: string, options?: RequestInit) => {
+				const method = options?.method ?? 'GET';
+				requests.push(method);
+				if (method === 'POST') {
+					started.resolve();
+					return initialize.promise;
+				}
+				if (method === 'PATCH') {
+					const patch = JSON.parse(String(options?.body));
+					requests.push(JSON.stringify(patch));
+					current = { revision: current.revision + 1, preferences: { ...current.preferences, ...patch } };
+				} else if (current.revision && source === 'subscriptionDuringRead') {
+					observer.updated(current);
+					return new Response(null, { status: 503 });
+				}
+				return Response.json(current);
+			});
+			const { preferences, log } = session();
+			try {
+				preferences.connect({
+					subscribe(_topic, _schema, next) {
+						observer = next as PluginStateObserver<SettingsSnapshot>;
+						return () => {};
+					},
+				});
+				await started.promise;
+				preferences.update({ theme: 'dark' });
+				preferences.update({ wallpaper: 'grid' });
+				await flushPromises();
+				expect(requests).toEqual(['GET', 'POST']);
+				current = { revision: 1, preferences: { ...defaultSettings, locale: 'zh' } };
+				if (source === 'subscription') observer.updated(current);
+				initialize.reject(new TypeError('lost reply'));
+				await flushPromises();
+				expect(requests).toEqual([
+					'GET',
+					'POST',
+					...(source === 'subscription' ? [] : ['GET']),
+					'PATCH',
+					'{"theme":"dark"}',
+					'PATCH',
+					'{"wallpaper":"grid"}',
+				]);
+				expect(current.preferences).toMatchObject({ locale: 'zh', theme: 'dark', wallpaper: 'grid' });
+				expect(preferences.value.value).toEqual(current.preferences);
+				expect(log.report).not.toHaveBeenCalled();
+			} finally {
+				preferences.disconnect();
+			}
+		},
+	);
+
+	it.each([200, 503])('首次语言初始化失败且无法确认时不自动重发，也不误发偏好（回读 %s）', async (status) => {
+		const init = Promise.withResolvers<Response>();
+		const requests: string[] = [];
+		vi.stubGlobal('fetch', async (_url: string, options?: RequestInit) => {
+			const method = options?.method ?? 'GET';
+			requests.push(method);
+			if (method === 'POST') return init.promise;
+			if (status === 503 && requests.length > 1) return new Response(null, { status: 503 });
+			return Response.json(snapshot(0, 'system'));
+		});
+		const { preferences, log } = session();
+		try {
+			preferences.connect();
+			await flushPromises();
+			preferences.update({ theme: 'dark' });
+			await flushPromises();
+			init.resolve(new Response(null, { status: 503 }));
+			await flushPromises();
+			expect(requests).toEqual(['GET', 'POST', 'GET']);
+			expect(preferences.value.value.theme).toBe('system');
+			expect(log.report).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ code: 'SETTINGS_SAVE_FAILED' }),
+			);
+		} finally {
+			preferences.disconnect();
+		}
+	});
+
+	it('首次语言回读未完成即重新登录，旧队列不得补发，也不影响新会话', async () => {
+		const init = Promise.withResolvers<Response>();
+		const read = Promise.withResolvers<Response>();
+		const requests: string[] = [];
+		vi.stubGlobal('fetch', async (_url: string, options?: RequestInit) => {
+			const method = options?.method ?? 'GET';
+			requests.push(method === 'PATCH' ? String(options?.body) : method);
+			if (method === 'POST') return init.promise;
+			if (requests.length === 3) return read.promise;
+			if (method === 'PATCH') return Response.json(snapshot(2, 'light'));
+			return Response.json(snapshot(requests.length === 1 ? 0 : 1, 'system'));
+		});
+		const { preferences, log } = session();
+		try {
+			preferences.connect();
+			await flushPromises();
+			preferences.update({ theme: 'dark' });
+			await flushPromises();
+			init.reject(new TypeError('lost reply'));
+			await flushPromises();
+			expect(requests).toEqual(['GET', 'POST', 'GET']);
+			preferences.disconnect();
+			preferences.connect();
+			await flushPromises();
+			preferences.update({ theme: 'light' });
+			await flushPromises();
+			read.resolve(Response.json(snapshot(9, 'dark')));
+			await flushPromises();
+			expect(requests).toEqual(['GET', 'POST', 'GET', 'GET', '{"theme":"light"}']);
+			expect(preferences.value.value.theme).toBe('light');
+			expect(log.report).not.toHaveBeenCalled();
+		} finally {
+			preferences.disconnect();
+		}
+	});
+
 	it('退出后修改登录页语言，再登录时重新确认同一版本的服务端偏好', async () => {
 		const persisted = {
 			revision: 5,
