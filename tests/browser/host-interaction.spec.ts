@@ -41,3 +41,25 @@ test('键盘进入桌面工具栏后焦点转移到可见操作，退出后回�
 	await expect(reveal).toBeFocused();
 	await expect(reveal).toHaveAttribute('aria-expanded', 'false');
 });
+
+for (const width of [320, 390]) {
+	test('顶部提示不遮挡手机窗口关闭按钮 ' + width, async ({ page, host: _host }) => {
+		await page.emulateMedia({ reducedMotion: 'reduce' });
+		await page.setViewportSize({ width, height: 844 });
+		await page.goto('/?plugin-notices');
+		await page.getByRole('button', { name: 'Counter', exact: true }).click();
+		const app = page.getByRole('region', { name: 'Counter', exact: true });
+		const close = app.getByRole('button', { name: 'Close application', exact: true });
+		await app.getByRole('button', { name: 'Increment' }).click();
+		const toast = page.locator('[data-ui="toast"]').filter({ hasText: 'Saved 1 item(s).' });
+		await expect(toast).toBeVisible();
+		expect(
+			await close.evaluate((el) => {
+				const { x, y, width, height } = el.getBoundingClientRect();
+				return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+			}),
+		).toBe(true);
+		await close.click();
+		await expect(app).toBeHidden();
+	});
+}

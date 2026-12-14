@@ -571,6 +571,7 @@
 		min-width: 26px;
 	}
 	.ui-toast-stack[data-compact] {
+		top: max(16px, calc(env(safe-area-inset-top) + var(--ui-toast-compact-offset, 0px)));
 		left: max(8px, env(safe-area-inset-left));
 		right: max(8px, env(safe-area-inset-right));
 		width: auto;
