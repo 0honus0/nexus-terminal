@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { HttpProblemSchema } from '../../platform/http/http-problem-http-types.js';
 import { backupDataLimit, BackupPluginId } from './backup-types.js';
 
 export const backupBase = `/api/plugins/${encodeURIComponent(BackupPluginId)}`;
@@ -30,6 +31,18 @@ export const BackupPreviewSchema = z.strictObject({
 	tables: z.array(z.strictObject({ pluginId: z.string(), table: z.string(), rows: z.int().nonnegative() })),
 });
 
+export const BackupRequirementSchema = z.strictObject({
+	pluginId: z.string().min(1),
+	required: z.string().min(1),
+	installed: z.string().min(1).optional(),
+});
+
+export const BackupTargetProblemSchema = HttpProblemSchema.extend({
+	status: z.literal(409),
+	code: z.enum(['BACKUP_PLUGIN_VERSION_CONFLICT', 'BACKUP_PLUGIN_DEPENDENCY_UNAVAILABLE']),
+	details: z.array(BackupRequirementSchema).min(1),
+});
+
 export const BackupRestoreIssueSchema = z.enum([
 	'BACKUP_PLUGIN_VERSION_CONFLICT',
 	'BACKUP_PLUGIN_SOURCE_UNAVAILABLE',
@@ -49,7 +62,7 @@ export const BackupStatusSchema = z.strictObject({
 
 export type BackupPreview = z.infer<typeof BackupPreviewSchema>;
 
-export const BackupPlanSchema = BackupPreviewSchema.extend({ token: z.uuid() });
+export const BackupPlanSchema = BackupPreviewSchema.extend({ token: z.uuid(), jobId: z.uuid() });
 
 export const BackupRestoreSchema = BackupImportSchema.extend({ token: z.uuid() });
 

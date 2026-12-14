@@ -82,16 +82,16 @@ func TestPluginArchiveChecks(t *testing.T) {
 	missing.References = nil
 	check(missing, errMismatch)
 	a := create(filesID, favorites)
-	if err := a.checkTarget(marketplace.Inventory{}); err != errDependency {
+	if missing, err := a.checkTarget(marketplace.Inventory{}); err != errDependency || len(missing) != 1 || missing[0] != (targetRequirement{filesID, version.Host, ""}) {
 		t.Fatal(err)
 	}
 	m := catalog.Manifest{Name: filesID, Version: version.Host, Type: "module", Nexus: catalog.Nexus{Kind: "application", Entry: catalog.Entry{Backend: "native/backend.so"}}}
 	receiver := marketplace.Inventory{Installed: map[string]catalog.Installed{filesID: {Package: m, Previous: catalog.Previous{Version: version.Host}}}}
-	if err := a.checkTarget(receiver); err != nil {
+	if missing, err := a.checkTarget(receiver); err != nil || len(missing) != 0 {
 		t.Fatal(err)
 	}
 	a.Packages[0].PluginVersion = "9.0.0"
-	if err := a.checkTarget(receiver); err != errVersion {
+	if missing, err := a.checkTarget(receiver); err != errVersion || len(missing) != 1 || missing[0] != (targetRequirement{filesID, "9.0.0", version.Host}) {
 		t.Fatal(err)
 	}
 	a.Entries[1].Rows[0].Value = strings.Repeat("x", archiveLimit)

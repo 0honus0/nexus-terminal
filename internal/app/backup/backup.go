@@ -36,6 +36,7 @@ type jobStatus struct {
 }
 
 type preview struct {
+	jobID    string
 	revision string
 	token    string
 	digest   [32]byte
@@ -195,7 +196,12 @@ func (s *Service) open(w http.ResponseWriter, r *http.Request, req importRequest
 		if expected != "" && expected != inventory.Revision {
 			err = marketplace.ErrInventoryChanged
 		} else {
-			err = contents.checkTarget(inventory)
+			var requirements []targetRequirement
+			requirements, err = contents.checkTarget(inventory)
+			if len(requirements) > 0 {
+				web.FailWithDetails(w, http.StatusConflict, err.Error(), requirements)
+				return nil
+			}
 		}
 	}
 	if err == nil {
@@ -232,6 +238,7 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	plan := preview{
+		jobID:    uuid.NewString(),
 		revision: contents.revision,
 		token:    uuid.NewString(),
 		digest:   sha256.Sum256([]byte(req.File.Payload)),
@@ -246,6 +253,7 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 		tables = append(tables, map[string]any{"pluginId": e.PluginID, "table": e.Table.Table, "rows": len(e.Rows)})
 	}
 	web.JSON(w, map[string]any{
+		"jobId":  plan.jobID,
 		"token":  plan.token,
 		"tables": tables,
 	})
@@ -285,8 +293,8 @@ func (s *Service) restore(w http.ResponseWriter, r *http.Request) {
 		web.Fail(w, http.StatusConflict, "BACKUP_PREVIEW_EXPIRED")
 		return
 	}
+	job := restoreJob{ID: s.previews[index].jobID, State: "restoring"}
 	s.previews = nil
-	job := restoreJob{ID: uuid.NewString(), State: "restoring"}
 	s.setJob(job)
 	accepted = true
 	go s.apply(job, values)

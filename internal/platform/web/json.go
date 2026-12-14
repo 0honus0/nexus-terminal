@@ -29,6 +29,11 @@ func JSONStatus(w http.ResponseWriter, status int, value any) {
 }
 
 func Fail(w http.ResponseWriter, status int, code string) {
+	FailWithDetails(w, status, code, nil)
+}
+
+// FailWithDetails attaches only explicitly selected, user-visible recovery data.
+func FailWithDetails(w http.ResponseWriter, status int, code string, details any) {
 	h := w.Header()
 	h.Del("Content-Length")
 	h.Del("Content-Encoding")
@@ -36,10 +41,11 @@ func Fail(w http.ResponseWriter, status int, code string) {
 	h.Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(struct {
-		Type   string `json:"type"`
-		Status int    `json:"status"`
-		Code   string `json:"code"`
-	}{"about:blank", status, code})
+		Type    string `json:"type"`
+		Status  int    `json:"status"`
+		Code    string `json:"code"`
+		Details any    `json:"details,omitempty"`
+	}{"about:blank", status, code, details})
 }
 
 func Decode(w http.ResponseWriter, r *http.Request, dst any) bool {

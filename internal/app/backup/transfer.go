@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"maps"
+	"slices"
 
 	"github.com/0honus0/nexus-terminal/internal/app/marketplace"
 	"github.com/0honus0/nexus-terminal/internal/app/settings"
@@ -80,31 +81,55 @@ func (s *Service) capture(ctx context.Context) (*archive, error) {
 	return contents, nil
 }
 
-func (a *archive) checkTarget(inventory marketplace.Inventory) error {
+type targetRequirement struct {
+	PluginID  string `json:"pluginId"`
+	Required  string `json:"required"`
+	Installed string `json:"installed,omitempty"`
+}
+
+// Return only package identifiers and versions after the file has been opened
+// and its portable storage declarations validated. Never expose table contents.
+func (a *archive) checkTarget(inventory marketplace.Inventory) ([]targetRequirement, error) {
 	a.revision = inventory.Revision
+	var requirements []targetRequirement
+	var issue error
 	for _, p := range a.Packages {
 		target, ok := inventory.Installed[p.PluginID]
-		if !ok {
-			return errDependency
+		if !ok || p.PluginVersion != target.Version {
+			if _, err := semver.StrictNewVersion(p.PluginVersion); err != nil || len(p.PluginVersion) > 256 {
+				return nil, errMismatch
+			}
+			if issue == nil {
+				issue = errDependency
+				if ok {
+					issue = errVersion
+				}
+			}
+			requirements = append(requirements, targetRequirement{p.PluginID, p.PluginVersion, target.Version})
+			continue
 		}
 		if !target.Package.Native() || target.Package.Nexus.AuthMethods {
-			return errMismatch
-		}
-		if p.PluginVersion != target.Version {
-			return errVersion
+			return nil, errMismatch
 		}
 		if !maps.Equal(p.DependsOn, target.Package.Nexus.DependsOn) {
-			return errDependency
+			return nil, errDependency
 		}
-		for id, required := range p.DependsOn {
+		for _, id := range slices.Sorted(maps.Keys(p.DependsOn)) {
+			required := p.DependsOn[id]
 			constraint, err := semver.NewConstraint(required)
 			installed, bad := semver.StrictNewVersion(inventory.Installed[id].Version)
 			if err != nil || bad != nil || !constraint.Check(installed) {
-				return errDependency
+				if issue == nil {
+					issue = errDependency
+				}
+				item := targetRequirement{id, required, inventory.Installed[id].Version}
+				if !slices.Contains(requirements, item) {
+					requirements = append(requirements, item)
+				}
 			}
 		}
 	}
-	return nil
+	return requirements, issue
 }
 
 // Reject indirect writes through trigger code or foreign key actions. SQL

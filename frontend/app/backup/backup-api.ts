@@ -1,3 +1,4 @@
+import { BackupTargetError } from './backup-types.js';
 import { HttpProblemSchema } from '../../platform/http/http-problem-http-types.js';
 import { CodedError } from '../../platform/errors/error-api.js';
 import {
@@ -5,6 +6,7 @@ import {
 	BackupJobSchema,
 	BackupPlanSchema,
 	BackupStatusSchema,
+	BackupTargetProblemSchema,
 	backupBase,
 } from './backup-http-types.js';
 import type { z } from 'zod';
@@ -43,6 +45,10 @@ export class BackupApi {
 		});
 		const result: unknown = await response.json();
 		if (!response.ok) {
+			if (response.status === 409) {
+				const target = BackupTargetProblemSchema.safeParse(result);
+				if (target.success) throw new BackupTargetError(target.data);
+			}
 			const problem = HttpProblemSchema.safeParse(result);
 			throw new CodedError(problem.success ? problem.data.code : 'BACKUP_REQUEST_FAILED');
 		}

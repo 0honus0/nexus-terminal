@@ -92,6 +92,7 @@ func TestBackupLifecycle(t *testing.T) {
 	}
 	var plan struct {
 		Token  string
+		JobID  string
 		Tables []struct {
 			PluginID string
 			Table    string
@@ -100,7 +101,7 @@ func TestBackupLifecycle(t *testing.T) {
 	}
 	input := importRequest{password, file}
 	call(t, mux, "POST", backupPath+"/preview", input, 200, &plan)
-	if uuid.Validate(plan.Token) != nil ||
+	if uuid.Validate(plan.Token) != nil || uuid.Validate(plan.JobID) != nil || plan.Token == plan.JobID ||
 		len(plan.Tables) != 1 || plan.Tables[0].PluginID != settings.PluginID || plan.Tables[0].Table != "preferences" || plan.Tables[0].Rows != 1 {
 		t.Fatalf("invalid preview: %+v", plan)
 	}
@@ -130,7 +131,7 @@ func TestBackupLifecycle(t *testing.T) {
 		defer close(release)
 		s.Settings.Publish = func(string, string, any) { <-release }
 		call(t, mux, "POST", backupPath+"/restore", req, 202, &job)
-		if uuid.Validate(job.ID) != nil || job.State != "restoring" {
+		if uuid.Validate(job.ID) != nil || job.ID != plan.JobID || job.State != "restoring" {
 			t.Fatalf("incorrect job: %+v", job)
 		}
 		call(t, mux, "POST", backupPath+"/export", exportRequest{password}, 409, &problem)
@@ -210,5 +211,43 @@ func TestRestoreFailure(t *testing.T) {
 	call(t, mux, "GET", backupPath+"/status", nil, 200, &status)
 	if status.Job == nil || status.Job.ID != job.ID || status.Job.State != "failed" {
 		t.Fatalf("incorrect failed-job status %+v", status)
+	}
+}
+
+func TestPreviewListsMissingPluginsWithoutIssuingToken(t *testing.T) {
+	s, mux := host(t, func(string, string, any) {})
+	a, err := s.capture(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{filesID, workspaceID} {
+		a.Packages = append(a.Packages, backupPackage{PluginID: id, PluginVersion: "0.0.3"})
+		a.Entries = append(a.Entries, entry{id, "0.0.3", storageTable, []row{{ID: "name", Value: "true"}}})
+	}
+	const password = "fixture-password"
+	file, err := encodeArchive(a, password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var problem struct {
+		Code, Token, JobID string
+		Details            []struct{ PluginID, Required, Installed string }
+	}
+	call(t, mux, "POST", backupPath+"/preview", importRequest{password, file}, 409, &problem)
+	if problem.Code != errDependency.Error() || problem.Token != "" || problem.JobID != "" || len(problem.Details) != 2 || len(s.previews) != 0 {
+		t.Fatalf("unexpected missing plugin problem: %+v", problem)
+	}
+	for i, item := range problem.Details {
+		if item.PluginID != a.Packages[i].PluginID || item.Required != "0.0.3" || item.Installed != "" {
+			t.Fatalf("requirement %d: %+v", i, item)
+		}
+	}
+	var wrong struct {
+		Code    string
+		Details json.RawMessage
+	}
+	call(t, mux, "POST", backupPath+"/preview", importRequest{"incorrect", file}, 400, &wrong)
+	if wrong.Code != errDecrypt.Error() || len(wrong.Details) != 0 {
+		t.Fatal("unopened archive exposed plugin details")
 	}
 }

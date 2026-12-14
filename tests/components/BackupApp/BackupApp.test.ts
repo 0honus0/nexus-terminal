@@ -1,3 +1,4 @@
+import { CodedError } from '../../../frontend/platform/errors/error-api.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { createI18n } from 'vue-i18n';
@@ -145,7 +146,8 @@ it('lists affected plugins once, warns about empty tables and accepts only an ex
 	const restore = vi.fn(() => accepted.promise);
 	const { wrapper } = render(null, true, {
 		preview: async () => ({
-			token: job.id,
+			token: '00000000-0000-4000-8000-000000000003',
+			jobId: job.id,
 			tables: [
 				{ pluginId: 'example-plugin', table: 'history', rows: 0 },
 				{ pluginId: 'example-plugin', table: 'config', rows: 1 },
@@ -206,7 +208,7 @@ it.each([
 	const accepted = Promise.withResolvers<Job>();
 	const restore = vi.fn(() => accepted.promise);
 	const { wrapper, status, update, report } = render(null, true, {
-		preview: async () => ({ token: job.id, tables: [] }),
+		preview: async () => ({ token: '00000000-0000-4000-8000-000000000003', jobId: job.id, tables: [] }),
 
 		restore,
 	});
@@ -232,7 +234,7 @@ it('an earlier HTTP snapshot cannot hide an accepted restore while the state cha
 	const previous = Promise.withResolvers<Job | null>();
 	const accepted = Promise.withResolvers<Job>();
 	const { wrapper, status } = render(previous.promise, false, {
-		preview: async () => ({ token: job.id, tables: [] }),
+		preview: async () => ({ token: '00000000-0000-4000-8000-000000000003', jobId: job.id, tables: [] }),
 
 		restore: () => accepted.promise,
 	});
@@ -256,7 +258,7 @@ it('rechecks an uncertain restore while an older status read is in flight', asyn
 	const previous = Promise.withResolvers<Job | null>();
 	const restore = vi.fn().mockRejectedValue(new TypeError('connection interrupted after submission'));
 	const { wrapper, status } = render(previous.promise, false, {
-		preview: async () => ({ token: job.id, tables: [] }),
+		preview: async () => ({ token: '00000000-0000-4000-8000-000000000003', jobId: job.id, tables: [] }),
 
 		restore,
 	});
@@ -275,7 +277,9 @@ it('rechecks an uncertain restore while an older status read is in flight', asyn
 });
 
 it('previews a valid archive larger than the default JSON request limit', async () => {
-	const preview = vi.fn<BackupApi['preview']>().mockResolvedValue({ token: job.id, tables: [] });
+	const preview = vi
+		.fn<BackupApi['preview']>()
+		.mockResolvedValue({ token: '00000000-0000-4000-8000-000000000003', jobId: job.id, tables: [] });
 	const { wrapper, report } = render(null, false, { preview, restore: vi.fn() });
 	try {
 		const payload = 'A'.repeat(3 * 1024 * 1024);
@@ -339,5 +343,105 @@ it('does not download a late export after the backup page closes', async () => {
 		expect(report).not.toHaveBeenCalled();
 	} finally {
 		vi.unstubAllGlobals();
+	}
+});
+
+it.each(['BACKUP_PREVIEW_EXPIRED', 'BACKUP_RESTORE_PLAN_CHANGED'])(
+	'discards a rejected plan and requires another preview on %s',
+	async (code) => {
+		const restore = vi.fn().mockRejectedValue(new CodedError(code));
+		const preview = vi
+			.fn()
+			.mockResolvedValue({ token: '00000000-0000-4000-8000-000000000003', jobId: job.id, tables: [] });
+		const { wrapper, report } = render(null, true, { preview, restore });
+		try {
+			await submitRestore(wrapper);
+			expect(document.querySelector('.backup-dialog')).toBeNull();
+			expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code, userVisible: true }));
+			expect(wrapper.get<HTMLInputElement>('input[autocomplete=off]').element.value).toBe('backup password');
+			const opener = wrapper.findAll('.backup-action')[1]!;
+			expect(opener.attributes('disabled')).toBeUndefined();
+			await opener.trigger('click');
+			await flushPromises();
+			expect(preview).toHaveBeenCalledTimes(2);
+			expect(document.querySelector('.backup-dialog')).not.toBeNull();
+			expect(restore).toHaveBeenCalledOnce();
+		} finally {
+			wrapper.unmount();
+		}
+	},
+);
+
+const previewToken = '00000000-0000-4000-8000-000000000003';
+const restorePlan = { token: previewToken, jobId: job.id, tables: [] };
+it.each(['succeeded', 'failed'] as const)(
+	'reconciles a lost response with this preview’s %s job only once',
+	async (state) => {
+		const restore = vi.fn().mockRejectedValue(new TypeError('connection closed'));
+		const { wrapper, report, status, update } = render(null, true, {
+			preview: async () => restorePlan,
+
+			restore,
+		});
+		try {
+			const finished = { ...job, state };
+			status.mockResolvedValue({ job: finished });
+			await submitRestore(wrapper);
+			expect(document.querySelector('.backup-dialog')).toBeNull();
+			update(finished);
+			update(job);
+			expect(restore).toHaveBeenCalledOnce();
+			expect(report).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ code: state === 'succeeded' ? 'BACKUP_RESTORED' : 'BACKUP_RESTORE_FAILED' }),
+			);
+		} finally {
+			wrapper.unmount();
+		}
+	},
+);
+it.each(['other', 'empty', 'unavailable'])(
+	'treats %s status after a lost response as unknown and never resends',
+	async (kind) => {
+		const restore = vi.fn().mockRejectedValue(new TypeError('connection closed'));
+		const { wrapper, report, status, update } = render(null, true, {
+			preview: async () => restorePlan,
+
+			restore,
+		});
+		try {
+			if (kind === 'unavailable') status.mockRejectedValue(new TypeError('offline'));
+			else status.mockResolvedValue({ job: kind === 'empty' ? null : { id: previewToken, state: 'succeeded' } });
+			await submitRestore(wrapper);
+			expect(document.querySelector('.backup-dialog')).toBeNull();
+			expect(report).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ code: 'BACKUP_RESTORE_UNCONFIRMED', level: 'warn' }),
+			);
+			update({ ...job, state: 'succeeded' });
+			update({ ...job, state: 'succeeded' });
+			expect(report).toHaveBeenCalledTimes(2);
+			expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ code: 'BACKUP_RESTORED' }));
+			expect(restore).toHaveBeenCalledOnce();
+		} finally {
+			wrapper.unmount();
+		}
+	},
+);
+it('accepts a matching live completion before the restore receipt is lost', async () => {
+	const receipt = Promise.withResolvers<Job>();
+	const { wrapper, report, status, update } = render(null, true, {
+		preview: async () => restorePlan,
+
+		restore: () => receipt.promise,
+	});
+	try {
+		await submitRestore(wrapper);
+		status.mockRejectedValue(new TypeError('offline'));
+		update({ ...job, state: 'succeeded' });
+		receipt.reject(new TypeError('connection closed'));
+		await flushPromises();
+		expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: 'BACKUP_RESTORED' }));
+		expect(document.querySelector('.backup-dialog')).toBeNull();
+	} finally {
+		wrapper.unmount();
 	}
 });

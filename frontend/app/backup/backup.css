@@ -116,6 +116,14 @@
 	}
 }
 
+.nexus-backup__requirements {
+	margin: 0;
+	padding-inline-start: 18px;
+	color: var(--ui-danger);
+	font-size: 13px;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+}
 .nexus-backup__requirement {
 	margin: 0;
 	font-size: 13px;

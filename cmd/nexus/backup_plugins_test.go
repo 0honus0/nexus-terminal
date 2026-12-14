@@ -37,10 +37,21 @@ func TestNativeBackupAcrossHosts(t *testing.T) {
 	var target device
 	target.connect(t, &h, true)
 	input := map[string]any{"file": file, "password": password}
-	var problem struct{ Code string }
+	var problem struct {
+		Code, Token, JobID string
+		Details            []struct{ PluginID, Required, Installed string }
+	}
 	target.call(t, "POST", backup+"/preview", encode(t, input), 409, &problem)
 	if problem.Code != "BACKUP_PLUGIN_DEPENDENCY_UNAVAILABLE" {
 		t.Fatalf("missing plugin: %s", problem.Code)
+	}
+	if len(problem.Details) == 0 || problem.Token != "" || problem.JobID != "" {
+		t.Fatal("missing plugin details or unexpected preview identifiers")
+	}
+	for _, item := range problem.Details {
+		if item.PluginID == "" || item.Required == "" || item.Installed != "" {
+			t.Fatal("missing required plugin identity")
+		}
 	}
 	var repo catalog.Repository
 	target.call(t, "POST", marketBase+"/repositories", encode(t, map[string]string{"url": packageRepository(t)}), 201, &repo)
@@ -52,8 +63,8 @@ func TestNativeBackupAcrossHosts(t *testing.T) {
 	var raw json.RawMessage
 	target.call(t, "POST", backup+"/preview", encode(t, input), 200, &raw)
 	var preview struct {
-		Token  string
-		Tables []struct {
+		Token, JobID string
+		Tables       []struct {
 			PluginID, Table string
 			Rows            int
 		}
@@ -87,6 +98,9 @@ func TestNativeBackupAcrossHosts(t *testing.T) {
 	}
 	var accepted job
 	target.call(t, "POST", backup+"/restore", encode(t, input), 202, &accepted)
+	if accepted.ID != preview.JobID || accepted.ID == preview.Token {
+		t.Fatal("unexpected restore job identity")
+	}
 	for _, want := range []string{"restoring", "succeeded"} {
 		current := snapshot[status](t, ctx, ws, topic).Job
 		if current == nil || current.ID != accepted.ID || current.State != want {

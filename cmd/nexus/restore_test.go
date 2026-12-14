@@ -26,13 +26,15 @@ func TestRestoreAcrossRestart(t *testing.T) {
 	var file json.RawMessage
 	client.call(t, "POST", backup+"/export", encode(t, map[string]string{"password": password}), 200, &file)
 	input := map[string]any{"file": file, "password": password}
+	var jobID string
 	preview := func() string {
 		t.Helper()
-		var plan struct{ Token string }
+		var plan struct{ Token, JobID string }
 		client.call(t, "POST", backup+"/preview", encode(t, input), 200, &plan)
-		if plan.Token == "" {
+		if plan.Token == "" || plan.JobID == "" || plan.Token == plan.JobID || jobID == plan.JobID {
 			t.Fatal("missing preview token")
 		}
+		jobID = plan.JobID
 		return encode(t, map[string]any{"file": file, "password": password, "token": plan.Token})
 	}
 	expired := preview()
@@ -60,6 +62,9 @@ func TestRestoreAcrossRestart(t *testing.T) {
 	}
 	var accepted job
 	client.call(t, "POST", backup+"/restore", preview(), 202, &accepted)
+	if accepted.ID != jobID {
+		t.Fatal("accepted job did not match the new preview after restart")
+	}
 	for _, want := range []string{"restoring", "succeeded"} {
 		got := read()
 		if got == nil || got.ID != accepted.ID || got.State != want {
@@ -72,6 +77,11 @@ func TestRestoreAcrossRestart(t *testing.T) {
 	}
 	h.crash(t)
 	h.start(t, dir)
+	var statusAfterRestart notification
+	client.call(t, "GET", backup+"/status", "", 200, &statusAfterRestart)
+	if statusAfterRestart.Job != nil {
+		t.Fatal("restart replayed a stale job as a new restore")
+	}
 	var persisted preferences
 	client.call(t, "GET", settingsPath, "", 200, &persisted)
 	if persisted.Revision != after.Revision || !maps.Equal(persisted.Preferences, saved.Preferences) {
