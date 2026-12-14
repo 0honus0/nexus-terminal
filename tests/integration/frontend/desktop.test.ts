@@ -147,7 +147,7 @@ it.each([
 	expect(log.report).toHaveBeenCalledWith(expect.objectContaining({ code: 'DESKTOP_STORAGE_UNAVAILABLE' }));
 
 	desktop.addPage('compact');
-	desktop.togglePin(settings.key);
+	desktop.setPinned(settings.key, true);
 	await nextTick();
 	const reloaded = openDesktop().desktop;
 	expect(reloaded.get('compact').pages).toEqual(desktop.get('compact').pages);
@@ -307,4 +307,55 @@ it('布局只保存稳定键和格位，语言变化不改写布局', async () =
 	await nextTick();
 	expect(localStorage.getItem(layoutKey)).toBe(stored);
 	expect(reloaded.log.report).not.toHaveBeenCalled();
+});
+
+it('固定操作采用菜单的明确意图，并合并另一桌面已写入的工具栏项', async () => {
+	const { desktop: first } = openDesktop();
+	const { desktop: second } = openDesktop();
+
+	const saved = () => JSON.parse(localStorage.getItem('nexus.desktop.pins') ?? '[]');
+
+	await nextTick();
+	first.setPinned('settings', true);
+	expect(saved()).toEqual(['settings']);
+	second.setPinned('logs', true);
+	expect(saved()).toEqual(['settings', 'logs']);
+	second.setPinned('settings', true);
+	expect(saved()).toEqual(['settings', 'logs']);
+	first.setPinned('settings', false);
+	second.setPinned('settings', false);
+	expect(saved()).toEqual(['logs']);
+});
+
+it('自动删去卸载项时保留另一页面新固定的项，以及停用但未卸载的项', async () => {
+	const key = 'nexus.desktop.pins';
+	localStorage.setItem(key, JSON.stringify(['uninstalled', 'disabled']));
+	const { desktop: first } = openDesktop();
+	const { desktop: second } = openDesktop();
+	await nextTick();
+	first.setPinned('new', true);
+	second.pruneTiles((value) =>
+		value === 'uninstalled' ? 'uninstalled' : value === 'disabled' ? 'disabled' : undefined,
+	);
+	expect(JSON.parse(localStorage.getItem(key) ?? '[]')).toEqual(['disabled', 'new']);
+	expect(second.pins.value).toEqual(['disabled', 'new']);
+});
+
+it('损坏或暂不可读的工具栏存储不影响当前页面执行明确固定操作', async () => {
+	const key = 'nexus.desktop.pins';
+	localStorage.setItem(key, JSON.stringify(['settings']));
+	const { desktop } = openDesktop();
+	await nextTick();
+	localStorage.setItem(key, '{"unexpected":true}');
+	desktop.setPinned('logs', true);
+	expect(JSON.parse(localStorage.getItem(key) ?? '[]')).toEqual(['settings', 'logs']);
+	const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+		throw new DOMException('Unavailable', 'SecurityError');
+	});
+	try {
+		desktop.setPinned('settings', false);
+		expect(desktop.pins.value).toEqual(['logs']);
+	} finally {
+		get.mockRestore();
+	}
 });

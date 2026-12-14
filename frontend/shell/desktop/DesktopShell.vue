@@ -334,17 +334,16 @@
 
 	function contextItems(tile: DesktopTile) {
 		const app = applications.value.get(tile.key);
+		const pinned = desktop.pins.value.includes(tile.key);
 		return [
-			{ id: 'pin', label: t(desktop.pins.value.includes(tile.key) ? 'desktop.unpin' : 'desktop.pin') },
+			pinned ? { id: 'unpin', label: t('desktop.unpin') } : { id: 'pin', label: t('desktop.pin') },
 			...(app?.multipleWindows ? [{ id: 'new', label: t('desktop.newWindow') }] : []),
 		];
 	}
 
 	function contextAction(tile: DesktopTile, action: string): void {
-		if (action === 'pin') desktop.togglePin(tile.key);
-		else {
-			openApplication(tile.key);
-		}
+		if (action === 'pin' || action === 'unpin') desktop.setPinned(tile.key, action === 'pin');
+		else if (action === 'new') openApplication(tile.key);
 	}
 
 	function saveLayout(source: DesktopPage, tiles: DesktopTile[]): void {

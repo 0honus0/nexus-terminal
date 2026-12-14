@@ -71,6 +71,9 @@ function validatePages(pages: readonly DesktopPage[], columns: number): boolean 
 }
 
 /** 保存分档中的用户布局。插件暂时缺席时保留格位，视口变化不写入。 */
+const dockPinsKey = 'nexus.desktop.pins';
+const DockPinsSchema = z.array(z.string());
+
 export class DesktopApi {
 	readonly rows = desktopRows;
 	readonly #layout = shallowRef(emptyLayout());
@@ -106,11 +109,12 @@ export class DesktopApi {
 			onError: () => this.#report('DESKTOP_STORAGE_UNAVAILABLE'),
 		});
 		this.#layout.value = this.#saved.value ?? this.#layout.value;
-		this.pins = useStorage<string[]>('nexus.desktop.pins', [], undefined, {
+		this.pins = useStorage<string[]>(dockPinsKey, [], undefined, {
+			flush: 'sync',
 			writeDefaults: false,
 			listenToStorageChanges: false,
 			serializer: {
-				read: (raw) => z.array(z.string()).parse(JSON.parse(raw)),
+				read: (raw) => DockPinsSchema.parse(JSON.parse(raw)),
 
 				write: JSON.stringify,
 			},
@@ -221,8 +225,10 @@ export class DesktopApi {
 				this.#set(profile, { ...layout, pages, hidden }, false);
 		}
 
-		const pins = this.pins.value.filter(keepPreference);
-		if (pins.length !== this.pins.value.length) this.pins.value = pins;
+		const savedPins = this.#readPinsForSave();
+		const pins = savedPins.filter(keepPreference);
+		if (pins.length !== savedPins.length || this.pins.value.some((key) => !keepPreference(key)))
+			this.pins.value = pins;
 	}
 
 	selectPage(profile: LayoutProfile, id: string): void {
@@ -292,10 +298,24 @@ export class DesktopApi {
 		});
 	}
 
-	togglePin(key: string): void {
-		this.pins.value = this.pins.value.includes(key)
-			? this.pins.value.filter((value) => value !== key)
-			: [...this.pins.value, key];
+	setPinned(key: string, pinned: boolean): void {
+		const current = this.#readPinsForSave();
+		if (!pinned) {
+			this.pins.value = current.filter((value) => value !== key);
+			return;
+		}
+		this.pins.value = current.includes(key) ? current : [...current, key];
+	}
+
+	#readPinsForSave(): string[] {
+		try {
+			const raw = globalThis.localStorage?.getItem(dockPinsKey);
+			if (raw === null) return [];
+			if (raw !== undefined) return DockPinsSchema.parse(JSON.parse(raw));
+		} catch {
+			// Keep the usable local pins when storage cannot provide a snapshot.
+		}
+		return this.pins.value;
 	}
 
 	#set(profile: LayoutProfile, value: DesktopLayout[LayoutProfile], explicit = true): void {
