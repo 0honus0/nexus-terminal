@@ -16,7 +16,10 @@ async function setVisualViewport(page: Page, height: number, offsetTop: number):
 	);
 }
 
-for (const [width, height, visible] of [[390, 844, 480], [320, 568, 320]] as const) {
+for (const [width, height, visible] of [
+	[390, 844, 480],
+	[320, 568, 320],
+] as const) {
 	test('模拟软键盘后弹窗与页脚仍可操作 ' + width, async ({ page, host: _host }) => {
 		await page.emulateMedia({ reducedMotion: 'reduce' });
 		await page.setViewportSize({ width, height });
@@ -29,13 +32,19 @@ for (const [width, height, visible] of [[390, 844, 480], [320, 568, 320]] as con
 		await field.focus();
 		await expect(field).toBeFocused();
 		const errors: string[] = [];
-		for (const [h, y] of [[height, 0], [visible, 0], [visible, 90], [height, 0]] as const) {
+		for (const [h, y] of [
+			[height, 0],
+			[visible, 0],
+			[visible, 90],
+			[height, 0],
+		] as const) {
 			await setVisualViewport(page, h, y);
 			const metrics = await dialog.evaluate((element) => {
 				const rect = (el: Element) => {
 					const { top, bottom } = el.getBoundingClientRect();
 					return [top, bottom] as const;
 				};
+
 				return {
 					dialog: rect(element),
 					footer: rect(element.querySelector('[data-ui-part="dialog-footer"]')!),

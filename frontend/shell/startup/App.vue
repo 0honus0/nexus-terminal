@@ -8,7 +8,11 @@
 	import { LogNotices, type LogApi } from '../../platform/log/log-api.js';
 	import type { MarketplacePlugin } from '../../app/marketplace/marketplace-types.js';
 	import { SettingsPreferencesApi } from '../../app/settings/settings-preferences-api.js';
-	import { CompactWindowTitlebarHeights, DefaultWindowThemeColor, type SettingsPreferences } from '../../app/settings/settings-types.js';
+	import {
+		CompactWindowTitlebarHeights,
+		DefaultWindowThemeColor,
+		type SettingsPreferences,
+	} from '../../app/settings/settings-types.js';
 	import type { PluginContributionList, PluginThemeEntry } from '../../plugin/runtime/plugin-browser-api.js';
 	import type { PluginRuntimeInfo } from '../../plugin/runtime/plugin-state-types.js';
 	import { UiSelect, UiTooltipLayer, UiTransition } from '../../ui/ui-base-api.js';
@@ -282,9 +286,10 @@
 	<LogNotices
 		:log="log"
 		:style="{
-			'--ui-toast-compact-offset': signedIn && desktopReady
-				? CompactWindowTitlebarHeights[settings.windowTitlebarSize] + 6 + 'px'
-				: undefined,
+			'--ui-toast-compact-offset':
+				signedIn && desktopReady
+					? CompactWindowTitlebarHeights[settings.windowTitlebarSize] + 6 + 'px'
+					: undefined,
 		}"
 	/>
 	<UiTransition preset="fade" :appear="false">

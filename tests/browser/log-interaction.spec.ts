@@ -17,7 +17,11 @@ test.beforeEach(async ({ page, host: _host }) => {
 	);
 });
 
-for (const [width, height] of [[1440, 900], [320, 568], [320, 240]] as const) {
+for (const [width, height] of [
+	[1440, 900],
+	[320, 568],
+	[320, 240],
+] as const) {
 	test('滚到日志末尾时搜索栏保持原位 ' + width + '×' + height, async ({ page }) => {
 		await page.setViewportSize({ width, height });
 		await page.goto('/');
