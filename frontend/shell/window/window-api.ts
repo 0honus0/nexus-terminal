@@ -97,7 +97,8 @@ export class WindowApi {
 		const previous = this.profile.value;
 		this.#viewport.value = { width, height, profile };
 		if (this.profile.value !== previous) {
-			for (const item of this.#items.value) item.bounds = this.#initialBounds(item.application);
+			for (const [index, item] of this.#items.value.entries())
+				item.bounds = this.#initialBounds(item.application, index);
 		}
 	}
 
@@ -250,10 +251,10 @@ export class WindowApi {
 		else this.#items.value = this.#items.value.filter((current) => current !== item);
 	}
 
-	#initialBounds(application: WindowApplication): WindowBounds {
+	#initialBounds(application: WindowApplication, index = this.#items.value.length): WindowBounds {
 		const saved = this.#positions.value[this.profile.value]?.[application.key];
 		if (saved) return saved;
-		const offset = (this.#items.value.length % 6) * 24;
+		const offset = (index % 6) * 24;
 		const viewport = this.#viewport.value;
 		const width = application.size?.width ?? 900;
 		const height = application.size?.height ?? 620;

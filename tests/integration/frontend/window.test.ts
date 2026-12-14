@@ -355,3 +355,29 @@ it('只补偿实际键盘遮挡，不重复缩小布局视口，缩放时和卸�
 		vi.unstubAllGlobals();
 	}
 });
+
+it('重新分档时未保存的同尺寸窗口保持错开，显式保存的位置不被覆盖', () => {
+	const scope = effectScope();
+	const windows = scope.run(() => new WindowApi({ report: vi.fn() }, () => false))!;
+	try {
+		windows.resize(1440, 900);
+		const first = windows.open(settings)!;
+		const second = windows.open(logs)!;
+		const original = [first.bounds, second.bounds];
+		windows.resize(1199, 900);
+		expect(windows.visibleBounds(first)).not.toEqual(windows.visibleBounds(second));
+		windows.updateBounds(first, { x: 10, y: 60, width: 500, height: 400 });
+		windows.saveBounds(first);
+		const saved = first.bounds;
+		windows.resize(639, 900);
+		expect(windows.visibleBounds(first)).toEqual(windows.visibleBounds(second));
+		windows.resize(1440, 900);
+		expect([first.bounds, second.bounds]).toEqual(original);
+		windows.resize(1199, 900);
+		expect(first.bounds).toEqual(saved);
+		expect(windows.active.value).toBe(second);
+	} finally {
+		windows.close();
+		scope.stop();
+	}
+});
