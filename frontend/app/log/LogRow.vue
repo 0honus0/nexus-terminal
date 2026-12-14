@@ -1,6 +1,7 @@
 <script setup lang="ts">
 	import { ChevronDown } from '@lucide/vue';
-	import { computed } from 'vue';
+	import { computed, ref } from 'vue';
+	import { useDismissLayer } from '../../ui/ui-dismiss-layer-api.js';
 	import { UiBadge, vSelectableAction } from '../../ui/ui-components-api.js';
 	import type { LogRecord } from '../../platform/log/log-api.js';
 
@@ -18,6 +19,14 @@
 			levels: Readonly<Partial<Record<LogRecord['level'], string>>>;
 		};
 	}>();
+	const expanded = ref(false);
+	useDismissLayer(
+		() => expanded.value,
+		() => {
+			expanded.value = false;
+			return true;
+		},
+	);
 	const tone = computed(() => {
 		const severity = entry.level;
 		if (severity === 'fatal' || severity === 'error') return 'danger';
@@ -28,7 +37,7 @@
 
 <template>
 	<li class="log-row" :data-tone="tone">
-		<details>
+		<details :open="expanded" @toggle="expanded = ($event.currentTarget as HTMLDetailsElement).open">
 			<summary v-selectable-action :aria-label="`${labels.details}: ${message}`">
 				<div class="log-row__meta">
 					<UiBadge :tone="tone" dot>{{ labels.levels[entry.level] }}</UiBadge><span

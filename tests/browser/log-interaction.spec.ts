@@ -32,3 +32,23 @@ for (const [width, height] of [[1440, 900], [320, 568], [320, 240]] as const) {
 		expect((await search.boundingBox())!.y).toBeCloseTo(before!.y, 0);
 	});
 }
+
+test.describe('手机日志详情', () => {
+	test.use({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 568 } });
+
+	test('浏览器返回先收起详情，保留搜索，再最小化应用', async ({ page }) => {
+		await page.goto('/');
+		await page.getByRole('button', { name: 'Logs', exact: true }).tap();
+		const search = page.getByRole('searchbox');
+		await search.fill('TEST_LOG_SAMPLE');
+		const row = page.locator('.log-row').first();
+		await row.locator('summary').tap();
+		await expect(row.locator('details[open]')).toBeVisible();
+		await page.goBack();
+		await expect(row.locator('details[open]')).toHaveCount(0);
+		await expect(search).toBeVisible();
+		await expect(search).toHaveValue('TEST_LOG_SAMPLE');
+		await page.goBack();
+		await expect(search).toBeHidden();
+	});
+});
