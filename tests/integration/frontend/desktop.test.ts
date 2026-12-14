@@ -359,3 +359,45 @@ it('损坏或暂不可读的工具栏存储不影响当前页面执行明确固�
 		get.mockRestore();
 	}
 });
+
+it('不同宽度的桌面各自保存时保留已经提交的另一分档，失效操作不会写盘', async () => {
+	localStorage.setItem(
+		layoutKey,
+		JSON.stringify({ wide: emptyProfile, medium: emptyProfile, compact: emptyProfile }),
+	);
+	const { desktop: wide } = openDesktop();
+	const { desktop: medium } = openDesktop();
+	await nextTick();
+	wide.addPage('wide');
+	await nextTick();
+	const savedWide = localStorage.getItem(layoutKey);
+	medium.setTiles('medium', 'home', [{ key: 'bad', x: 0, y: 6, w: 1, h: 1 }]);
+	await nextTick();
+	expect(localStorage.getItem(layoutKey)).toBe(savedWide);
+	medium.addPage('medium');
+	await nextTick();
+	const { desktop: reopened } = openDesktop();
+	expect(reopened.get('wide').pages).toEqual(wide.get('wide').pages);
+	expect(reopened.get('medium').pages).toEqual(medium.get('medium').pages);
+	expect(reopened.get('compact')).toEqual(emptyProfile);
+	expect(medium.get('wide')).toEqual(emptyProfile);
+});
+
+it('编辑期间存储变为无效时，自动排布不抹除原始数据，明确编辑可以恢复已知布局', async () => {
+	localStorage.setItem(
+		layoutKey,
+		JSON.stringify({ wide: emptyProfile, medium: emptyProfile, compact: emptyProfile }),
+	);
+	const { desktop } = openDesktop();
+	await nextTick();
+	const invalid = '{"medium":{"pages":"not a grid"}}';
+	localStorage.setItem(layoutKey, invalid);
+	desktop.ensure('compact', [{ key: 'new', w: 2, h: 1 }]);
+	await nextTick();
+	expect(localStorage.getItem(layoutKey)).toBe(invalid);
+	desktop.addPage('medium');
+	await nextTick();
+	const { desktop: reopened } = openDesktop();
+	expect(reopened.get('medium').pages).toHaveLength(2);
+	expect(reopened.get('compact').pages[0]?.tiles[0]?.key).toBe('new');
+});

@@ -71,6 +71,15 @@ function validatePages(pages: readonly DesktopPage[], columns: number): boolean 
 }
 
 /** 保存分档中的用户布局。插件暂时缺席时保留格位，视口变化不写入。 */
+function parseDesktopLayout(raw: string): DesktopLayout {
+	const layout = DesktopLayoutSchema.parse(JSON.parse(raw));
+	for (const profile of LayoutProfileSchema.options)
+		if (!validatePages(layout[profile].pages, LayoutProfiles[profile].columns))
+			throw new Error('DESKTOP_LAYOUT_INVALID');
+	return layout;
+}
+
+const desktopLayoutKey = 'nexus.desktop.pages';
 const dockPinsKey = 'nexus.desktop.pins';
 const DockPinsSchema = z.array(z.string());
 
@@ -85,18 +94,15 @@ export class DesktopApi {
 	constructor(log: Pick<LogApi, 'report'>) {
 		this.#report = (code: string, userVisible = false) =>
 			log.report({ source: 'desktop', code, level: 'warn', userVisible });
-		this.#saved = useStorage<DesktopLayout | null>('nexus.desktop.pages', null, undefined, {
+		this.#saved = useStorage<DesktopLayout | null>(desktopLayoutKey, null, undefined, {
+			flush: 'sync',
 			writeDefaults: false,
 			listenToStorageChanges: false,
 			deep: false,
 			serializer: {
 				read: (raw) => {
 					try {
-						const layout = DesktopLayoutSchema.parse(JSON.parse(raw));
-						for (const profile of LayoutProfileSchema.options)
-							if (!validatePages(layout[profile].pages, LayoutProfiles[profile].columns))
-								throw new Error('DESKTOP_LAYOUT_INVALID');
-						return layout;
+						return parseDesktopLayout(raw);
 					} catch (cause) {
 						this.#readFailed = true;
 						throw cause;
@@ -321,6 +327,18 @@ export class DesktopApi {
 	#set(profile: LayoutProfile, value: DesktopLayout[LayoutProfile], explicit = true): void {
 		this.#layout.value = { ...this.#layout.value, [profile]: value };
 		if (explicit) this.#readFailed = false;
-		if (!this.#readFailed) this.#saved.value = this.#layout.value;
+		if (this.#readFailed) return;
+
+		// A profile is an independent layout tree. Keep sibling profiles from the
+		// latest saved layout, without replacing this session's active view.
+		let saved = this.#layout.value;
+		try {
+			const raw = globalThis.localStorage?.getItem(desktopLayoutKey);
+			if (raw != null) saved = parseDesktopLayout(raw);
+		} catch {
+			// Only an explicit edit may replace a snapshot that cannot be read.
+			if (!explicit) return;
+		}
+		this.#saved.value = { ...saved, [profile]: value };
 	}
 }
