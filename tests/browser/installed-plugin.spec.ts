@@ -245,6 +245,7 @@ test('Chrome 应用标题栏颜色即时更新，重新打开后保留并支持�
 			(response) => response.url().endsWith(settingsBase) && response.request().method() === 'PATCH',
 		);
 		await resetButton.click();
+		await expect(color).toBeFocused();
 		await expect(meta).toHaveAttribute('content', '#343a40');
 		expect(SettingsSnapshotSchema.parse(await (await reset).json()).preferences.windowThemeColor).toBeNull();
 		await expect(color).toHaveValue('#343a40');

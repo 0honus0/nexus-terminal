@@ -53,6 +53,7 @@
 	const previewEnabled = computed(() => motionEnabled.value && !minimized && openModule.value === 'window');
 	const { play } = useUiMotion();
 	const trial = useTemplateRef<HTMLElement[]>('trial');
+	const colorInputs = useTemplateRef<HTMLInputElement[]>('colorInput');
 	const titlebarControls = [
 		{ field: 'windowTitlebarSize', label: 'desktop.windowTitlebarLabel', icon: Monitor },
 		{ field: 'dialogTitlebarSize', label: 'desktop.dialogTitlebarLabel', icon: PanelTop },
@@ -115,6 +116,11 @@
 		if (previewEnabled.value && animationSpeed !== state.value.animationSpeed)
 			preferences.update({ animationSpeed });
 		previewSpeed.value = undefined;
+	}
+
+	function resetWindowColor(): void {
+		colorInputs.value?.[0]?.focus({ preventScroll: true });
+		preferences.update({ windowThemeColor: null });
 	}
 
 	function selectWallpaper(value: string | undefined): void {
@@ -250,6 +256,7 @@
 										{{ windowColor.toUpperCase() }}
 										<input
 											:id="id + '-color'"
+											ref="colorInput"
 											type="color"
 											:value="windowColor"
 											:aria-label="t('desktop.windowThemeColor')"
@@ -265,7 +272,7 @@
 										appearance="ghost"
 										icon-only
 										:aria-label="t('desktop.resetWindowThemeColor')"
-										@click="preferences.update({ windowThemeColor: null })"
+										@click="resetWindowColor"
 									>
 										<RotateCcw :size="14" aria-hidden="true" />
 									</UiButton>
