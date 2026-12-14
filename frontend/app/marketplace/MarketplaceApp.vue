@@ -56,6 +56,7 @@
 		UiSection,
 		UiToolbar,
 		UiSwitch,
+		vToastBoundary,
 	} from '../../ui/ui-components-api.js';
 	import { useUiMotion } from '../../ui/ui-motion-api.js';
 
@@ -1013,7 +1014,7 @@
 
 <template>
 	<div ref="root" class="marketplace-app">
-		<UiToolbar class="marketplace-toolbar" @keydown.esc="handleSearchEscape">
+		<UiToolbar v-toast-boundary class="marketplace-toolbar" @keydown.esc="handleSearchEscape">
 			<div class="marketplace-nav" role="group" @keydown="navigate" :aria-label="t('market')">
 				<button
 					type="button"

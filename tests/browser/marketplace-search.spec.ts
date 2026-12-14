@@ -105,3 +105,35 @@ test('市场卡片跟随主题圆角，切回内置主题恢复默认值', async
 		);
 	}
 });
+
+test('操作通知仍显示时可直接切换市场页面和搜索', async ({ page, host: _host }) => {
+	const repository = {
+		id: '123e4567-e89b-42d3-a456-426614174002',
+		label: 'Fixture',
+		url: 'https://example.com/catalog.json',
+		official: false,
+	};
+	await page.route('**/api/plugins/*/repositories', (route) =>
+		route.request().method() === 'POST'
+			? route.fulfill({ status: 201, json: repository })
+			: route.fulfill({ json: { items: [] } }),
+	);
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.setViewportSize({ width: 320, height: 568 });
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Plugin Marketplace', exact: true }).click();
+	const market = page.getByRole('region', { name: 'Plugin Marketplace' });
+	await market.getByRole('button', { name: 'Manage installed plugins' }).click();
+	await market.getByRole('textbox', { name: 'Repository catalog URL' }).fill(repository.url);
+	await market.getByRole('button', { name: 'Add repository' }).click();
+	const notice = page.locator('[data-ui="toast"]').filter({ hasText: 'Repository updated.' });
+	await expect(notice).toBeVisible();
+
+	const discover = market.getByRole('button', { name: 'Discover', exact: true });
+	await discover.click();
+	await expect(discover).toHaveAttribute('aria-pressed', 'true');
+	await page.setViewportSize({ width: 390, height: 844 });
+	await market.getByRole('button', { name: 'Search', exact: true }).click();
+	await expect(market.getByRole('searchbox')).toBeFocused();
+	expect(await notice.isVisible()).toBe(true);
+});

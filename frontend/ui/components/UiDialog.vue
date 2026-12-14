@@ -2,6 +2,7 @@
 	import type { UiDialogProps } from '../ui-component-types.js';
 	import { computed, getCurrentInstance, nextTick, shallowRef, watch, type VNodeChild } from 'vue';
 	import { dismissTransientOverlay, useOverlayTarget } from '../ui-overlay.js';
+	import { vToastBoundary } from '../ui-toast-boundary.js';
 	import { useDismissLayer } from '../ui-dismiss-layer-api.js';
 	import { useDialogGeometry } from '../ui-dialog-geometry.js';
 	import {
@@ -148,6 +149,7 @@
 						<div class="ui-dialog__surface" data-ui-part="dialog-surface">
 							<UiScrollArea as-child :gutter="props.gutter" overflow="hidden"
 								><header
+									v-toast-boundary
 									class="ui-dialog__header"
 									data-ui-part="dialog-header"
 									:data-ui-selection="geometry.enabled.value && props.draggable ? 'none' : undefined"

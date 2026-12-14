@@ -12,6 +12,8 @@ export { uiResizeEdges } from './ui-resize.js';
 
 export { vSelectableAction } from './ui-selection.js';
 
+export { vToastBoundary } from './ui-toast-boundary.js';
+
 export { default as UiActionCard } from './components/UiActionCard.vue';
 
 export { default as UiContextMenu } from './components/UiContextMenu.vue';

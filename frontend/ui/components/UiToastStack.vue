@@ -14,6 +14,7 @@
 	import UiButton from './UiButton.vue';
 	import type { UiToastStackProps } from '../ui-component-types.js';
 	import { useUiMotion } from '../ui-motion-api.js';
+	import { useToastClearance } from '../ui-toast-boundary.js';
 	import { useOverlayTarget } from '../ui-overlay.js';
 	import { LayoutProfiles, useVisibleViewport } from '../../shell/layout/layout-api.js';
 
@@ -27,6 +28,7 @@
 	const message = ref<HTMLElement>();
 	const fullscreenTarget = useOverlayTarget();
 	const { viewportTop, viewportBottom } = useVisibleViewport();
+	const clearance = useToastClearance(card, compact, viewportTop, viewportBottom);
 	const truncated = ref(false);
 	const icons = { info: Info, success: CircleCheck, warning: CircleAlert, error: CircleAlert };
 	const activeIndex = computed(() => props.items.findIndex((item) => item.id === activeId.value));
@@ -362,9 +364,10 @@
 			<ToastViewport
 				v-bind="$attrs"
 				class="ui-toast-stack"
-				:style="{ '--_toast-top': viewportTop + 'px', '--_toast-bottom': viewportBottom + 'px' }"
+				:style="{ '--_toast-top': viewportTop + 'px', '--_toast-shift': clearance + 'px' }"
 				data-ui="toast-stack"
 				:data-compact="compact || undefined"
+				:data-shifted="clearance > 0 || undefined"
 				:data-count="Math.min(items.length, 3)"
 				:label="label"
 				@wheel="wheel"
@@ -580,6 +583,11 @@
 		max-width: 440px;
 		margin-inline: auto;
 		transform: none;
+	}
+	.ui-toast-stack[data-compact][data-shifted] {
+		translate: 0 var(--_toast-shift);
+		--toast-enter-y: 0px;
+		--toast-leave-y: 0px;
 	}
 	.ui-toast-stack[data-compact] .ui-toast {
 		grid-template-columns: 26px minmax(0, 1fr) auto;
