@@ -1151,3 +1151,70 @@ test('插件市场安装、并发升级、停用、启用和卸载浏览器插�
 	await confirmUninstall.click();
 	await expect(manageSupport).toHaveCount(0);
 });
+
+test('键盘调整动画速度或拖回原值后释放预览，接受别页写入和失败回读', async ({ page }) => {
+	const directory = await mkdtemp(join(tmpdir(), 'nexus-settings-speed-'));
+	const app = new GoHost(join(directory, 'data'));
+	const other = await page.context().newPage();
+	let server: Awaited<ReturnType<typeof preview>> | undefined;
+	try {
+		server = await serveFrontend(app);
+		const origin = frontendOrigin(server);
+		await page.goto(origin);
+		await page.getByRole('textbox', { name: 'Username' }).fill('owner');
+		await page.getByLabel('Password', { exact: true }).fill('settings-speed-fixture');
+		await page.getByRole('button', { name: 'Create account', exact: true }).click();
+		await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
+		await other.goto(origin);
+		for (const tab of [page, other]) {
+			await tab.emulateMedia({ reducedMotion: 'no-preference' });
+			await tab.getByRole('button', { name: 'Settings', exact: true }).click();
+			await tab.getByRole('button', { name: 'Windows & controls', exact: true }).click();
+		}
+		const speed = page.getByRole('slider', { name: 'Animation speed' });
+		const peer = other.getByRole('slider', { name: 'Animation speed' });
+		await speed.press('ArrowRight');
+		await expect(peer).toHaveAttribute('aria-valuenow', '1.3');
+		await peer.press('Home');
+		await expect(speed).toHaveAttribute('aria-valuenow', '0.5');
+		await expect(page.locator('html')).toHaveCSS('--ui-motion-speed', '0.5');
+
+		// 拖动中只预览；回到起点松手时滑块可能不会派发提交事件。
+		await speed.hover();
+		const thumb = (await speed.boundingBox())!;
+		const x = thumb.x + thumb.width / 2;
+		const y = thumb.y + thumb.height / 2;
+		await page.mouse.down();
+		try {
+			await page.mouse.move(x + 1, y);
+			await page.mouse.move(x + 48, y);
+			await expect(speed).not.toHaveAttribute('aria-valuenow', '0.5');
+			await expect(peer).toHaveAttribute('aria-valuenow', '0.5');
+			await page.mouse.move(x - thumb.width, y);
+			await expect(speed).toHaveAttribute('aria-valuenow', '0.5');
+		} finally {
+			await page.mouse.up();
+		}
+		await peer.press('ArrowRight');
+		await expect(speed).toHaveAttribute('aria-valuenow', '0.6');
+
+		// 拒绝下一笔修改，回读仍走实际宿主；不能让短暂预览压住已确认值。
+		const checked = page.waitForResponse(
+			(response) => response.url().endsWith(settingsBase) && response.request().method() === 'GET',
+		);
+		await page.route('**' + settingsBase, (route) =>
+			route.request().method() === 'PATCH' ? route.fulfill({ status: 503 }) : route.continue(),
+		);
+		await speed.press('End');
+		expect(SettingsSnapshotSchema.parse(await (await checked).json()).preferences.animationSpeed).toBe(0.6);
+		await expect(speed).toHaveAttribute('aria-valuenow', '0.6');
+		await expect(page.locator('html')).toHaveCSS('--ui-motion-speed', '0.6');
+	} finally {
+		await Promise.all([page.close(), other.close()]);
+		try {
+			await Promise.all([server?.close(), app.close()]);
+		} finally {
+			await rm(directory, { recursive: true, force: true });
+		}
+	}
+});

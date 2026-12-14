@@ -109,7 +109,10 @@
 	}
 
 	function previewAnimationSpeed(value: number): void {
-		if (previewEnabled.value) previewSpeed.value = value;
+		if (!previewEnabled.value) return;
+		// 键盘操作先提交再通知值变化；拖回起点时也可能没有提交事件。
+		// 已等于当前偏好的值不是预览，不能继续遮住后续订阅更新或失败回退。
+		previewSpeed.value = value === state.value.animationSpeed ? undefined : value;
 	}
 
 	function saveAnimationSpeed(animationSpeed: number): void {
