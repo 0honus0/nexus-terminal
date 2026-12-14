@@ -440,3 +440,84 @@ describe('Unconfirmed sign-out receipt', () => {
 		}
 	});
 });
+
+describe('Unconfirmed initial account receipt', () => {
+	const setup = { ...signedOut, initialized: false };
+	const username = '  fixture-é界  ';
+	const initialized = { ...signedIn, account: { ...account, username } };
+
+	it('uses a fresh current-browser session matching the submitted username exactly', async () => {
+		const { auth, signal } = fixture();
+		const fetch = vi
+			.fn<typeof globalThis.fetch>()
+			.mockResolvedValueOnce(Response.json(setup))
+			.mockRejectedValueOnce(new TypeError('receipt interrupted'))
+			.mockResolvedValueOnce(Response.json(initialized));
+		vi.stubGlobal('fetch', fetch);
+		try {
+			await auth.refresh();
+			await expect(auth.signIn({ username, password: 'fixture' }, signal.signal)).resolves.toBeUndefined();
+			expect(auth.state.value).toEqual(initialized);
+			expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+				'/api/auth/state',
+				'/api/auth/initialize',
+				'/api/auth/state',
+			]);
+		} finally {
+			signal.abort();
+		}
+	});
+
+	it.each([
+		['only global initialization changed', signedOut],
+		['the confirmed name differs', { ...initialized, account: { ...account, username: username.trim() } }],
+		['the state is not initialized', { ...initialized, initialized: false }],
+	] as const)('does not infer initial sign-in if %s', async (_name, result) => {
+		const { auth, signal } = fixture();
+		const fetch = vi
+			.fn<typeof globalThis.fetch>()
+			.mockResolvedValueOnce(Response.json(setup))
+			.mockRejectedValueOnce(new TypeError('receipt interrupted'))
+			.mockResolvedValueOnce(Response.json(result));
+		vi.stubGlobal('fetch', fetch);
+		try {
+			await auth.refresh();
+			await expect(auth.signIn({ username, password: 'fixture' }, signal.signal)).rejects.toMatchObject({
+				code: 'AUTH_LOGIN_UNCONFIRMED',
+			});
+			expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+				'/api/auth/state',
+				'/api/auth/initialize',
+				'/api/auth/state',
+			]);
+		} finally {
+			signal.abort();
+		}
+	});
+
+	it('does not mask a definitive already-initialized rejection', async () => {
+		const { auth, signal } = fixture();
+		const fetch = vi
+			.fn<typeof globalThis.fetch>()
+			.mockResolvedValueOnce(Response.json(setup))
+			.mockResolvedValueOnce(
+				Response.json({ type: 'about:blank', status: 409, code: 'AUTH_ALREADY_INITIALIZED' }, { status: 409 }),
+			)
+			.mockResolvedValueOnce(Response.json(signedOut));
+		vi.stubGlobal('fetch', fetch);
+		try {
+			await auth.refresh();
+			await expect(auth.signIn({ username, password: 'fixture' }, signal.signal)).rejects.toMatchObject({
+				code: 'AUTH_ALREADY_INITIALIZED',
+			});
+			expect(auth.state.value).toEqual(signedOut);
+			expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+				'/api/auth/state',
+				'/api/auth/initialize',
+				'/api/auth/state',
+			]);
+		} finally {
+			signal.abort();
+		}
+	});
+});

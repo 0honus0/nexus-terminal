@@ -141,16 +141,24 @@ export class AuthApi {
 			// 网络中断时会话可能已写入，核对状态仍由宿主完成。
 			if (lifetime.aborted) throw cause;
 			if (cause instanceof CodedError && cause.code !== 'AUTH_ALREADY_INITIALIZED') throw cause;
-			if (path === authLoginPath && 'username' in input) {
-				// A dropped login receipt is not a reason to replay credentials.
-				// Only a successful fresh read of the requested account can confirm it.
+			const initializing = path === authInitializePath;
+			if ((path === authLoginPath || (initializing && !(cause instanceof CodedError))) && 'username' in input) {
+				// Login and initial setup both establish this browser's session.
+				// Only an authoritative read of the submitted account confirms a lost receipt.
 				try {
 					await this.refresh(lifetime);
 				} catch {
 					lifetime.throwIfAborted();
 					throw new CodedError('AUTH_LOGIN_UNCONFIRMED', { cause });
 				}
-				if (this.#state.value?.account?.username === input.username) return;
+				lifetime.throwIfAborted();
+				const session = this.#state.value;
+				if (
+					(!initializing || session?.initialized) &&
+					session?.account &&
+					session.account.username === input.username
+				)
+					return;
 				throw new CodedError('AUTH_LOGIN_UNCONFIRMED', { cause });
 			}
 			const reconciled = await this.refresh(lifetime).then(
