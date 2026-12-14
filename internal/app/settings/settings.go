@@ -137,12 +137,12 @@ func (s *Service) read(ctx context.Context) (snapshot, error) {
 	if err != nil {
 		return snapshot{}, err
 	}
-	current.Preferences, err = Parse(raw)
+	current.Preferences, err = parse(raw)
 	return current, err
 }
 
-// Parse checks a complete stored value. Partial updates are HTTP-only.
-func Parse(raw []byte) (map[string]any, error) {
+// parse checks a complete stored value. Partial updates are HTTP-only.
+func parse(raw []byte) (map[string]any, error) {
 	var values map[string]any
 	if json.Unmarshal(raw, &values) != nil || !validSettings(values, false) {
 		return nil, errInvalid

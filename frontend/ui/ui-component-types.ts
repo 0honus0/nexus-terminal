@@ -226,6 +226,8 @@ export interface UiListItemProps {
 
 /** 通用滚动区：默认使用原生视口与按轴浮现的滑块，data-ui-scroll-viewport 标识真实视口，data-ui-scroll-content 标识内容层。 */
 export interface UiScrollAreaProps {
+	/** 使用浮动滚动条时，将该类应用到实际内容层，避免调用方依赖视口结构。 */
+	contentClass?: string;
 	/** 将样式和属性交给唯一子元素，保留现有 DOM、语义与事件，不增加包装层。 */
 	asChild?: boolean;
 	/** 原生占位偏好，仅适用于保留原滚动节点的 asChild，浮动滚动条始终不占位。 */

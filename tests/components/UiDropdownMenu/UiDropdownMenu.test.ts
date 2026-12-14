@@ -1,5 +1,7 @@
 import { expect, it } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
+import { h } from 'vue';
+import UiButton from '../../../frontend/ui/components/UiButton.vue';
 import UiDropdownMenu from '../../../frontend/ui/components/UiDropdownMenu.vue';
 
 it.each(['disabled', 'empty'] as const)(
@@ -8,7 +10,7 @@ it.each(['disabled', 'empty'] as const)(
 		const items = [{ id: 'one', label: 'One' }];
 		const wrapper = mount(UiDropdownMenu, {
 			props: { items },
-			slots: { default: '<button type="button">Menu</button>' },
+			slots: { default: () => h(UiButton, {}, () => 'Menu') },
 			attachTo: document.body,
 		});
 		try {

@@ -7,7 +7,7 @@ import { AppLifecycle, type PluginLifecycleApi } from '../../../frontend/shell/s
 import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
 import { PluginDependencies } from '../../../frontend/plugin/runtime/plugin-dependencies.js';
 import type { StateClient } from '../../../frontend/platform/state/state-api.js';
-import { PluginStateClient } from '../../../frontend/platform/state/state-plugin-client-api.js';
+import { PluginStateClient } from '../../../frontend/plugin/runtime/plugin-state-client-api.js';
 import type { LogInput } from '../../../frontend/platform/log/log-api.js';
 import { PluginViewScope } from '../../../frontend/plugin/runtime/plugin-view-api.js';
 import {
@@ -45,11 +45,13 @@ function setup(
 ) {
 	const events: LogInput[] = [];
 	const log = {
-		bind: () => ({
-			report() {},
+		registerOwnedMessages: () => () => {},
 
-			registerMessages: () => () => {},
-		}),
+		releaseOwner() {},
+
+		reportOwned(_owner: AbortSignal, event: LogInput) {
+			events.push(event);
+		},
 
 		report: (event: LogInput) => {
 			events.push(event);
@@ -666,7 +668,7 @@ test('宿主状态主题在同一插件内复用订阅，并随视图和连接�
 		},
 	} satisfies Pick<StateClient, 'subscribe'>;
 	const current = shallowRef<Pick<StateClient, 'subscribe'> | undefined>(client);
-	const state = new PluginStateClient('@test/consumer', scopes, () => current.value, { report() {} });
+	const state = new PluginStateClient('@test/consumer', scopes.signal, () => current.value, { report() {} });
 	const observed: number[] = [];
 	const view = new AbortController();
 	state.subscribe('items', z.number(), { updated: (value) => observed.push(value) }, view.signal);
@@ -725,7 +727,7 @@ test('首个状态订阅视图卸载后，其他视图继续接收共享主题',
 		},
 	} satisfies Pick<StateClient, 'subscribe'>;
 	const current = shallowRef<Pick<StateClient, 'subscribe'> | undefined>(client);
-	const state = new PluginStateClient('@test/consumer', plugin, () => current.value, { report() {} });
+	const state = new PluginStateClient('@test/consumer', plugin.signal, () => current.value, { report() {} });
 	const observed: number[] = [];
 	tile.run(() => state.subscribe('items', z.number(), { updated() {} }, tileLifetime.signal));
 	window.run(() =>
@@ -846,7 +848,7 @@ test('状态共享订阅切换后拒绝旧客户端的迟到通知', async (t) =
 		}) satisfies Pick<StateClient, 'subscribe'>;
 
 	const current = shallowRef<Pick<StateClient, 'subscribe'>>(fixtureClient());
-	const state = new PluginStateClient('@test/consumer', plugin, () => current.value, { report() {} });
+	const state = new PluginStateClient('@test/consumer', plugin.signal, () => current.value, { report() {} });
 	const observed: number[] = [];
 	state.subscribe('items', z.number(), { updated: (value) => observed.push(value) });
 	callbacks[0]!(1);
@@ -880,7 +882,7 @@ test('切换状态客户端时最后一个订阅者取消，只登记后续仍�
 		},
 	} satisfies Pick<StateClient, 'subscribe'>;
 	const current = shallowRef<Pick<StateClient, 'subscribe'>>(previous);
-	const state = new PluginStateClient('@test/consumer', plugin, () => current.value, { report() {} });
+	const state = new PluginStateClient('@test/consumer', plugin.signal, () => current.value, { report() {} });
 	const view = new AbortController();
 	state.subscribe(
 		'items',
@@ -919,7 +921,7 @@ test('一个观察者撤销同主题的其他订阅时，不再投递本次更�
 			return () => {};
 		},
 	} satisfies Pick<StateClient, 'subscribe'>;
-	const state = new PluginStateClient('@test/shared', scope, () => client, { report() {} });
+	const state = new PluginStateClient('@test/shared', scope.signal, () => client, { report() {} });
 	const observed: number[] = [];
 	const stale: number[] = [];
 	state.subscribe('items', z.number(), {
@@ -952,7 +954,7 @@ test('首次共享状态订阅失败后不遗留监听作用域', async (t) => {
 		}) satisfies Pick<StateClient, 'subscribe'>;
 
 	const current = shallowRef<Pick<StateClient, 'subscribe'>>(makeClient());
-	const state = new PluginStateClient('@test/consumer', plugin, () => current.value, { report() {} });
+	const state = new PluginStateClient('@test/consumer', plugin.signal, () => current.value, { report() {} });
 	assert.throws(() => state.subscribe('items', z.number(), { updated() {} }), /fixture subscribe failure/u);
 	const release = state.subscribe('items', z.number(), { updated() {} });
 	current.value = makeClient();
@@ -960,4 +962,129 @@ test('首次共享状态订阅失败后不遗留监听作用域', async (t) => {
 	assert.equal(calls, 3);
 	release();
 	assert.equal(releases, 2);
+});
+
+test('后台任务独立于视图，失败按原插件来源通知，停用后不再调用旧监听器', async (t) => {
+	const { runtime, events } = setup();
+	t.after(() => runtime.close());
+	const id = '@test/jobs';
+	await runtime.sync([
+		fixture(id, {
+			activate(context) {
+				context.contribute({ applications: [{ id: 'view', label: 'View', component }] });
+			},
+		}),
+	]);
+	const entry = runtime.contributions.value.find((item) => item.kind === 'applications');
+	assert.ok(entry && entry.kind === 'applications');
+	const { tasks, http, ws } = entry.context.app;
+	const view = new PluginViewScope(entry, { report() {} }, () => {});
+	const started = gate<AbortSignal>();
+	const done = gate();
+	const settled = gate();
+	let deliveries = 0;
+	tasks.on('started', () => {
+		throw new Error('listener failed');
+	});
+	tasks.on('settled', () => {
+		deliveries++;
+		settled.resolve();
+	});
+	tasks.background('job', async (signal) => {
+		started.resolve(signal);
+		await done.promise;
+		throw new Error('failed');
+	});
+	const active = await started.promise;
+	await view.requestClose();
+	assert.equal(active.aborted, false);
+	done.resolve();
+	await settled.promise;
+	assert.ok(events.some((event) => event.code === 'PLUGIN_TASK_LISTENER_FAILED' && !event.userVisible));
+	assert.deepEqual(
+		events.filter((event) => event.userVisible),
+		[{ source: id, pluginId: id, level: 'error', code: 'PLUGIN_BACKGROUND_TASK_FAILED', userVisible: true }],
+	);
+	const again = gate<AbortSignal>();
+	tasks.background('waiting', async (signal) => {
+		again.resolve(signal);
+		await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
+	});
+	const running = await again.promise;
+	await runtime.sync([]);
+	assert.equal(running.aborted, true);
+	assert.equal(deliveries, 1);
+	assert.throws(() => tasks.on('started', () => {}), { code: 'PLUGIN_CONTEXT_EXPIRED' });
+	assert.throws(() => http.url('path'), { code: 'PLUGIN_CONTEXT_EXPIRED' });
+	assert.throws(() => ws.url('path'), { code: 'PLUGIN_CONTEXT_EXPIRED' });
+});
+
+test('运行时的恢复回调在视图取消和插件停用后不再派发', async (t) => {
+	const calls: string[] = [];
+	const queued: (() => void | Promise<void>)[] = [];
+	const { runtime } = setup({
+		state: ref({ foreground: true, online: true }),
+
+		onResume(listener) {
+			queued.push(listener);
+			return () => {};
+		},
+	});
+	t.after(() => runtime.close());
+	const view = new AbortController();
+	await runtime.sync([
+		fixture('@test/resume', {
+			activate(context) {
+				context.app.lifecycle.onResume(() => {
+					calls.push('view');
+				}, view.signal);
+				context.app.lifecycle.onResume(() => {
+					calls.push('plugin');
+				});
+			},
+		}),
+	]);
+	view.abort();
+	await Promise.all(queued.map((callback) => callback()));
+	await runtime.sync([]);
+	await Promise.all(queued.map((callback) => callback()));
+	assert.deepEqual(calls, ['plugin']);
+});
+
+test('切换客户端时单个状态主题登记失败不妨碍后续会话恢复', async (t) => {
+	const plugin = new PluginScope(() => {});
+	t.after(() => plugin.close());
+	const log: string[] = [];
+	const current = shallowRef<Pick<StateClient, 'subscribe'> | undefined>();
+	const state = new PluginStateClient('@test/replacement', plugin.signal, () => current.value, {
+		report(event) {
+			log.push(event.code);
+		},
+	});
+	const values: (string | number)[] = [];
+	state.subscribe('items', z.number(), {
+		updated(value) {
+			values.push(value);
+		},
+
+		unconfirmed(reason) {
+			values.push(reason);
+		},
+	});
+	current.value = {
+		subscribe() {
+			throw new Error('replacement failed');
+		},
+	};
+	await nextTick();
+	assert.equal(values.at(-1), 'unavailable');
+	assert.deepEqual(log, ['PLUGIN_STATE_SUBSCRIBE_FAILED']);
+	current.value = {
+		subscribe(_topic, schema, observer) {
+			observer.updated(schema.parse(8));
+			return () => {};
+		},
+	};
+	await nextTick();
+	assert.equal(values.at(-1), 8);
 });

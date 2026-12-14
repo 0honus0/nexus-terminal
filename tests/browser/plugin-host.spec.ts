@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Locator, Page } from '@playwright/test';
 import { version as hostVersion } from '../../package.json' with { type: 'json' };
-import { LayoutProfileSchema } from '../../frontend/shell/layout/layout-api.js';
+import { LayoutProfileSchema } from '../../frontend/platform/viewport/viewport-api.js';
 import { marketplaceFrontendBase } from '../../frontend/app/marketplace/marketplace-http-types.js';
 import type { MarketplaceInstallPlan } from '../../frontend/app/marketplace/marketplace-install-types.js';
 import {
@@ -508,7 +508,7 @@ test('账号密码登录在桌面就绪时应用账号外观和语言', async ({
 });
 
 async function dragDialog(page: Page, dialog: Locator, dx: number, dy: number) {
-	const header = dialog.locator('.ui-dialog__header');
+	const header = dialog.locator('[data-ui-part="dialog-header"]');
 	await expect(header).toHaveCSS('cursor', 'grab');
 	await dragFrom(page, header, dx, dy);
 }
@@ -1940,7 +1940,7 @@ test('弹窗标题栏高度独立保存并在宽屏和手机布局生效', async
 	const dialogSize = settings.getByRole('combobox', { name: 'Dialog title bar height' });
 	const changePassword = settings.getByRole('button', { name: 'Change password', exact: true });
 	const dialog = page.getByRole('dialog', { name: 'Change password', exact: true });
-	const dialogBar = dialog.locator('.ui-dialog__header');
+	const dialogBar = dialog.locator('[data-ui-part="dialog-header"]');
 	for (const [size, height] of [
 		['Compact', '52px'],
 		['Comfortable', '76px'],
@@ -2022,7 +2022,7 @@ test('恢复归档桌面的分页、跨页移动和内置窗口布局', async ({
 	const window = settingsWindow(page);
 	await desktop.getByRole('button', { name: 'Settings', exact: true }).click();
 	await expect(window.locator('[data-theme-option]')).toHaveCount(3);
-	await expect(window.locator('.app-page-heading p, .ui-section__heading p')).toHaveCount(0);
+	await expect(window.locator('.app-page-heading p, [data-ui-part="section-heading"] p')).toHaveCount(0);
 	await window.getByRole('button', { name: 'Windows & controls', exact: true }).click();
 	const slider = window.getByRole('slider', { name: 'Animation speed' });
 	await slider.press('ArrowRight');
@@ -2050,7 +2050,7 @@ test('恢复归档桌面的分页、跨页移动和内置窗口布局', async ({
 		)
 		.toBe(true);
 	await expect(backup.locator('.nexus-backup').getByRole('heading', { name: 'Backup and Restore' })).toHaveCount(0);
-	await expect(backup.locator('.ui-section__heading p, .ui-field p')).toHaveCount(0);
+	await expect(backup.locator('[data-ui-part="section-heading"] p, [data-ui="field"] p')).toHaveCount(0);
 	await expect(desktop.locator('.backup-tile__caption')).toHaveCount(0);
 	await expect(backup.getByLabel('Choose a backup file')).toHaveAttribute('accept', '.json');
 	await backup.getByRole('button', { name: 'Close application' }).click();
@@ -3424,7 +3424,7 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 	const viewport = page.viewportSize()!;
 	await page.setViewportSize({ width: 320, height: 360 });
 	const dependencyBody = dependencies.locator(
-		'.ui-dialog__body > [data-ui-scroll-viewport], .ui-dialog__body[data-scrollbar="hidden"]',
+		'[data-ui-part="dialog-body"] [data-ui-scroll-viewport], [data-ui-part="dialog-body"][data-scrollbar="hidden"]',
 	);
 	await expect.poll(() => dependencyBody.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
 	await expect
@@ -4613,10 +4613,12 @@ for (const later of [false, true]) {
 
 		const layout = () =>
 			dialog.evaluate((element) =>
-				[element, ...element.querySelectorAll('.install-stages, .ui-dialog__footer')].map((part) => {
-					const { x, y, width, height } = part.getBoundingClientRect();
-					return { x, y, width, height };
-				}),
+				[element, ...element.querySelectorAll('.install-stages, [data-ui-part="dialog-footer"]')].map(
+					(part) => {
+						const { x, y, width, height } = part.getBoundingClientRect();
+						return { x, y, width, height };
+					},
+				),
 			);
 
 		let initialLayout: Awaited<ReturnType<typeof layout>>;

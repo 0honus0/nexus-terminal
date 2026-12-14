@@ -1,42 +1,17 @@
 import { v4 as randomUUID } from 'uuid';
 import { readonly, shallowReactive, shallowReadonly, shallowRef } from 'vue';
-import { z } from 'zod';
 import type { DeepReadonly, Ref } from 'vue';
-import type { PluginScopeApi } from '../../plugin/runtime/plugin-api.js';
-import { PluginLogInputSchema, scopePluginLogInput, type PluginLogApi } from './log-plugin-api.js';
 import { reportLog, type LogFields, type LogWriterApi } from './log-record.js';
 
 export { LogWriter } from './log-writer.js';
 
 export { default as LogNotices } from './LogNotices.vue';
 
-const LogRetrySchema = z.strictObject({
-	signal: z.instanceof(AbortSignal),
-	run: z.custom<() => void | Promise<void>>((value) => typeof value === 'function'),
-});
+export type LogMessages = Readonly<Record<string, Readonly<Record<string, string>>>>;
 
-type LogRetry = z.infer<typeof LogRetrySchema>;
-
-export const PluginBrowserLogInputSchema = PluginLogInputSchema.extend({
-	userVisible: z.boolean().optional(),
-	/** 仅用于可见的读取失败提示。失败时抛出异常，宿主会重新给出重试入口。 */
-	retry: LogRetrySchema.optional(),
-});
-
-export type PluginBrowserLogInput = z.infer<typeof PluginBrowserLogInputSchema>;
-
-const PluginLogMessagesSchema = z.record(
-	z.string().min(1),
-	z.record(PluginLogInputSchema.shape.code, z.string().min(1)),
-);
-
-export type PluginLogMessages = Readonly<Record<string, Readonly<Record<string, string>>>>;
-
-export interface PluginBrowserLogApi extends PluginLogApi {
-	report(event: PluginBrowserLogInput): void;
-
-	/** 按语言和提示码登记资源，随当前插件实例释放。 */
-	registerMessages(messages: PluginLogMessages): () => void;
+interface LogRetry {
+	readonly signal: AbortSignal;
+	run(): void | Promise<void>;
 }
 
 /** 浏览器宿主提交的本地日志事件。 */
@@ -46,12 +21,14 @@ export interface LogInput extends LogFields {
 
 /** 浏览器日志历史中的记录，由本端生成 ID 和毫秒时间。 */
 export interface LogRecord extends LogFields {
+	/** 本体字典可解释此事件。来源名称和关联插件 ID 只用于展示与筛选。 */
+	readonly useHostMessages: boolean;
 	id: string;
 	time: number;
 }
 
 interface LogNotice extends LogRecord {
-	readonly owner?: symbol;
+	readonly owner?: AbortSignal;
 	readonly retry?: LogRetry & { release(): void };
 }
 
@@ -68,30 +45,26 @@ export class LogApi {
 	readonly #writer: LogWriterApi;
 	readonly #history = new LogHistory();
 	readonly #notices = shallowRef<readonly Readonly<LogNotice>[]>([]);
-	readonly #messages = shallowReactive(new Map<symbol, PluginLogMessages>());
+	readonly #messages = shallowReactive(new Map<AbortSignal, LogMessages>());
 	readonly notices = shallowReadonly(this.#notices);
 
 	constructor(writer: LogWriterApi) {
 		this.#writer = writer;
 	}
 
-	bind(pluginId: string, scope: PluginScopeApi): PluginBrowserLogApi {
-		return new PluginBrowserLog(this, pluginId, scope);
-	}
-
-	registerOwnedMessages(owner: symbol, messages: PluginLogMessages): () => void {
+	registerOwnedMessages(owner: AbortSignal, messages: LogMessages): () => void {
 		this.#messages.set(owner, messages);
 		return () => {
 			if (this.#messages.get(owner) === messages) this.#messages.delete(owner);
 		};
 	}
 
-	releaseOwner(owner: symbol): void {
+	releaseOwner(owner: AbortSignal): void {
 		this.#setNotices(this.#notices.value.filter((notice) => notice.owner !== owner));
 		this.#messages.delete(owner);
 	}
 
-	reportOwned(owner: symbol, event: LogInput, retry?: LogRetry): void {
+	reportOwned(owner: AbortSignal, event: LogInput, retry?: LogRetry): void {
 		this.#report(event, owner, retry);
 	}
 
@@ -137,12 +110,14 @@ export class LogApi {
 		this.#notices.value = next;
 	}
 
-	#report(event: LogInput, owner?: symbol, retry?: LogRetry): void {
+	#report(event: LogInput, owner?: AbortSignal, retry?: LogRetry): void {
 		reportLog(event, randomUUID, (record) => {
 			// 先保存历史，输出过滤或异常时依然能在日志管理应用里查看。
-			this.#history.append(record);
-			if (event.userVisible && !retry?.signal.aborted) {
-				let notice: LogNotice = owner ? { ...record, owner } : record;
+			const entry = Object.freeze({ ...record, useHostMessages: owner === undefined });
+			this.#history.append(entry);
+			// 更新历史时，同步观察者可能已经撤销来源。
+			if (event.userVisible && !owner?.aborted && !retry?.signal.aborted) {
+				let notice: LogNotice = owner ? { ...entry, owner } : entry;
 				if (retry) {
 					const { signal, run } = retry;
 
@@ -165,41 +140,6 @@ export class LogApi {
 			this.#writer.write(level, fields);
 		});
 	}
-}
-
-/** 插件日志由运行实例持有；卸载只释放该实例的通知和文案。 */
-class PluginBrowserLog implements PluginBrowserLogApi {
-	readonly #log: LogApi;
-	readonly #pluginId: string;
-	readonly #signal: AbortSignal;
-	readonly #owner: symbol;
-
-	constructor(log: LogApi, pluginId: string, scope: PluginScopeApi) {
-		this.#log = log;
-		this.#pluginId = pluginId;
-		this.#signal = scope.signal;
-		this.#owner = Symbol(pluginId);
-		scope.onDispose(() => log.releaseOwner(this.#owner));
-		Object.freeze(this);
-	}
-
-	readonly report = (event: PluginBrowserLogInput): void => {
-		const input = scopePluginLogInput(event, PluginBrowserLogInputSchema, this.#pluginId, this.#signal);
-		if (!input) return;
-		const { retry, ...fields } = input;
-		this.#log.reportOwned(
-			this.#owner,
-			fields,
-			retry && { run: retry.run, signal: AbortSignal.any([this.#signal, retry.signal]) },
-		);
-	};
-
-	readonly registerMessages = (messages: PluginLogMessages): (() => void) => {
-		this.#signal.throwIfAborted();
-		const parsed = PluginLogMessagesSchema.parse(messages);
-		this.#signal.throwIfAborted();
-		return this.#log.registerOwnedMessages(this.#owner, parsed);
-	};
 }
 
 /** 最近 500 条本实例会话记录；刷新清空，不持久化、不补交、不存译文。 */

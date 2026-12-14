@@ -2,7 +2,8 @@ import { useStorage } from '@vueuse/core';
 import { onScopeDispose, shallowRef } from 'vue';
 import { v4 as uuid } from 'uuid';
 import { z } from 'zod';
-import { desktopRows, LayoutProfiles, LayoutProfileSchema, type LayoutProfile } from '../layout/layout-api.js';
+import { desktopRows, LayoutProfiles } from '../layout/layout-api.js';
+import { LayoutProfileSchema, type LayoutProfile } from '../../platform/viewport/viewport-api.js';
 import type { LogApi } from '../../platform/log/log-api.js';
 
 import { desktopLayoutKey, mergeDesktopProfile, withDesktopLock } from './desktop-layout-save.js';

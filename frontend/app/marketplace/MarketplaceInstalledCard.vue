@@ -1,6 +1,6 @@
 <script setup lang="ts">
 	import { AppWindow, CircleArrowUp, Package, Puzzle } from '@lucide/vue';
-	import { computed, type Component } from 'vue';
+	import { computed, useTemplateRef, type Component } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { UiButton } from '../../ui/ui-components-api.js';
 	import type { MarketplaceDependencyBlock, MarketplacePlugin } from './marketplace-types.js';
@@ -9,6 +9,7 @@
 
 	const props = defineProps<{
 		name: string;
+		pluginId?: string;
 		description?: string;
 		kind: MarketplacePlugin['kind'];
 		status: MarketplaceInstalledStatus;
@@ -20,6 +21,14 @@
 		updateDisabled?: boolean;
 	}>();
 	defineEmits<{ manage: []; open: []; recover: []; update: [trigger: HTMLButtonElement] }>();
+	const manage = useTemplateRef<InstanceType<typeof UiButton>>('manage');
+	defineExpose({
+		get pluginId() {
+			return props.pluginId;
+		},
+
+		focusManage: () => manage.value?.focus(),
+	});
 	const { t } = useI18n({ useScope: 'global' });
 	const icon = computed(
 		() => props.icon ?? (props.kind === 'application' ? AppWindow : props.kind === 'extension' ? Puzzle : Package),
@@ -37,7 +46,7 @@
 </script>
 
 <template>
-	<li class="installed-card-item">
+	<li class="installed-card-item" :data-marketplace-plugin="pluginId">
 		<article class="installed-card" :data-tone="marketplaceStatusTones[status]" :data-status="status">
 			<div class="installed-card__art" aria-hidden="true">
 				<component :is="icon" :stroke-width="1.35" />
@@ -77,6 +86,7 @@
 			</div>
 			<footer class="installed-card__actions">
 				<UiButton
+					ref="manage"
 					class="installed-card__action installed-card__manage"
 					appearance="soft"
 					density="compact"

@@ -2,7 +2,8 @@
 	import { useElementSize, useEventListener } from '@vueuse/core';
 	import { ref, watch } from 'vue';
 	import type { LogApi } from '../../platform/log/log-api.js';
-	import { useVisibleViewport, type LayoutProfile } from '../layout/layout-api.js';
+	import { useVisibleViewport, type LayoutProfile } from '../../platform/viewport/viewport-api.js';
+	import { useOverlayVisibility } from '../../ui/ui-dismiss-layer-api.js';
 	import type { WindowApi } from './window-api.js';
 	import WindowFrame from './WindowFrame.vue';
 
@@ -13,6 +14,7 @@
 		escapeAction: 'minimize' | 'close';
 	}>();
 	const layer = ref<HTMLElement>();
+	const overlayOpen = useOverlayVisibility();
 	const { width, height } = useElementSize(layer);
 	watch(
 		[width, height, () => profile],
@@ -31,13 +33,8 @@
 	useEventListener('keydown', (event) => {
 		const active = windows.active.value;
 		if (!active || event.defaultPrevented || event.key !== 'Escape') return;
-		// 内层菜单及弹窗先处理它们自己的关闭。
-		if (
-			document.querySelector(
-				'[role=dialog][data-state=open], [role=menu][data-state=open], [data-ui=select-content]',
-			)
-		)
-			return;
+		// 浮层自行处理 Escape。普通视图的返回仍由当前窗口分派。
+		if (overlayOpen.value) return;
 		if (
 			!(event.target instanceof HTMLElement) ||
 			event.target.closest<HTMLElement>('[data-window-id]')?.dataset.windowId !== String(active.id)

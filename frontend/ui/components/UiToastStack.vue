@@ -16,12 +16,12 @@
 	import { useUiMotion } from '../ui-motion-api.js';
 	import { useToastClearance } from '../ui-toast-boundary.js';
 	import { useOverlayTarget } from '../ui-overlay.js';
-	import { LayoutProfiles, useVisibleViewport } from '../../shell/layout/layout-api.js';
+	import { compactViewportQuery, useVisibleViewport } from '../../platform/viewport/viewport-api.js';
 
 	defineOptions({ inheritAttrs: false });
 	const props = withDefaults(defineProps<UiToastStackProps>(), { duration: 5000 });
 	const emit = defineEmits<{ dismiss: [id: string | number]; action: [id: string | number] }>();
-	const compact = useMediaQuery(`(width < ${LayoutProfiles.medium.minWidth}px)`);
+	const compact = useMediaQuery(compactViewportQuery);
 	const activeId = ref<string | number>();
 	const expanded = ref(false);
 	const card = ref<HTMLElement>();

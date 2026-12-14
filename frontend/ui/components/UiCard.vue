@@ -17,14 +17,14 @@
 			@click="$emit('select')"
 		>
 			<span v-if="icon || $slots.icon" class="ui-card__icon" data-ui-part="card-icon"
-				><slot name="icon"><component :is="icon" :size="23" /></slot
+				><slot name="icon"><component :is="icon" class="ui-card__glyph" :size="23" /></slot
 			></span>
 			<span class="ui-card__body" data-ui-part="card-body" data-ui-selection="text">
 				<span v-if="$slots['title-end']" class="ui-card__title-line" data-ui-part="card-title-line">
-					<strong :title="title">{{ title }}</strong>
+					<strong data-ui-part="card-title" :title="title">{{ title }}</strong>
 					<span class="ui-card__title-end" data-ui-part="card-title-end"><slot name="title-end" /></span>
 				</span>
-				<strong v-else :title="title">{{ title }}</strong>
+				<strong v-else data-ui-part="card-title" :title="title">{{ title }}</strong>
 				<span
 					v-if="description || $slots.description"
 					class="ui-card__description"
@@ -133,6 +133,10 @@
 		border-radius: 14px;
 		color: var(--_card-accent);
 		background: color-mix(in srgb, var(--_card-accent) 10%, transparent);
+	}
+	.ui-card__glyph {
+		width: var(--ui-card-icon-size, 23px);
+		height: var(--ui-card-icon-size, 23px);
 	}
 	.ui-card__body {
 		display: flex;

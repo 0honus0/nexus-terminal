@@ -7,11 +7,14 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/0honus0/nexus-terminal/internal/app/settings"
+	"github.com/0honus0/nexus-terminal/internal/platform/storage"
+	"github.com/0honus0/nexus-terminal/internal/plugin/runtime"
 	"github.com/google/uuid"
 	_ "modernc.org/sqlite"
 )
@@ -35,7 +38,13 @@ func host(t *testing.T, publish func(string, string, any)) (*Service, *http.Serv
 	if err := prefs.Init(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	s := &Service{DB: db, Publish: publish, Settings: prefs}
+	store := &storage.Service{DB: db, KeyPath: filepath.Join(t.TempDir(), "test.key")}
+	runtime := &runtime.Service{Storage: store, Directory: t.TempDir()}
+	if err := runtime.Init(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(runtime.Close)
+	s := &Service{DB: db, Publish: publish, Settings: prefs, Storage: store}
 	t.Cleanup(s.Close)
 	mux := http.NewServeMux()
 	prefs.Register(mux)
@@ -66,7 +75,7 @@ func call(t *testing.T, mux *http.ServeMux, method, path string, body any, statu
 func TestBackupLifecycle(t *testing.T) {
 	var events []string
 	s, mux := host(t, func(id, name string, value any) {
-		if id == backupID && name == "backup.status" {
+		if id == PluginID && name == "backup.status" {
 			if job := value.(jobStatus).Job; job != nil {
 				events = append(events, job.State)
 			}
@@ -177,6 +186,7 @@ func TestArchiveRejectsUnsupportedEntries(t *testing.T) {
 		func(a *archive) { a.Entries[0].Table.Version++ },
 		func(a *archive) { a.Entries[0].Rows[0].Value = "{}" },
 		func(a *archive) { a.Entries[0].Rows[0].ID = "other" },
+		func(a *archive) { a.Entries[0].Rows[0].Secret = true },
 	} {
 		input, err := s.capture(t.Context())
 		if err != nil {
@@ -199,7 +209,7 @@ func TestRestoreFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec("DROP TABLE preferences"); err != nil {
+	if err := s.DB.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if !s.begin(httptest.NewRecorder()) {

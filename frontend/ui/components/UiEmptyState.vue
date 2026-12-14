@@ -5,9 +5,9 @@
 <template>
 	<div class="ui-empty-state" data-ui="empty-state">
 		<span v-if="icon || $slots.icon" class="ui-empty-state__icon" data-ui-part="empty-state-icon" aria-hidden="true"
-			><slot name="icon"><component :is="icon" :size="26" /></slot
+			><slot name="icon"><component data-ui-part="empty-state-glyph" :is="icon" :size="26" /></slot
 		></span>
-		<h3>{{ title }}</h3>
+		<h3 data-ui-part="empty-state-title">{{ title }}</h3>
 		<p v-if="description">{{ description }}</p>
 		<div v-if="$slots.default" class="ui-empty-state__actions"><slot /></div>
 	</div>

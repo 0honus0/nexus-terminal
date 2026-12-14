@@ -39,7 +39,7 @@ func validFrontend(entry string) bool {
 
 // BrowserOnly also permits a single module at the package root.
 func (m Manifest) BrowserOnly() bool {
-	return m.external() && m.Nexus.Entry.Backend == "" && validFrontend(m.FrontendPath())
+	return !m.Nexus.AuthMethods && m.Nexus.Entry.Backend == "" && validFrontend(m.FrontendPath())
 }
 
 // ValidInstalledEntry checks only the stored layout. A revoked login grant
@@ -59,11 +59,11 @@ func (m Manifest) Native() bool {
 }
 
 func (m Manifest) nativeEntry() bool {
-	if !m.external() || m.Nexus.Entry.Backend != "native/backend.so" {
+	if m.Nexus.Entry.Backend != "native/backend.so" {
 		return false
 	}
 	if m.Nexus.Entry.Frontend == "" {
-		return true
+		return !m.Nexus.AuthMethods
 	}
 	// 浏览器可访问入口所属目录，不能使该目录覆盖后端库。
 	entry := m.FrontendPath()

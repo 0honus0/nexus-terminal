@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [dev, main, refactor/go-host]
+    branches: [dev, main]
   pull_request:
-    branches: [dev, main, refactor/go-host]
+    branches: [dev, main]
   workflow_dispatch:
   workflow_call:
 
@@ -37,12 +37,12 @@ jobs:
       - run: pnpm check
       - run: pnpm test:unit
       - run: pnpm test:component
-      - run: test -z "$(gofmt -l cmd internal sdk/go *.go)"
+      - run: test -z "$(gofmt -l cmd internal sdk/go tests/host *.go)"
       - run: go vet ./...
       - run: CGO_ENABLED=0 go test ./...
       - run: go test -race ./...
       - run: cd sdk/go && go vet ./... && go test -race ./...
-      - run: cd cmd/nexus/testdata/ssh && go vet ./... && go build ./...
+      - run: cd tests/host/testdata/ssh && go vet ./... && go build ./...
       - run: cargo test --manifest-path sdk/rust/Cargo.toml
       - run: pnpm build:host
 

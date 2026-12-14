@@ -1,3 +1,8 @@
+import { effectScope, nextTick, shallowRef } from 'vue';
+import {
+	MarketplaceInventoryApi,
+	useMarketplaceInventoryUpdates,
+} from '../../../frontend/app/marketplace/marketplace-inventory-api.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MarketplaceDesktopApi } from '../../../frontend/app/marketplace/marketplace-desktop-api.js';
 import {
@@ -291,4 +296,116 @@ it('确认安装只提交预览目标、摘要和操作标识', async () => {
 	const op = await api.submit({ action: 'install', plan });
 	expect(op.change).toEqual(change);
 	expect(send).toHaveBeenCalledTimes(2);
+});
+
+const installedRecord = {
+	pluginId: '@test/plugin',
+	version: '1.0.0',
+	kind: 'application',
+	hasBackend: false,
+	dependsOn: {},
+	source: { kind: 'local' },
+	enabled: true,
+	runtime: null,
+	issue: null,
+};
+
+it('替换首读不延长启动等待，超时后仍可重新读取并保持最后确认的清单', async () => {
+	const deadline = new AbortController();
+	vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal);
+	const session = new AbortController();
+	const report = vi.fn();
+	const inventory = new MarketplaceInventoryApi(session.signal, { report });
+	const stale = Promise.withResolvers<Response>();
+	const fetch = vi
+		.fn<typeof globalThis.fetch>()
+		.mockReturnValueOnce(stale.promise)
+		.mockReturnValueOnce(stale.promise)
+		.mockResolvedValueOnce(Response.json({ items: [installedRecord] }))
+		.mockResolvedValueOnce(Response.json({ items: [installedRecord, { pluginId: 'incomplete' }] }));
+	vi.stubGlobal('fetch', fetch);
+	const first = inventory.refresh();
+	const current = inventory.refresh();
+	await first;
+	expect(inventory.initialReadSettled.value).toBe(false);
+	expect(inventory.loading.value).toBe(true);
+	expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(true);
+	deadline.abort();
+	await current;
+	expect(inventory.initialReadSettled.value).toBe(true);
+	expect(inventory.installed.value).toBeUndefined();
+	expect(report).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({ code: 'MARKETPLACE_PLUGINS_READ_FAILED' }),
+	);
+	await inventory.refresh();
+	expect(inventory.installed.value).toEqual([installedRecord]);
+	await inventory.refresh();
+	expect(report).toHaveBeenCalledTimes(2);
+	stale.resolve(Response.json({ items: [] }));
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	expect(inventory.installed.value).toEqual([installedRecord]);
+	expect(inventory.loading.value).toBe(false);
+	session.abort();
+});
+
+it('只在提交、首次到达终态及对应贡献撤销时更新清单，桌面关闭停止监听', async () => {
+	const session = new AbortController();
+	const inventory = new MarketplaceInventoryApi(session.signal, { report: vi.fn() });
+	const disabled = { ...installedRecord, enabled: false };
+	const dependent = {
+		...installedRecord,
+		pluginId: '@test/dependent',
+		dependsOn: { [installedRecord.pluginId]: '^1.0.0' },
+	};
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => Response.json({ items: [disabled, dependent] })),
+	);
+	await inventory.refresh();
+	expect(inventory.blockedPlugins.value).toEqual(new Set([dependent.pluginId]));
+	expect(inventory.dependencyBlocks.value.get(dependent.pluginId)).toEqual([
+		{ pluginId: installedRecord.pluginId, reason: 'disabled' },
+	]);
+	const refresh = vi.spyOn(inventory, 'refresh').mockResolvedValue(undefined);
+	const scope = effectScope();
+	const operations = shallowRef<readonly MarketplaceOperation[]>([queued]);
+	const contributions = shallowRef(new Set([installedRecord.pluginId, dependent.pluginId]));
+	const running: MarketplaceOperation = {
+		...queued,
+		state: 'running',
+		committed: true,
+		change: {
+			action: 'set-enabled',
+			enabled: false,
+			impactRevision: 'a'.repeat(64),
+			pluginId: installedRecord.pluginId,
+		},
+	};
+	const complete = { ...succeeded, change: running.change };
+	try {
+		scope.run(() => useMarketplaceInventoryUpdates(inventory, operations, contributions, shallowRef(true)));
+		operations.value = [running];
+		await nextTick();
+		expect(refresh).toHaveBeenCalledTimes(1);
+		operations.value = [{ ...running }];
+		await nextTick();
+		expect(refresh).toHaveBeenCalledTimes(1);
+		operations.value = [complete];
+		await nextTick();
+		expect(refresh).toHaveBeenCalledTimes(2);
+		operations.value = [{ ...complete }];
+		contributions.value = new Set([installedRecord.pluginId]);
+		await nextTick();
+		expect(refresh).toHaveBeenCalledTimes(2);
+		contributions.value = new Set();
+		await nextTick();
+		expect(refresh).toHaveBeenCalledTimes(3);
+		scope.stop();
+		operations.value = [{ ...complete, state: 'failed' }];
+		await nextTick();
+		expect(refresh).toHaveBeenCalledTimes(3);
+	} finally {
+		scope.stop();
+		session.abort();
+	}
 });

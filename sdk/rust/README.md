@@ -20,7 +20,7 @@ fn handle(_host: &dyn Host, req: Request) -> Response {
 
 - 宏注册 `http.handle`，提供插件 ID、Cargo 版本和协议版本。插件 ID 和版本必须与包清单一致。
 - 请求含方法、插件内路径、单值查询参数与 JSON 正文。无正文时为 null。业务错误使用 `Problem(HTTP 状态码, 稳定错误标识)`。
-- 在请求回调内使用 `Host::get`、`Host::set` 和 `Host::uuid`。存储键限 1 到 128 个 ASCII 字母、数字、下划线、点或连字符，缺失键返回 null。写请求 JSON 上限 1 MiB，ABI 缓冲区上限 4 MiB。
+- 在请求回调内使用 `Host::get`、`Host::set` 和 `Host::uuid`。存储键限 1 到 128 个 ASCII 字母、数字、下划线、点或连字符，缺失键返回 null。`storage.set`、`storage.commit` 和 `references.set` 按整个请求编码后的 JSON 计算大小，超过 1 MiB 时 SDK 在调用宿主前返回 413。ABI 缓冲区上限为 4 MiB。
 - 长操作在当前回调内用 `host.cancelled()` 检查请求状态。请求已取消、查询失败或返回格式有误时，停止处理并释放尚未交付的资源。
 - 每个库实例串行调用处理函数。调用结束前完成所有宿主回调。SDK 按分配方释放缓冲区，关闭时清除保存的宿主回调。库映射的回收由宿主生命周期管理。
 - Rust 默认展开模式下，处理函数 panic 会终止本次调用并阻止继续使用该实例。原生插件共享宿主地址空间，进程级故障仍可能导致宿主退出。

@@ -6,7 +6,7 @@
 </script>
 <template>
 	<div class="ui-field" data-ui="field">
-		<label :for="props.id ?? generatedId">{{ label }}</label>
+		<label data-ui-part="field-label" :for="props.id ?? generatedId">{{ label }}</label>
 		<slot :id="props.id ?? generatedId" :describedby="hint ? `${props.id ?? generatedId}-hint` : undefined" />
 		<p v-if="hint" :id="`${props.id ?? generatedId}-hint`">{{ hint }}</p>
 	</div>

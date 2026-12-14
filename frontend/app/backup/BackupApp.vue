@@ -287,17 +287,8 @@
 	}
 
 	function restorePreviewFocus(event?: Event): void {
-		const button = previewButton.value?.$el as HTMLButtonElement | undefined;
-		if (
-			dialog.value ||
-			lifetime.signal.aborted ||
-			!button?.isConnected ||
-			button.disabled ||
-			button.closest('[inert]')
-		)
-			return;
-		event?.preventDefault();
-		button.focus({ preventScroll: true });
+		if (dialog.value || lifetime.signal.aborted) return;
+		if (previewButton.value?.focus({ preventScroll: true })) event?.preventDefault();
 	}
 </script>
 
@@ -311,7 +302,7 @@
 				:aria-label="t('backup.tile.export')"
 				:icon="Download"
 			>
-				<UiField :label="t('auth.password')" v-slot="field">
+				<UiField :label="t('backup.password')" v-slot="field">
 					<div class="nexus-backup__form-row">
 						<UiInput
 							:id="field.id"
@@ -376,7 +367,7 @@
 						@change="choose"
 					/>
 				</label>
-				<UiField :label="t('auth.password')" v-slot="field">
+				<UiField :label="t('backup.password')" v-slot="field">
 					<div class="nexus-backup__form-row">
 						<UiInput
 							:id="field.id"

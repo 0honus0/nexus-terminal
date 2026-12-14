@@ -14,8 +14,8 @@
 		class="marketplace-tile"
 		:data-portrait="size.rows > size.columns || undefined"
 		:size="size"
-		:label="t('market')"
-		:short-label="t('marketplaceTile.shortTitle')"
+		:label="t('marketplace.title')"
+		:short-label="t('marketplace.tile.shortTitle')"
 		:icon="Store"
 		:art="Store"
 		:aria-busy="loading"
@@ -25,7 +25,7 @@
 		<template #summary>
 			<span class="marketplace-tile__stat">
 				<strong :style="{ '--count-characters': amount.length }">{{ amount }}</strong>
-				<span class="marketplace-tile__label">{{ t('desktop.installed') }}</span>
+				<span class="marketplace-tile__label">{{ t('marketplace.tile.installed') }}</span>
 				<span class="marketplace-tile__short-label">{{ t('marketplace.installed') }}</span>
 			</span>
 		</template>
@@ -40,13 +40,13 @@
 		--desktop-cover-art: var(--ui-marketplace-tile-art, light-dark(#a97a94, #b291c8));
 		--desktop-cover-background: var(--ui-marketplace-tile-background, light-dark(#f0dfe6, #352b3e));
 	}
-	.marketplace-tile :deep(.desktop-cover__summary) {
+	.marketplace-tile :deep([data-desktop-part='cover-summary']) {
 		padding: 0;
 		border: 0;
 		border-radius: 0;
 		background: transparent;
 	}
-	.marketplace-tile[data-portrait] :deep(.desktop-cover__art) {
+	.marketplace-tile[data-portrait] :deep([data-desktop-part='cover-art']) {
 		inset-block-start: 55%;
 		inset-inline: auto max(2px, 4cqi);
 		width: min(68cqi, 28cqb, 110px);
@@ -89,14 +89,14 @@
 		}
 	}
 	@container (max-width: 109px) and (min-height: 65px) {
-		.marketplace-tile[data-summary] :deep(.desktop-cover__identity) {
+		.marketplace-tile[data-summary] :deep([data-desktop-part='cover-identity']) {
 			flex-direction: row;
 			flex-wrap: wrap;
 			justify-content: flex-start;
 			align-items: center;
 			text-align: start;
 		}
-		.marketplace-tile[data-summary] :deep(.desktop-cover__summary) {
+		.marketplace-tile[data-summary] :deep([data-desktop-part='cover-summary']) {
 			align-items: flex-start;
 			text-align: start;
 		}

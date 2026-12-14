@@ -1,5 +1,5 @@
-// Package marketplace manages installed plugins. The catalog supplies the plan,
-// assets verifies the downloaded packages, and only the host worker commits changes.
+// Package marketplace owns repositories and the lifecycle of installed plugins.
+// Preview and commit use catalog's planner and assets verifies downloaded packages.
 package marketplace
 
 import (
@@ -11,19 +11,21 @@ import (
 	"sync"
 
 	"github.com/0honus0/nexus-terminal/internal/plugin/assets"
-	"github.com/0honus0/nexus-terminal/internal/plugin/backend"
-	"github.com/0honus0/nexus-terminal/internal/plugin/catalog"
+	"github.com/0honus0/nexus-terminal/internal/plugin/runtime"
 )
 
 const PluginID = "@nexus-terminal/marketplace"
 
 type Service struct {
 	DB        *sql.DB
-	Catalog   *catalog.Service
+	Builtins  []string // Services initialized by the host and reserved from installation.
 	Assets    *assets.Store
-	Backends  *backend.Service
+	Backends  *runtime.Service
 	Publish   func(pluginID, name string, value any)
 	AuthReady func(context.Context, string) bool
+
+	repositoryMu sync.Mutex
+	refreshes    map[string]*refresh
 
 	mu sync.Mutex
 	// Published maps and operation values are immutable. Readers never wait for a download.
@@ -38,6 +40,9 @@ type Service struct {
 }
 
 func (s *Service) Init(ctx context.Context) error {
+	if err := s.initRepositories(ctx); err != nil {
+		return err
+	}
 	installed, err := s.load(ctx)
 	if err != nil {
 		return err
@@ -57,12 +62,16 @@ func (s *Service) Init(ctx context.Context) error {
 	if issue := s.prepare(ctx, nil, installed, slices.Sorted(maps.Keys(installed)), &batch); issue != "" {
 		return ctx.Err()
 	}
+	s.changes = make(chan struct{}, 1)
 	s.activate(ctx, installed, &batch)
+	if err := ctx.Err(); err != nil {
+		s.shutdown()
+		return err
+	}
 	s.operations = []operation{}
 	s.Publish(PluginID, "marketplace.operations", s.operations)
 	s.lifetime, s.cancel = context.WithCancel(context.Background())
 	s.queue = make(chan operation, 32)
-	s.changes = make(chan struct{}, 1)
 	s.worker.Go(s.run)
 	return nil
 }

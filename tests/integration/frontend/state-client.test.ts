@@ -10,12 +10,13 @@ import { PluginRuntime, type BrowserPluginTarget } from '../../../frontend/plugi
 import { PluginRuntimeStateTopic } from '../../../frontend/plugin/runtime/plugin-state-types.js';
 import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
 import { StateClient } from '../../../frontend/platform/state/state-api.js';
-import { PluginStateClient } from '../../../frontend/platform/state/state-plugin-client-api.js';
+import { PluginStateClient } from '../../../frontend/plugin/runtime/plugin-state-client-api.js';
 
 class TestSocket {
 	readonly send = vi.fn<(data: string) => void>();
 	readonly close = vi.fn();
 	onopen!: () => void;
+	onerror!: (event: Event) => void;
 	onclose!: (event: CloseEvent) => void;
 	onmessage!: (event: MessageEvent) => void;
 
@@ -304,7 +305,7 @@ it('reports asynchronous host and plugin observers independently while continuin
 
 			unconfirmed() {},
 		});
-		const plugin = new PluginStateClient(pluginId, scope, () => client, { report });
+		const plugin = new PluginStateClient(pluginId, scope.signal, () => client, { report });
 		plugin.subscribe('fixture', z.number(), { updated: () => failed.promise });
 		plugin.subscribe('fixture', z.number(), { updated });
 		open(client);
@@ -464,7 +465,7 @@ it('stops forwarding and replaying a snapshot immediately when the session chang
 	const current = shallowRef(first);
 	const scope = new PluginScope(() => {});
 	const pluginId = '@test/fixture';
-	const plugin = new PluginStateClient(pluginId, scope, () => current.value, { report });
+	const plugin = new PluginStateClient(pluginId, scope.signal, () => current.value, { report });
 	const existing = vi.fn();
 	const joined = vi.fn();
 	try {
@@ -498,7 +499,7 @@ it('skips a superseded state client when a disconnect observer switches the sess
 	const source = shallowRef(first);
 	const scope = new PluginScope(() => {});
 	const pluginId = '@test/fixture';
-	const plugin = new PluginStateClient(pluginId, scope, () => source.value, { report });
+	const plugin = new PluginStateClient(pluginId, scope.signal, () => source.value, { report });
 	const updated = vi.fn();
 	try {
 		plugin.subscribe('fixture', z.number(), {
@@ -527,7 +528,7 @@ it('discards an update when the plugin releases the subscription during schema v
 	const client = new StateClient({ log: { report }, onSessionExpired: vi.fn() });
 	const scope = new PluginScope(() => {});
 	const pluginId = '@test/fixture';
-	const plugin = new PluginStateClient(pluginId, scope, () => client, { report });
+	const plugin = new PluginStateClient(pluginId, scope.signal, () => client, { report });
 	const updated = vi.fn();
 	try {
 		const schema = z.number().transform((value) => {
@@ -600,5 +601,51 @@ it('登录回跳清单持续不可用时仍允许本地登录', async () => {
 	} finally {
 		await app.close();
 		history.replaceState(history.state, '', '/');
+	}
+});
+
+it('重连后旧连接迟到的关闭和错误事件不撤销新快照或触发注销', () => {
+	vi.useFakeTimers();
+	const report = vi.fn();
+	const expired = vi.fn();
+	const client = new StateClient({ log: { report }, onSessionExpired: expired });
+	const updated = vi.fn(),
+		unconfirmed = vi.fn();
+	try {
+		client.subscribe(topic, z.number(), { updated, unconfirmed });
+		const first = open(client);
+		first.onclose(new CloseEvent('close', { code: 1006 }));
+		vi.advanceTimersByTime(1000);
+		const current = sockets.at(-1)!;
+		expect(current).not.toBe(first);
+		current.onopen();
+		snapshot(3);
+		first.onerror(new Event('error'));
+		first.onclose(new CloseEvent('close', { code: 4001 }));
+		frame({ type: 'patch', baseRevision: 0, revision: 1, changes: [{ op: 'replace', path: '', value: 4 }] });
+		expect(expired).not.toHaveBeenCalled();
+		expect(report).not.toHaveBeenCalled();
+		expect(unconfirmed).toHaveBeenCalledExactlyOnceWith('disconnected');
+		expect(updated.mock.calls).toEqual([[3], [4]]);
+	} finally {
+		client.close();
+	}
+});
+
+it('发送初始订阅失败时同一主题立即可重试', () => {
+	const client = new StateClient({ log: { report: vi.fn() }, onSessionExpired: vi.fn() });
+	const updated = vi.fn(),
+		unconfirmed = vi.fn();
+	try {
+		open(client).send.mockImplementationOnce(() => {
+			throw new Error('subscription failed');
+		});
+		expect(() => client.subscribe(topic, z.number(), { updated, unconfirmed })).toThrow('subscription failed');
+		const unsubscribe = client.subscribe(topic, z.number(), { updated, unconfirmed });
+		snapshot(7);
+		unsubscribe();
+		expect(updated).toHaveBeenCalledExactlyOnceWith(7);
+	} finally {
+		client.close();
 	}
 });

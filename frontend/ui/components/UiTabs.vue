@@ -11,29 +11,33 @@
 	watch(
 		model,
 		() => {
-			const active = panels.value?.querySelector<HTMLElement>(':scope > .ui-tabs__panel[data-state="active"]');
+			const active = panels.value?.querySelector<HTMLElement>(':scope > .ui-tabs__panel[data-ui-active]');
 			if (active) fadeIn(active);
 		},
 		{ flush: 'post' },
 	);
 </script>
 <template>
-	<TabsRoot v-model="model" :default-value="defaultValue" class="ui-tabs" data-ui="tabs">
+	<TabsRoot v-slot="{ modelValue }" v-model="model" :default-value="defaultValue" class="ui-tabs" data-ui="tabs">
 		<TabsList class="ui-tabs__list" data-ui-part="tabs-list" :aria-label="label">
 			<TabsTrigger
 				v-for="option in options"
 				:key="option.value"
+				:data-ui-active="option.value === modelValue || undefined"
 				:value="option.value"
 				:disabled="option.disabled"
 				class="ui-tabs__trigger"
 				data-ui-part="tabs-trigger"
-				><component :is="option.icon" v-if="option.icon" :size="16" />{{ option.label }}</TabsTrigger
+				><component data-ui-part="tabs-icon" :is="option.icon" v-if="option.icon" :size="16" />{{
+					option.label
+				}}</TabsTrigger
 			>
 		</TabsList>
 		<div ref="panels" class="ui-tabs__panels" data-ui-part="tabs-panels" :data-stable="stableHeight || undefined">
 			<TabsContent
 				v-for="option in options"
 				:key="option.value"
+				:data-ui-active="option.value === modelValue || undefined"
 				:value="option.value"
 				:force-mount="stableHeight"
 				class="ui-tabs__panel"
@@ -67,7 +71,7 @@
 		font: inherit;
 		font-size: 13px;
 	}
-	.ui-tabs__trigger[data-state='active'] {
+	.ui-tabs__trigger[data-ui-active] {
 		background: var(--ui-surface);
 		color: var(--ui-primary);
 	}
@@ -89,7 +93,7 @@
 	.ui-tabs__panels[data-stable] .ui-tabs__panel {
 		grid-area: 1 / 1;
 	}
-	.ui-tabs__panels[data-stable] .ui-tabs__panel[data-state='inactive'] {
+	.ui-tabs__panels[data-stable] .ui-tabs__panel:not([data-ui-active]) {
 		visibility: hidden;
 		pointer-events: none;
 	}

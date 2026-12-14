@@ -42,9 +42,9 @@ func allowsHostImport(from, to string) bool {
 	}
 	switch from {
 	case "app/backup":
-		return to == "app/settings" || to == "app/marketplace" || to == "plugin/backend"
+		return to == "app/settings" || to == "app/marketplace" || to == "plugin/runtime" || to == "plugin/catalog"
 	case "app/marketplace":
-		return to == "plugin/assets" || to == "plugin/backend" || to == "plugin/catalog"
+		return to == "plugin/assets" || to == "plugin/runtime" || to == "plugin/catalog"
 	case "plugin/native":
 		return false
 	case "plugin/catalog":
@@ -103,9 +103,15 @@ func TestHostArchitecture(t *testing.T) {
 					continue
 				}
 				value, _ := strconv.Unquote(n.Value)
+				if strings.HasPrefix(from, "plugin/") && strings.HasPrefix(value, "MARKETPLACE_") {
+					t.Errorf("%s: map marketplace errors in the application", files.Position(n.Pos()))
+				}
 				for _, match := range pluginID.FindAllStringSubmatch(value, -1) {
 					switch match[1] {
 					case "marketplace", "settings", "backup":
+						if from != "." && from != "app/"+match[1] {
+							t.Errorf("%s: built-in identity %s belongs to its owner or host assembly", files.Position(n.Pos()), match[0])
+						}
 					default:
 						t.Errorf("%s: external plugin ID %s belongs in internal/platform/policy", files.Position(n.Pos()), match[0])
 					}

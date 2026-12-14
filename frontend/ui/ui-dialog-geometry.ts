@@ -2,7 +2,7 @@ import { computed, shallowRef, watch, type Ref } from 'vue';
 import { createSharedComposable, useStorage, useWindowSize } from '@vueuse/core';
 import interact from 'interactjs';
 import { z } from 'zod';
-import { LayoutProfileSchema, resolveLayoutProfile, useVisibleViewport } from '../shell/layout/layout-api.js';
+import { LayoutProfileSchema, resolveLayoutProfile, useVisibleViewport } from '../platform/viewport/viewport-api.js';
 import type { UiDialogProps } from './ui-component-types.js';
 import { finishUiMotion } from './ui-motion-api.js';
 import { uiResizeEdges } from './ui-resize.js';

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 	import { Package } from '@lucide/vue';
-	import type { Component } from 'vue';
+	import { useTemplateRef, type Component } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { UiBadge } from '../../ui/ui-components-api.js';
 
@@ -10,11 +10,13 @@
 		version?: string;
 		icon?: Component;
 	}>();
+	const details = useTemplateRef<HTMLDivElement>('details');
+	defineExpose({ focus: () => details.value?.focus() });
 	const { t } = useI18n({ useScope: 'global' });
 </script>
 
 <template>
-	<div class="marketplace-operation-details">
+	<div ref="details" class="marketplace-operation-details">
 		<div class="marketplace-operation-target">
 			<span class="marketplace-operation-target__icon" aria-hidden="true">
 				<component :is="icon ?? Package" :size="20" />

@@ -16,7 +16,7 @@
 				id: notice.id,
 				message: message
 					? rt(message, params)
-					: t(!notice.owner && te(key) ? key : 'notices.operationFailed', params),
+					: t(notice.useHostMessages && te(key) ? key : 'notices.operationFailed', params),
 				actionLabel: notice.retry ? t('toast.retry') : undefined,
 				tone:
 					notice.level === 'error' || notice.level === 'fatal'

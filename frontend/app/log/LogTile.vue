@@ -61,44 +61,41 @@
 		--desktop-cover-art: var(--ui-log-tile-art, light-dark(#7298a4, #7ea4b1));
 		--desktop-cover-background: var(--ui-log-tile-background, light-dark(#dfecf0, #233036));
 	}
-	.log-tile :deep(.desktop-cover__art) {
+	.log-tile :deep([data-desktop-part='cover-art']) {
 		inset-block-start: 36%;
-		inset-inline: auto var(--_padding);
+		inset-inline: auto var(--desktop-cover-padding);
 		width: min(34cqi, 43cqb, 118px);
 		margin-inline: 0;
 		border: 0;
 		background: transparent;
 		opacity: 0.28;
+		--desktop-cover-art-size: 100%;
 	}
-	.log-tile :deep(.desktop-cover__art > svg) {
-		width: 100%;
-		height: 100%;
-	}
-	.log-tile[data-portrait] :deep(.desktop-cover__art) {
+	.log-tile[data-portrait] :deep([data-desktop-part='cover-art']) {
 		inset-block-start: 35%;
 		inset-inline-end: 3cqi;
 		width: min(60cqi, 29cqb, 130px);
 		opacity: 0.24;
 	}
-	.log-tile[data-size='1x2'] :deep(.desktop-cover__art) {
+	.log-tile[data-size='1x2'] :deep([data-desktop-part='cover-art']) {
 		inset-block-start: 41%;
 		inset-inline: 3cqi auto;
 		opacity: 0.17;
 	}
-	.log-tile[data-summary] :deep(.desktop-cover__layout) {
+	.log-tile[data-summary] :deep([data-desktop-part='cover-layout']) {
 		padding: clamp(4px, 6cqmin, 16px);
 		gap: clamp(3px, 4cqb, 10px);
 	}
-	.log-tile[data-summary] :deep(.desktop-cover__identity) {
+	.log-tile[data-summary] :deep([data-desktop-part='cover-identity']) {
 		flex-direction: row;
 		align-items: center;
 		justify-content: start;
 		gap: clamp(3px, 5cqmin, 9px);
 	}
-	.log-tile[data-summary] :deep(.application-tile__icon) {
+	.log-tile[data-summary] :deep([data-desktop-part='cover-icon']) {
 		width: clamp(14px, 24cqmin, 42px);
 	}
-	.log-tile[data-summary] :deep(.desktop-cover__summary) {
+	.log-tile[data-summary] :deep([data-desktop-part='cover-summary']) {
 		display: flex;
 		flex: 1;
 		flex-flow: row nowrap;
@@ -179,11 +176,11 @@
 		}
 	}
 	@container (width < 56px) {
-		.log-tile[data-summary] :deep(.desktop-cover__layout) {
+		.log-tile[data-summary] :deep([data-desktop-part='cover-layout']) {
 			padding-block: 3px;
 			gap: 2px;
 		}
-		.log-tile[data-summary] :deep(.desktop-cover__identity) {
+		.log-tile[data-summary] :deep([data-desktop-part='cover-identity']) {
 			flex-direction: column;
 			gap: 1px;
 		}
@@ -229,11 +226,11 @@
 		}
 	}
 	@container (height <= 67px) {
-		.log-tile[data-summary] :deep(.desktop-cover__layout) {
+		.log-tile[data-summary] :deep([data-desktop-part='cover-layout']) {
 			padding: 3px 4px;
 			gap: 2px;
 		}
-		.log-tile[data-summary] :deep(.desktop-cover__title) {
+		.log-tile[data-summary] :deep([data-desktop-part='cover-title']) {
 			font-size: 10px;
 		}
 		.log-tile__label {
@@ -241,7 +238,7 @@
 		}
 	}
 	@container (height <= 54px) and (width < 145px) {
-		.log-tile[data-summary] :deep(.application-tile__icon) {
+		.log-tile[data-summary] :deep([data-desktop-part='cover-icon']) {
 			width: 12px;
 		}
 		.log-tile[data-summary] .log-tile__total {
@@ -249,12 +246,12 @@
 		}
 	}
 	@container (height <= 54px) and (width >= 145px) {
-		.log-tile[data-summary] :deep(.desktop-cover__layout) {
+		.log-tile[data-summary] :deep([data-desktop-part='cover-layout']) {
 			flex-direction: row;
 			align-items: center;
 			gap: 6px;
 		}
-		.log-tile[data-summary] :deep(.desktop-cover__identity) {
+		.log-tile[data-summary] :deep([data-desktop-part='cover-identity']) {
 			flex: none;
 		}
 	}

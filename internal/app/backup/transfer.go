@@ -9,14 +9,13 @@ import (
 	"github.com/0honus0/nexus-terminal/internal/app/marketplace"
 	"github.com/0honus0/nexus-terminal/internal/app/settings"
 	"github.com/0honus0/nexus-terminal/internal/platform/policy"
+	"github.com/0honus0/nexus-terminal/internal/platform/storage"
 	"github.com/0honus0/nexus-terminal/internal/platform/version"
-	"github.com/0honus0/nexus-terminal/internal/plugin/backend"
+	"github.com/0honus0/nexus-terminal/internal/plugin/runtime"
 	"github.com/Masterminds/semver/v3"
 )
 
-// The on-disk vault wraps each secret in authenticated ciphertext and
-// Base64 before the document itself is Base64-encoded. Bound the SQLite
-// snapshot separately. encodeArchive checks the exact portable JSON size.
+// Bound the streaming snapshot independently of the final encoded JSON size.
 const captureLimit = 2 * archiveLimit
 
 func (s *Service) inventory() marketplace.Inventory {
@@ -46,15 +45,15 @@ func (s *Service) capture(ctx context.Context) (*archive, error) {
 			if !ok {
 				continue
 			}
-			if !pkg.Package.Native() || pkg.Package.Nexus.AuthMethods {
+			if !pkg.Native || pkg.AuthMethods {
 				return errMismatch
 			}
 			e := entry{id, pkg.Version, storageTable, []row{}}
-			err := e.captureRows(ctx, tx, &capturedBytes)
+			err := e.captureRows(ctx, tx, s.Storage, &capturedBytes)
 			if err != nil {
 				return err
 			}
-			contents.Packages = append(contents.Packages, backupPackage{id, pkg.Version, pkg.Package.Nexus.DependsOn, pkg.Enabled})
+			contents.Packages = append(contents.Packages, backupPackage{id, pkg.Version, pkg.DependsOn})
 			contents.Entries = append(contents.Entries, e)
 		}
 		if err := contents.captureReferences(ctx, tx, &capturedBytes); err != nil {
@@ -68,12 +67,6 @@ func (s *Service) capture(ctx context.Context) (*archive, error) {
 		}
 	} else if err := read(); err != nil {
 		return nil, err
-	}
-	for i := range contents.Entries {
-		e := &contents.Entries[i]
-		if err := s.transferVault(e, true); err != nil {
-			return nil, err
-		}
 	}
 	if err := contents.validate(); err != nil {
 		return nil, err
@@ -96,9 +89,6 @@ func (a *archive) checkTarget(inventory marketplace.Inventory) ([]targetRequirem
 	for _, p := range a.Packages {
 		target, ok := inventory.Installed[p.PluginID]
 		if !ok || p.PluginVersion != target.Version {
-			if _, err := semver.StrictNewVersion(p.PluginVersion); err != nil || len(p.PluginVersion) > 256 {
-				return nil, errMismatch
-			}
 			if issue == nil {
 				issue = errDependency
 				if ok {
@@ -108,10 +98,10 @@ func (a *archive) checkTarget(inventory marketplace.Inventory) ([]targetRequirem
 			requirements = append(requirements, targetRequirement{p.PluginID, p.PluginVersion, target.Version})
 			continue
 		}
-		if !target.Package.Native() || target.Package.Nexus.AuthMethods {
+		if !target.Native || target.AuthMethods {
 			return nil, errMismatch
 		}
-		if !maps.Equal(p.DependsOn, target.Package.Nexus.DependsOn) {
+		if !maps.Equal(p.DependsOn, target.DependsOn) {
 			return nil, errDependency
 		}
 		for _, id := range slices.Sorted(maps.Keys(p.DependsOn)) {
@@ -132,55 +122,62 @@ func (a *archive) checkTarget(inventory marketplace.Inventory) ([]targetRequirem
 	return requirements, issue
 }
 
-// Reject indirect writes through trigger code or foreign key actions. SQL
-// identifiers and the replacement scopes are host-owned, never archive input.
+// Each owner checks its own tables. Repeat all checks in the write
+// transaction because a successful preview may be several minutes old.
 func (a *archive) checkDatabase(ctx context.Context, tx *sql.Tx) error {
-	var trigger, foreign bool
-	if err := tx.QueryRowContext(ctx, `SELECT
- EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND tbl_name IN ('preferences','backend_storage','backend_references')),
- EXISTS(SELECT 1 FROM sqlite_schema s JOIN pragma_foreign_key_list(s.name) f WHERE s.type='table' AND f."table" IN ('preferences','backend_storage','backend_references'))`).Scan(&trigger, &foreign); err != nil {
-		return err
-	}
-	if trigger {
-		return errTrigger
-	}
-	if foreign {
-		return errRelationship
+	for _, check := range []func(context.Context, *sql.Tx) error{
+		settings.CheckRestore, storage.CheckStorage, runtime.CheckReferences,
+	} {
+		switch err := check(ctx, tx); err {
+		case nil:
+		case storage.ErrTrigger:
+			return errTrigger
+		case storage.ErrForeignKey:
+			return errRelationship
+		default:
+			return err
+		}
 	}
 	return a.checkReferences(ctx, tx)
 }
 
 func (s *Service) replace(ctx context.Context, a *archive) error {
-	var roots []string
-	for i := range a.Entries {
-		e := &a.Entries[i]
-		if e.PluginID == settings.PluginID {
-			continue
-		}
-		if err := s.transferVault(e, false); err != nil {
-			return err
-		}
-		roots = append(roots, e.PluginID)
+	roots := make([]string, 0, len(a.Packages))
+	for _, p := range a.Packages {
+		roots = append(roots, p.PluginID)
 	}
-	if len(roots) == 0 {
+	if s.Market == nil {
+		if len(roots) != 0 {
+			return errDependency
+		}
 		return s.commitArchive(ctx, a)
 	}
 	return s.Market.WithPluginData(ctx, a.revision, roots, func() error { return s.commitArchive(ctx, a) })
 }
 
+// Acquire the market slot and pause affected instances before taking the
+// preferences lock. No plugin callback may run on the single DB connection.
 func (s *Service) commitArchive(ctx context.Context, a *archive) error {
-	return s.Settings.Restore(ctx, a.settings, func(tx *sql.Tx) error {
+	return s.Settings.WithRestore(ctx, a.Entries[0].Rows[0].Value, func(write settings.WriteRestore) error {
+		tx, err := s.DB.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
 		if err := a.checkDatabase(ctx, tx); err != nil {
 			return err
 		}
-		for _, e := range a.Entries {
-			if e.PluginID == settings.PluginID {
-				continue
-			}
-			if err := backend.ReplaceStorage(ctx, tx, e.PluginID, e.Rows); err != nil {
+		for _, e := range a.Entries[1:] {
+			if err := s.Storage.ReplaceStorage(ctx, tx, e.PluginID, e.Rows); err != nil {
 				return err
 			}
 		}
-		return a.restoreReferences(ctx, tx)
+		if err := a.restoreReferences(ctx, tx); err != nil {
+			return err
+		}
+		if err := write(tx); err != nil {
+			return err
+		}
+		return tx.Commit()
 	})
 }

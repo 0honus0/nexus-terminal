@@ -13,8 +13,6 @@ import (
 	"github.com/0honus0/nexus-terminal/internal/plugin/catalog"
 )
 
-const frontendBase = "/api/marketplace/frontends/"
-
 // Use an explicit allowlist even on images without an OS MIME database.
 var types = map[string]string{
 	".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
@@ -28,12 +26,9 @@ var types = map[string]string{
 
 func contentType(name string) string { return types[strings.ToLower(path.Ext(name))] }
 
-func (s *Store) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET "+frontendBase+"{pluginID}/{revision}/{asset...}", s.ServeHTTP)
-}
-
-// ServeHTTP expects the pluginID, revision and asset path variables set by Register.
-func (s *Store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+// ServeFrontend expects pluginID, revision and asset path variables.
+// A false result leaves the response untouched for the caller's missing-asset handling.
+func (s *Store) ServeFrontend(w http.ResponseWriter, r *http.Request) bool {
 	s.mu.Lock()
 	item := s.active[r.PathValue("pluginID")]
 	s.mu.Unlock()
@@ -41,14 +36,12 @@ func (s *Store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("asset")
 	mime := contentType(name)
 	if item == nil || item.revision != r.PathValue("revision") || !catalog.ValidPackagePath(name) || mime == "" || (item.singleFile != "" && name != item.singleFile) {
-		web.Fail(w, 404, "MARKETPLACE_FRONTEND_NOT_FOUND")
-		return
+		return false
 	}
 	stored := browserPath(name)
 	file, err := item.root.Open(filepath.FromSlash(stored))
 	if err != nil {
-		web.Fail(w, 404, "MARKETPLACE_FRONTEND_NOT_FOUND")
-		return
+		return false
 	}
 	defer file.Close()
 	ctx, cancel := context.WithCancel(r.Context())
@@ -56,12 +49,11 @@ func (s *Store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer context.AfterFunc(item.ctx, cancel)()
 	defer context.AfterFunc(ctx, func() { file.Close() })()
 	if r.Context().Err() != nil {
-		return
+		return true
 	}
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() || item.ctx.Err() != nil {
-		web.Fail(w, 404, "MARKETPLACE_FRONTEND_NOT_FOUND")
-		return
+		return false
 	}
 	csp := "sandbox; default-src 'none'"
 	if item.singleFile == "" && !strings.Contains(name, "/") && strings.HasSuffix(name, ".wasm.worker.mjs") {
@@ -78,7 +70,8 @@ func (s *Store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256([]byte(item.revision+"/"+variant))))
 	if stored != name {
 		web.ServeGzip(w, r.WithContext(ctx), name, file, info, maxArchive)
-		return
+		return true
 	}
 	http.ServeContent(w, r, name, info.ModTime(), file)
+	return true
 }

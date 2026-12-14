@@ -38,7 +38,7 @@ const vue = createApp(AppView, {
 
 	getPluginRuntime: () => app.pluginRuntime,
 
-	getInitialInstalled: () => app.initialInstalled,
+	getInventory: () => app.inventory,
 
 	desktopPluginsReady: () => app.desktopPluginsReady,
 

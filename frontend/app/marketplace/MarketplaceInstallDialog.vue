@@ -147,8 +147,7 @@
 		stage,
 		(current, previous) => {
 			if (current !== 'configure') reviewingPlan.value = false;
-			if (previous === 'details' && current !== 'details')
-				secondaryAction.value?.$el.focus({ preventScroll: true });
+			if (previous === 'details' && current !== 'details') secondaryAction.value?.focus({ preventScroll: true });
 		},
 		{ flush: 'post' },
 	);

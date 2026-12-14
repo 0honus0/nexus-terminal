@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/0honus0/nexus-terminal/internal/plugin/catalog"
@@ -54,7 +53,7 @@ func (h *testHost) graphRepository(t *testing.T, dependencies map[string]map[str
 		json.NewEncoder(w).Encode(plugins)
 	})
 	var repo catalog.Repository
-	h.request(t, "POST", strings.TrimSuffix(base, "/manager")+"/repositories", map[string]string{"url": server.URL + "/catalog"}, 201, &repo)
+	h.request(t, "POST", repositoryBase+"/repositories", map[string]string{"url": server.URL + "/catalog"}, 201, &repo)
 	return repo.ID
 }
 
@@ -132,7 +131,7 @@ func TestPreloginAccessTracksActiveConfiguration(t *testing.T) {
 	h.installGraph(t, repo, appID, "1.0.0")
 	login := h.market.snapshot()[loginID]
 	other := h.market.snapshot()[appID]
-	if login.runtime().Readiness.State != "pending" || !slices.Equal(h.market.AuthPlugins(), []string{loginID}) || h.market.AuthActive(appID) {
+	if login.runtime().Readiness.State != "pending" || !h.market.AuthActive(loginID) || h.market.AuthActive(appID) {
 		t.Fatal("incorrect login provider registration")
 	}
 	public := testHost{mux: http.NewServeMux()}
@@ -251,4 +250,46 @@ func TestInstallPreviewIncludesRecoveredConsumers(t *testing.T) {
 	if !h.market.snapshot()[appID].running() {
 		t.Fatal("original consumer did not recover")
 	}
+}
+
+func TestLateAuthReadinessCannotPublishDisabledPlugin(t *testing.T) {
+	var h testHost
+	h.start(t)
+	repo := h.graphRepository(t, map[string]map[string]string{loginID: nil})
+	h.installGraph(t, repo, loginID, "1.0.0")
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	h.market.AuthReady = func(context.Context, string) bool {
+		close(entered)
+		<-release
+		return true
+	}
+	go func() { defer close(done); h.market.RefreshAuth(t.Context()) }()
+	<-entered
+	h.command(t, "PATCH", "/plugins/"+url.QueryEscape(loginID), map[string]any{"enabled": false, "impactRevision": h.market.snapshot().impact(loginID).Revision}, "")
+	close(release)
+	<-done
+	if p := h.market.snapshot()[loginID]; p.enabled || p.authReady || h.market.AuthActive(loginID) {
+		t.Fatal("earlier status revived a disabled provider")
+	}
+}
+
+func TestCancelDuringStartupReadinessWithdrawsStagedEntries(t *testing.T) {
+	var h testHost
+	h.start(t)
+	repo := h.graphRepository(t, map[string]map[string]string{loginID: nil})
+	h.installGraph(t, repo, loginID, "1.0.0")
+	h.market.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var entry string
+	h.market.AuthReady = func(context.Context, string) bool {
+		entry = h.market.snapshot()[loginID].entryURL
+		cancel()
+		return true
+	}
+	if err := h.market.Init(ctx); err != context.Canceled || entry == "" || h.market.AuthActive(loginID) {
+		t.Fatal("canceled activation left a registered login provider", err)
+	}
+	h.request(t, "GET", entry, nil, 404, nil)
+	h.request(t, "GET", "/api/plugins/"+url.QueryEscape(loginID)+"/test", nil, 404, nil)
 }

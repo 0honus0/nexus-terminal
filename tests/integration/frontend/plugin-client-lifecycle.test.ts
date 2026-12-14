@@ -1,10 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
-import { PluginWsClient } from '../../../frontend/platform/ws/ws-plugin-client-api.js';
-import { PluginHttpClient } from '../../../frontend/platform/http/http-plugin-client-api.js';
-import { PluginTasks, type PluginTaskEvent } from '../../../frontend/platform/task/task-plugin-api.js';
-import type { PluginViewApi } from '../../../frontend/plugin/runtime/plugin-view-api.js';
+import { PluginWsClient } from '../../../frontend/plugin/runtime/plugin-ws-client-api.js';
+import { PluginHttpClient } from '../../../frontend/plugin/runtime/plugin-http-client-api.js';
+import { Tasks, type TaskEvent } from '../../../frontend/platform/task/task-api.js';
 import type { UseWebSocketOptions } from '@vueuse/core';
 
 const mock = vi.hoisted(() => ({
@@ -38,7 +37,7 @@ it('ignores socket events after explicit close and from a replaced socket', asyn
 		const first = {} as WebSocket;
 		const next = {} as WebSocket;
 		mock.ws.value = first;
-		const { connect } = new PluginWsClient('@test/fixture', scope, { report: vi.fn() });
+		const { connect } = new PluginWsClient('@test/fixture', scope.signal, { report: vi.fn() });
 		const stream = connect('echo', { onError, onDisconnected, onMessage });
 		const { close, send } = stream;
 		expect(Object.isFrozen(stream)).toBe(true);
@@ -68,7 +67,7 @@ it('contains a plugin disconnect callback failure before the transport schedules
 	const socket = {} as WebSocket;
 	mock.ws.value = socket;
 	try {
-		const { connect } = new PluginWsClient('@test/fixture', scope, { report });
+		const { connect } = new PluginWsClient('@test/fixture', scope.signal, { report });
 		connect('echo', {
 			autoReconnect: true,
 
@@ -93,7 +92,7 @@ it('contains a rejection from an asynchronous WebSocket disconnect callback', as
 	const result = Promise.withResolvers<void>();
 	void result.promise.catch(() => undefined);
 	try {
-		new PluginWsClient('@test/fixture', scope, { report }).connect('echo', {
+		new PluginWsClient('@test/fixture', scope.signal, { report }).connect('echo', {
 			autoReconnect: true,
 
 			onDisconnected: () => result.promise,
@@ -118,7 +117,7 @@ it('isolates failures from connection, message and error callbacks without closi
 	void rejected.promise.catch(() => undefined);
 	const onMessage = vi.fn().mockReturnValueOnce(rejected.promise);
 	try {
-		const stream = new PluginWsClient('@test/fixture', scope, { report }).connect('echo', {
+		const stream = new PluginWsClient('@test/fixture', scope.signal, { report }).connect('echo', {
 			onConnected() {
 				throw new Error('fixture connected failure');
 			},
@@ -238,10 +237,10 @@ it('does not start a task when its view close guard cannot be registered', async
 		onBeforeClose() {
 			throw new Error('fixture close guard failure');
 		},
-	} as unknown as PluginViewApi;
+	};
 	const work = vi.fn(() => 42);
 	try {
-		const { run } = new PluginTasks('@test/fixture', scope, { report() {} });
+		const { run } = new Tasks(scope.signal, vi.fn());
 		await expect(run(work, { view })).rejects.toThrow('fixture close guard failure');
 		expect(work).not.toHaveBeenCalled();
 	} finally {
@@ -251,10 +250,10 @@ it('does not start a task when its view close guard cannot be registered', async
 
 it('returns the cancellation reason when in-flight task cleanup fails later', async () => {
 	const scope = new PluginScope(() => {});
-	const tasks = new PluginTasks('@test/tasks', scope, { report: vi.fn() });
+	const tasks = new Tasks(scope.signal, vi.fn());
 	const entered = Promise.withResolvers<void>();
 	const io = Promise.withResolvers<void>();
-	const settled = Promise.withResolvers<PluginTaskEvent>();
+	const settled = Promise.withResolvers<TaskEvent>();
 	const external = new AbortController();
 	const reason = new DOMException('View cancelled the read', 'AbortError');
 	try {
@@ -280,11 +279,11 @@ it('returns the cancellation reason when in-flight task cleanup fails later', as
 it('reports cancellation separately from a failed background task and isolates listener errors', async () => {
 	const scope = new PluginScope(() => {});
 	const report = vi.fn();
-	const tasks = new PluginTasks('@test/tasks', scope, { report });
+	const tasks = new Tasks(scope.signal, report);
 	const entered = Promise.withResolvers<AbortSignal>();
 	const release = Promise.withResolvers<void>();
-	const cancelled = Promise.withResolvers<PluginTaskEvent>();
-	const failed = Promise.withResolvers<PluginTaskEvent>();
+	const cancelled = Promise.withResolvers<TaskEvent>();
+	const failed = Promise.withResolvers<TaskEvent>();
 	const controller = new AbortController();
 	const started = vi.fn();
 	try {
@@ -310,16 +309,14 @@ it('reports cancellation separately from a failed background task and isolates l
 		expect(signal.aborted).toBe(true);
 		release.resolve();
 		expect(await cancelled.promise).toMatchObject({ name: 'copy', outcome: 'cancelled', mode: 'background' });
-		expect(report).not.toHaveBeenCalledWith(expect.objectContaining({ userVisible: true }));
+		expect(report).not.toHaveBeenCalledWith('background');
 		tasks.background('refresh', () => {
 			throw new Error('read failed');
 		});
 		expect(await failed.promise).toMatchObject({ name: 'refresh', outcome: 'failed' });
 		expect(started).toHaveBeenCalledTimes(2);
-		expect(report).toHaveBeenCalledWith(expect.objectContaining({ code: 'PLUGIN_TASK_LISTENER_FAILED' }));
-		expect(report.mock.calls.filter(([event]) => event.userVisible)).toEqual([
-			[expect.objectContaining({ code: 'PLUGIN_BACKGROUND_TASK_FAILED', userVisible: true })],
-		]);
+		expect(report).toHaveBeenCalledWith('listener');
+		expect(report.mock.calls.filter(([failure]) => failure === 'background')).toHaveLength(1);
 	} finally {
 		release.resolve();
 		await scope.close();
@@ -328,20 +325,14 @@ it('reports cancellation separately from a failed background task and isolates l
 
 it.each([false, true])('releases a finished socket after remote close (retry enabled: %s)', async (retry) => {
 	const controller = new AbortController();
-	const release = vi.fn();
-	const scope = {
-		signal: controller.signal,
-
-		onDispose: () => release,
-	};
-	const unlisten = vi.spyOn(scope.signal, 'removeEventListener');
+	const release = vi.spyOn(controller.signal, 'removeEventListener');
 	const report = vi.fn();
 	const onFailed = vi.fn();
 	const onMessage = vi.fn();
 	const socket = {} as WebSocket;
 	mock.ws.value = socket;
 	try {
-		const stream = new PluginWsClient('@test/fixture', scope, { report }).connect('echo', {
+		const stream = new PluginWsClient('@test/fixture', controller.signal, { report }).connect('echo', {
 			autoReconnect: retry && { retries: 0, onFailed },
 			onMessage,
 
@@ -356,7 +347,7 @@ it.each([false, true])('releases a finished socket after remote close (retry ena
 			reconnect.onFailed!();
 		}
 		expect(release).toHaveBeenCalledOnce();
-		expect(unlisten).toHaveBeenCalledWith('abort', expect.any(Function));
+		expect(release).toHaveBeenCalledWith('abort', expect.any(Function));
 		await Promise.resolve();
 		expect(report).toHaveBeenCalledExactlyOnceWith(
 			expect.objectContaining({ code: 'PLUGIN_WS_DISCONNECT_CALLBACK_FAILED' }),
@@ -378,7 +369,7 @@ it('retains socket cleanup when a native close rejects invalid arguments', async
 		throw new DOMException('Invalid code', 'InvalidAccessError');
 	});
 	try {
-		const stream = new PluginWsClient('@test/fixture', scope, { report: vi.fn() }).connect('echo');
+		const stream = new PluginWsClient('@test/fixture', scope.signal, { report: vi.fn() }).connect('echo');
 		expect(() => stream.close(1006)).toThrow('Invalid code');
 	} finally {
 		await scope.close();
@@ -389,8 +380,8 @@ it('retains socket cleanup when a native close rejects invalid arguments', async
 
 it('rejects a task cancelled between completion and delivery consistently with its settled event', async () => {
 	const scope = new PluginScope(() => {});
-	const tasks = new PluginTasks('@test/tasks', scope, { report: vi.fn() });
-	const settled = Promise.withResolvers<PluginTaskEvent>();
+	const tasks = new Tasks(scope.signal, vi.fn());
+	const settled = Promise.withResolvers<TaskEvent>();
 	const external = new AbortController();
 	const reason = new Error('cancel delivery');
 	try {
@@ -402,4 +393,37 @@ it('rejects a task cancelled between completion and delivery consistently with i
 	} finally {
 		await scope.close();
 	}
+});
+
+it('原始请求和 JSON 请求均以调用方的取消原因为准', async () => {
+	const owner = new AbortController();
+	const request = new AbortController();
+	const http = new PluginHttpClient('@test/fixture', owner.signal);
+	const response = Promise.withResolvers<Response>();
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(() => response.promise),
+	);
+	const reason = new Error('view closed');
+	const read = http.request('preview', { signal: request.signal });
+	request.abort(reason);
+	response.reject(new TypeError('network disconnected'));
+	await expect(read).rejects.toBe(reason);
+});
+
+it('插件 HTTP 和 WebSocket 共用归属路径，SDK 暴露同一 HTTP 错误类型', async () => {
+	const { PluginHttpError } = await import('../../../frontend/plugin/sdk/index.js');
+	const owner = new AbortController();
+	const http = new PluginHttpClient('@test/fixture', owner.signal);
+	const ws = new PluginWsClient('@test/fixture', owner.signal, { report: vi.fn() });
+	const endpoint = '/api/plugins/%40test%2Ffixture/preview?id=2';
+	expect(http.url('/preview?id=2')).toBe(new URL(endpoint, location.origin).href);
+	expect(ws.url('preview?id=2')).toBe(http.url('preview?id=2').replace(/^http/u, 'ws'));
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => Response.json({ type: 'about:blank', status: 409, code: 'CONFLICT' }, { status: 409 })),
+	);
+	const failure = await http.json('preview', z.unknown()).catch((cause: unknown) => cause);
+	expect(failure).toBeInstanceOf(PluginHttpError);
+	expect(failure).toMatchObject({ code: 'CONFLICT', status: 409 });
 });

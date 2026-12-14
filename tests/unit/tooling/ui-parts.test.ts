@@ -17,6 +17,13 @@ test('跨模块样式和手势通过基础组件公开的部件定位', async ()
 	for await (const file of glob(files, { cwd, exclude: ['frontend/ui/**', '**/dist/**', '**/node_modules/**'] })) {
 		const source = await readFile(new URL(file, cwd), 'utf8');
 		assert.doesNotMatch(source, /\.ui-(?:action-card\b|[a-z0-9-]+(?:__|--)[a-z0-9-]+)/u, file);
+		// 选中和展开语义由宿主组件提供，不要求 Reka 保持相同的 data-state。
+		assert.doesNotMatch(source, /\[data-ui(?:-part)?=['"][a-z0-9-]+['"]\][^{}\n]*\[data-state[=\]]/u, file);
+		assert.doesNotMatch(
+			source,
+			/\[data-ui-part=['"][a-z0-9-]+['"]\]\s*(?:>\s*)?(?:strong|svg|label|h[1-6])\b/u,
+			file,
+		);
 		for (const [, name] of source.matchAll(/\[data-ui-part=['"]([^'"]+)['"]\]/gu))
 			assert.ok(parts.has(name), `${file} 使用了未公开的部件 ${name}`);
 	}

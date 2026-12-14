@@ -5,9 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 
-	"github.com/0honus0/nexus-terminal/internal/plugin/backend"
 	"github.com/0honus0/nexus-terminal/internal/plugin/catalog"
+	"github.com/0honus0/nexus-terminal/internal/plugin/runtime"
 	"github.com/Masterminds/semver/v3"
 )
 
@@ -53,7 +54,7 @@ func (s *Service) load(ctx context.Context) (registry, error) {
 			return nil, err
 		}
 		p.source.Kind, p.source.PluginID, p.source.Version = "repository", id, p.pkg.Version
-		if p.pkg.Name != id || !catalog.ValidSource(p.source) || !p.pkg.ValidInstalledEntry() || p.pkg.Validate() != nil {
+		if slices.Contains(s.Builtins, id) || p.pkg.Name != id || !catalog.ValidSource(p.source) || !p.pkg.ValidInstalledEntry() || p.pkg.Validate() != nil {
 			return nil, errors.New("MARKETPLACE_PACKAGE_INVALID")
 		}
 		items[id] = p
@@ -142,7 +143,7 @@ func (s *Service) uninstall(ctx context.Context, p plugin, keep bool) error {
 	if keep {
 		_, err = tx.ExecContext(ctx, "INSERT INTO market_retained(plugin_id,version) VALUES(?,?)", p.pkg.Name, p.pkg.Version)
 	} else {
-		err = backend.ClearStorage(ctx, tx, p.pkg.Name)
+		err = runtime.ClearStorage(ctx, tx, p.pkg.Name)
 	}
 	if err != nil {
 		return err
@@ -163,7 +164,7 @@ func (s *Service) clearData(ctx context.Context, id string) error {
 	if count, err := result.RowsAffected(); err != nil || count == 0 {
 		return err
 	}
-	if err := backend.ClearStorage(ctx, tx, id); err != nil {
+	if err := runtime.ClearStorage(ctx, tx, id); err != nil {
 		return err
 	}
 	return tx.Commit()

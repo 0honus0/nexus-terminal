@@ -6,6 +6,17 @@ import (
 	"strings"
 )
 
+// RequestOrigin uses the configured origin or the actual request authority.
+func RequestOrigin(r *http.Request, public string) string {
+	if public != "" {
+		return public
+	}
+	if r.TLS != nil {
+		return "https://" + r.Host
+	}
+	return "http://" + r.Host
+}
+
 // OriginPolicy validates the browser origin without trusting forwarding headers.
 // A reverse proxy must preserve Host and use the configured public origin.
 type OriginPolicy struct {
@@ -22,10 +33,7 @@ func (p OriginPolicy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	expected := "http://" + r.Host
-	if r.TLS != nil {
-		expected = "https://" + r.Host
-	}
+	expected := RequestOrigin(r, "")
 	if p.Public != nil && p.Public.Host != "" {
 		if !strings.EqualFold(r.Host, p.Public.Host) {
 			Fail(w, 403, "HTTP_ORIGIN_DENIED")

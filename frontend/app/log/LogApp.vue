@@ -3,7 +3,7 @@
 	import { useI18n } from 'vue-i18n';
 	import { ScrollText, Search, Trash2 } from '@lucide/vue';
 	import { UiButton, UiEmptyState, UiInput, UiSelect, UiScrollArea, UiToolbar } from '../../ui/ui-components-api.js';
-	import { LogLevelSchema } from '../../platform/log/log-plugin-api.js';
+	import { LogLevelSchema } from '../../platform/log/log-types.js';
 	import type { LogHistoryApi } from '../../platform/log/log-api.js';
 	import LogRow from './LogRow.vue';
 
@@ -70,7 +70,7 @@
 				const severity = entry.level;
 				if (level.value !== 'all' && severity !== level.value) return [];
 				const key = 'notices.' + entry.code;
-				const message = entry.pluginId !== entry.source && te(key) ? t(key, { ...entry.params }) : entry.code;
+				const message = entry.useHostMessages && te(key) ? t(key, { ...entry.params }) : entry.code;
 				if (
 					keyword &&
 					![message, entry.code, entry.source, entry.pluginId, entry.correlationId].some((value) =>

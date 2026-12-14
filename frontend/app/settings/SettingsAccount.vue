@@ -91,18 +91,8 @@
 	}
 
 	function restoreEditFocus(event: Event): void {
-		const button = editButton.value?.$el as HTMLButtonElement | undefined;
-		if (
-			editing.value ||
-			disposed ||
-			minimized ||
-			!button?.isConnected ||
-			button.disabled ||
-			button.closest('[inert]')
-		)
-			return;
-		event.preventDefault();
-		button.focus({ preventScroll: true });
+		if (editing.value || disposed || minimized) return;
+		if (editButton.value?.focus({ preventScroll: true })) event.preventDefault();
 	}
 
 	async function changePassword(): Promise<void> {
@@ -140,14 +130,14 @@
 			<UiButton
 				ref="editButton"
 				class="account-edit"
-				:title="t('desktop.changePassword')"
+				:title="t('settings.changePassword')"
 				appearance="ghost"
 				aria-haspopup="dialog"
 				:disabled="changing || signingOut"
 				@click="editing = true"
 			>
 				<template #leading><LockKeyhole :size="16" aria-hidden="true" /></template>
-				{{ t('desktop.changePassword') }}
+				{{ t('settings.changePassword') }}
 				<template #trailing><ChevronRight class="account-chevron" :size="15" aria-hidden="true" /></template>
 			</UiButton>
 			<UiButton
@@ -168,7 +158,7 @@
 			v-model:open="editing"
 			class="account-password-dialog"
 			size="sm"
-			:title="t('desktop.changePassword')"
+			:title="t('settings.changePassword')"
 			:close-label="t('closeDialog')"
 			:resizable="false"
 			:close-disabled="changing"
@@ -187,7 +177,7 @@
 					tabindex="-1"
 					aria-hidden="true"
 				/>
-				<UiField :label="t('desktop.currentPassword')" v-slot="field">
+				<UiField :label="t('settings.currentPassword')" v-slot="field">
 					<UiInput
 						:id="field.id"
 						v-model="currentPassword"
@@ -199,7 +189,7 @@
 						required
 					/>
 				</UiField>
-				<UiField :label="t('desktop.newPassword')" v-slot="field">
+				<UiField :label="t('settings.newPassword')" v-slot="field">
 					<div class="account-secret" @focusout="concealOnExit">
 						<UiInput
 							:id="field.id"
@@ -222,7 +212,7 @@
 									:aria-controls="field.id"
 									:aria-pressed="revealed === 'new'"
 									:aria-label="
-										t(revealed === 'new' ? 'desktop.hideNewPassword' : 'desktop.showNewPassword')
+										t(revealed === 'new' ? 'settings.hideNewPassword' : 'settings.showNewPassword')
 									"
 									:disabled="changing"
 									@pointerdown.prevent
@@ -234,7 +224,7 @@
 						</UiInput>
 					</div>
 				</UiField>
-				<UiField :label="t('desktop.confirmNewPassword')" v-slot="field">
+				<UiField :label="t('settings.confirmNewPassword')" v-slot="field">
 					<div class="account-confirmation" @focusout="concealOnExit">
 						<UiInput
 							:id="field.id"
@@ -262,8 +252,8 @@
 									:aria-label="
 										t(
 											revealed === 'confirm'
-												? 'desktop.hideConfirmation'
-												: 'desktop.showConfirmation',
+												? 'settings.hideConfirmation'
+												: 'settings.showConfirmation',
 										)
 									"
 									:disabled="changing"
@@ -279,14 +269,14 @@
 							</template>
 						</UiInput>
 						<p :id="passwordError" class="account-password-error" aria-live="polite">
-							{{ confirmationInvalid ? t('desktop.passwordMismatch') : '' }}
+							{{ confirmationInvalid ? t('settings.passwordMismatch') : '' }}
 						</p>
 					</div>
 				</UiField>
 			</form>
 			<template #footer>
 				<UiButton :disabled="changing" @click="editing = false">{{
-					t('desktop.cancelPasswordChange')
+					t('settings.cancelPasswordChange')
 				}}</UiButton>
 				<UiButton
 					type="submit"
@@ -297,7 +287,7 @@
 					:loading="changing"
 					loading-animation="spinner"
 				>
-					{{ t('desktop.savePassword') }}
+					{{ t('settings.savePassword') }}
 				</UiButton>
 			</template>
 		</UiDialog>

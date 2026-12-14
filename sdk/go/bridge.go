@@ -49,8 +49,14 @@ var errStorage = errors.New("STORAGE_CALL_FAILED")
 
 func (s *storage) Host(method string, input, output any) error {
 	raw, err := json.Marshal(input)
-	if err != nil || len(raw) > C.NEXUS_BUFFER_MAX || len(method) > C.NEXUS_METHOD_MAX || strings.ContainsRune(method, 0) {
+	if err != nil || len(raw) > C.NEXUS_BUFFER_MAX || method == "" || len(method) > C.NEXUS_METHOD_MAX || strings.ContainsRune(method, 0) {
 		return errStorage
+	}
+	switch method {
+	case "storage.set", "storage.commit", "references.set":
+		if len(raw) > 1<<20 {
+			return errStorage
+		}
 	}
 	reply, err := s.invoke(method, raw, output != nil)
 	if err != nil {
@@ -88,11 +94,15 @@ func (s *storage) invoke(method string, raw []byte, readReply bool) ([]byte, err
 }
 
 func (s *storage) Get(key string) (any, error) {
-	var response struct {
-		Value any `json:"value"`
+	var response map[string]any
+	if err := s.Host("storage.get", map[string]string{"key": key}, &response); err != nil {
+		return nil, err
 	}
-	err := s.Host("storage.get", map[string]string{"key": key}, &response)
-	return response.Value, err
+	value, ok := response["value"]
+	if !ok {
+		return nil, errStorage
+	}
+	return value, nil
 }
 
 func (s *storage) Set(key string, value any) error {

@@ -45,7 +45,7 @@
 	const resizeLabel = computed(
 		() =>
 			props.resizeLabel ??
-			(typeof translate === 'function' ? translate('desktop.resize', { title: props.title }) : props.title),
+			(typeof translate === 'function' ? translate('ui.resize', { title: props.title }) : props.title),
 	);
 	const emit = defineEmits<{
 		storageError: [cause: unknown];
@@ -103,6 +103,7 @@
 			close();
 			return true;
 		},
+		'overlay',
 	);
 </script>
 
@@ -373,11 +374,11 @@
 		--ui-button-border: var(--ui-primary-hover);
 		--ui-button-hover-border: color-mix(in srgb, var(--ui-primary-hover) 78%, var(--ui-text));
 	}
-	html[data-layout-profile='compact'] .ui-dialog {
+	.ui-dialog[data-compact] {
 		--ui-dialog-padding: 20px;
 		max-height: calc(var(--_dialog-visible-height) - 32px);
 	}
-	html[data-layout-profile='compact'] .ui-dialog[data-size='fullscreen'] {
+	.ui-dialog[data-compact][data-size='fullscreen'] {
 		max-height: none;
 	}
 

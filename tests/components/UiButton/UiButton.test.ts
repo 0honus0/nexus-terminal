@@ -95,3 +95,24 @@ it('uses a spinner for a text-only button', () => {
 	expect(wrapper.text()).toBe('Enable');
 	wrapper.unmount();
 });
+
+it('returns focus only to a connected, enabled button outside inert content', async () => {
+	const host = document.createElement('div');
+	document.body.append(host);
+	const wrapper = mount(UiButton, { attachTo: host });
+	try {
+		expect(wrapper.vm.focus({ preventScroll: true })).toBe(true);
+		expect(document.activeElement).toBe(wrapper.element);
+		await wrapper.setProps({ disabled: true });
+		expect(wrapper.vm.focus()).toBe(false);
+		await wrapper.setProps({ disabled: false });
+		host.setAttribute('inert', '');
+		expect(wrapper.vm.focus()).toBe(false);
+		host.removeAttribute('inert');
+		host.remove();
+		expect(wrapper.vm.focus()).toBe(false);
+	} finally {
+		wrapper.unmount();
+		host.remove();
+	}
+});

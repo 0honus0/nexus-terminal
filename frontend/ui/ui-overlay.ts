@@ -70,6 +70,7 @@ export function useTransientOverlay(open: Ref<boolean>, disabled?: Readonly<Ref<
 			open.value = false;
 			return true;
 		},
+		'overlay',
 	);
 	onScopeDispose(() => {
 		if (active === overlay) active = undefined;

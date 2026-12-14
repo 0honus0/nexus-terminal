@@ -15,9 +15,33 @@ it('preserves the existing element, focus target and native scroll listener with
 	expect(wrapper.element.children).toHaveLength(0);
 	expect(wrapper.attributes('aria-label')).toBe('Entries');
 	expect(wrapper.classes()).toContain('existing-list');
-	(wrapper.element as HTMLElement).focus();
+	const scrollTo = vi.fn();
+	Object.defineProperty(wrapper.element, 'scrollTo', { value: scrollTo });
+	wrapper.vm.focus({ preventScroll: true });
+	wrapper.vm.scrollTop();
+	expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 0 });
 	expect(document.activeElement).toBe(wrapper.element);
 	wrapper.element.dispatchEvent(new Event('scroll'));
 	expect(onScroll).toHaveBeenCalledOnce();
 	wrapper.unmount();
+});
+
+it.each(['auto', 'hidden'] as const)('targets the actual scroll node with scrollbar=%s', (scrollbar) => {
+	const wrapper = mount(UiScrollArea, {
+		attachTo: document.body,
+		props: { scrollbar, contentClass: 'window-content' },
+		attrs: { tabindex: 0 },
+	});
+	try {
+		expect(wrapper.find('.window-content[data-ui-scroll-content]').exists()).toBe(scrollbar === 'auto');
+		const viewport = scrollbar === 'auto' ? wrapper.get('[data-ui-scroll-viewport]').element : wrapper.element;
+		const scrollTo = vi.fn();
+		Object.defineProperty(viewport, 'scrollTo', { value: scrollTo });
+		wrapper.vm.focus();
+		expect(document.activeElement).toBe(viewport);
+		wrapper.vm.scrollTop();
+		expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 0 });
+	} finally {
+		wrapper.unmount();
+	}
 });

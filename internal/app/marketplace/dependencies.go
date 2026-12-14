@@ -5,7 +5,6 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/0honus0/nexus-terminal/internal/plugin/assets"
 	"github.com/0honus0/nexus-terminal/internal/plugin/catalog"
 	"github.com/Masterminds/semver/v3"
 )
@@ -100,7 +99,7 @@ func (s *Service) prepare(ctx context.Context, previous, next registry, roots []
 			if previous != nil && previous[id].key != p.key && p.pkg.Native() {
 				instance, err := s.prepareBackend(ctx, p)
 				if err != nil {
-					return assets.Issue(err, invalidBackend)
+					return assetIssue(err, invalidBackend)
 				}
 				instance.Close()
 			}

@@ -11,10 +11,11 @@ import (
 	"errors"
 	"io"
 	"reflect"
+	"unicode/utf8"
 
 	"github.com/0honus0/nexus-terminal/internal/app/settings"
+	"github.com/0honus0/nexus-terminal/internal/platform/storage"
 	"github.com/0honus0/nexus-terminal/internal/platform/version"
-	"github.com/0honus0/nexus-terminal/internal/plugin/backend"
 	"golang.org/x/crypto/scrypt"
 )
 
@@ -41,7 +42,6 @@ type archive struct {
 	Entries    []entry         `json:"entries"`
 	References []reference     `json:"references"`
 
-	settings map[string]any
 	revision string
 }
 
@@ -49,7 +49,6 @@ type backupPackage struct {
 	PluginID      string            `json:"pluginId"`
 	PluginVersion string            `json:"pluginVersion"`
 	DependsOn     map[string]string `json:"dependsOn"`
-	Enabled       bool              `json:"enabled"`
 }
 
 type entry struct {
@@ -66,7 +65,7 @@ type declaration struct {
 	Fields  map[string]string `json:"fields"`
 }
 
-type row = backend.StorageRow
+type row = storage.StorageRow
 
 var settingsTable = declaration{
 	Table: "preferences", Version: 1, Keys: []string{"id"},
@@ -87,11 +86,16 @@ func passwordCipher(password string, salt []byte) (cipher.AEAD, error) {
 }
 
 func encodeArchive(contents *archive, password string) (backupFile, error) {
-	raw, err := json.Marshal(contents)
-	if err != nil {
+	// The encrypted payload is never embedded in HTML. Avoid expanding
+	// ordinary plugin strings such as "<" to six-byte Unicode escapes.
+	var data bytes.Buffer
+	encoder := json.NewEncoder(&data)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(contents); err != nil {
 		return backupFile{}, err
 	}
-	defer clear(raw)
+	defer clear(data.Bytes())
+	raw := data.Bytes()[:data.Len()-1] // omit the encoder's trailing newline
 	if len(raw) > archiveLimit {
 		return backupFile{}, errTooLarge
 	}
@@ -169,7 +173,7 @@ func parseArchive(data []byte) (*archive, error) {
 	var contents archive
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&contents) != nil || decoder.Decode(new(any)) != io.EOF || contents.Packages == nil {
+	if !utf8.Valid(data) || decoder.Decode(&contents) != nil || decoder.Decode(new(any)) != io.EOF || contents.Packages == nil {
 		return nil, errInvalid
 	}
 	if err := contents.validate(); err != nil {
@@ -186,13 +190,11 @@ func (a *archive) validate() error {
 	if record.PluginID != settings.PluginID || record.PluginVersion != version.Host || !reflect.DeepEqual(record.Table, settingsTable) {
 		return errMismatch
 	}
-	if len(record.Rows) != 1 || record.Rows[0].ID != "owner" {
+	if len(record.Rows) != 1 || record.Rows[0].ID != "owner" || record.Rows[0].Secret {
 		return errInvalid
 	}
-	values, err := settings.Parse([]byte(record.Rows[0].Value))
-	if err != nil {
+	if err := settings.Validate(record.Rows[0].Value); err != nil {
 		return errInvalid
 	}
-	a.settings = values
 	return a.validatePlugins()
 }

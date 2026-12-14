@@ -35,9 +35,9 @@ import { sortMarketplacePlugins } from './marketplace-presentation.js';
 
 export { default as MarketplaceApp } from './MarketplaceApp.vue';
 
-export { default as MarketplaceTile } from './MarketplaceTile.vue';
+export { default as MarketplaceBlockedWindow } from './MarketplaceBlockedWindow.vue';
 
-export { marketplaceDependencyBlocks } from './marketplace-dependencies.js';
+export { default as MarketplaceTile } from './MarketplaceTile.vue';
 
 export { marketplaceInstalledName } from './marketplace-presentation.js';
 
@@ -93,7 +93,7 @@ export class MarketplaceDesktopApi {
 	readonly #operations = shallowRef<readonly MarketplaceOperation[]>([]);
 	readonly #catalog = shallowRef<readonly MarketplaceCatalogPlugin[]>();
 	readonly #repositories = shallowRef<readonly MarketplaceRepository[]>([]);
-	readonly operations = this.#operations;
+	readonly operations = shallowReadonly(this.#operations);
 	readonly catalog = shallowReadonly(this.#catalog);
 	readonly repositories = shallowReadonly(this.#repositories);
 	#revision = 0;

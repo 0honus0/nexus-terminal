@@ -6,7 +6,7 @@
 	import type { StateClient } from '../../platform/state/state-api.js';
 	import { AuthPage, type AuthApi } from '../../platform/auth/auth-api.js';
 	import { LogNotices, type LogApi } from '../../platform/log/log-api.js';
-	import type { MarketplacePlugin } from '../../app/marketplace/marketplace-types.js';
+	import type { MarketplaceInventoryApi } from '../../app/marketplace/marketplace-inventory-api.js';
 	import { SettingsPreferencesApi } from '../../app/settings/settings-preferences-api.js';
 	import {
 		CompactWindowTitlebarHeights,
@@ -27,7 +27,7 @@
 		auth: AuthApi;
 		getState: () => Pick<StateClient, 'subscribe'> | undefined;
 		getPluginRuntime: () => ReadonlyMap<string, PluginRuntimeInfo> | undefined;
-		getInitialInstalled: () => Promise<readonly MarketplacePlugin[] | undefined> | undefined;
+		getInventory: () => MarketplaceInventoryApi | undefined;
 		desktopPluginsReady: () => boolean;
 		sessionUnavailable: () => boolean;
 		retrySession: () => void;
@@ -53,6 +53,7 @@
 			if (value === 'en' || value === 'zh') preferences.update({ locale: value });
 		},
 	});
+	const inventory = computed(props.getInventory);
 	const signedIn = computed(() => !!props.auth.state.value?.account);
 
 	// Keep startup visible until the server has confirmed the initial session state.
@@ -63,6 +64,8 @@
 	const desktopFailed = ref(false);
 	const desktopReady = ref(false);
 	let desktopLoad: Promise<void> | undefined;
+	const preloadErrors = new WeakSet<Error>();
+	useEventListener(window, 'vite:preloadError', ({ payload }) => preloadErrors.add(payload));
 	const desktopReloadKey = 'nexus.desktop.reloading';
 	// 登录页已显示时，等桌面首屏可呈现后再切换。
 	const loginVisible = computed<boolean>((wasVisible) => {
@@ -183,9 +186,7 @@
 			desktopFailed.value = false;
 			void loadDesktop().catch(async (cause: unknown) => {
 				if (scope.signal.aborted) return;
-				const loadFailed =
-					cause instanceof TypeError ||
-					(cause instanceof Error && cause.message.startsWith('Unable to preload CSS for '));
+				const loadFailed = cause instanceof TypeError || (cause instanceof Error && preloadErrors.has(cause));
 				if (loadFailed && (await recoverDesktop(scope.signal))) return;
 				if (scope.signal.aborted) return;
 				desktopFailed.value = true;
@@ -326,7 +327,7 @@
 	</AuthPage>
 	<component
 		:is="desktop"
-		v-if="signedIn && !checkingSession && desktop"
+		v-if="signedIn && desktop && inventory"
 		v-model:preview-speed="previewSpeed"
 		:plugins-ready="desktopPluginsReady()"
 		:preferences="preferences"
@@ -335,7 +336,7 @@
 		:log="log"
 		:state="getState()"
 		:plugin-runtime="getPluginRuntime()"
-		:initial-installed="getInitialInstalled()"
+		:inventory="inventory"
 		:startup-preview="loginVisible ? undefined : desktopPreview"
 		:signing-out="signingOut"
 		:window-launcher="windowLauncher"

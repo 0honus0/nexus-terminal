@@ -1,9 +1,15 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { markRaw } from 'vue';
 import { createI18n } from 'vue-i18n';
+import type { UiDialog } from '../../../frontend/ui/ui-components-api.js';
 import { expect, it, vi } from 'vitest';
 import { appMessages } from '../../../frontend/shell/startup/app-messages.js';
-import { MarketplaceApp, MarketplaceDesktopApi } from '../../../frontend/app/marketplace/marketplace-desktop-api.js';
+import { MarketplaceInventoryApi } from '../../../frontend/app/marketplace/marketplace-inventory-api.js';
+import {
+	MarketplaceApp,
+	MarketplaceDesktopApi,
+	MarketplaceBlockedWindow,
+} from '../../../frontend/app/marketplace/marketplace-desktop-api.js';
 import MarketplacePluginDialog from '../../../frontend/app/marketplace/MarketplacePluginDialog.vue';
 import { MarketplaceInstallPlanSchema } from '../../../frontend/app/marketplace/marketplace-install-types.js';
 
@@ -303,6 +309,87 @@ it('更新图标标注目标版本，取消预览后恢复触发按钮且忽略�
 		expect(report).not.toHaveBeenCalled();
 	} finally {
 		wrapper.unmount();
+		vi.unstubAllGlobals();
+	}
+});
+
+it('依赖跳转关闭后按插件身份恢复管理按钮焦点，不依赖卡片类名', async () => {
+	const { wrapper } = render();
+	const pluginId = '@test/plugin';
+	const item = {
+		pluginId,
+		version: '1.0.0',
+		kind: 'application',
+		enabled: false,
+		source: { kind: 'local' },
+		runtime: null,
+		issue: null,
+		hasBackend: false,
+		dependsOn: {},
+	} as const;
+	document.body.append(wrapper.element);
+	try {
+		await wrapper.setProps({ installed: [item] });
+		wrapper.vm.openDependency(pluginId);
+		await flushPromises();
+		const button = wrapper.get<HTMLButtonElement>('[data-marketplace-plugin] button[aria-label]').element;
+		button.className = 'alternative';
+		const dialog = wrapper.getComponent<typeof UiDialog>('.marketplace-management-dialog');
+		dialog.vm.$emit('update:open', false);
+		await flushPromises();
+		const event = new Event('closeAutoFocus', { cancelable: true });
+		dialog.vm.$emit('closeAutoFocus', event);
+		expect(event.defaultPrevented).toBe(true);
+		expect(document.activeElement).toBe(button);
+	} finally {
+		wrapper.unmount();
+	}
+});
+
+it('受阻窗口随清单切换停用和缺失提示，恢复请求保留调用方身份', async () => {
+	const session = new AbortController();
+	const inventory = markRaw(new MarketplaceInventoryApi(session.signal, { report: vi.fn() }));
+	const provider = {
+		pluginId: '@test/provider',
+		displayName: 'Provider',
+		version: '1.0.0',
+		kind: 'extension',
+		hasBackend: false,
+		dependsOn: {},
+		enabled: false,
+		source: { kind: 'local' },
+		runtime: null,
+		issue: null,
+	};
+	const consumer = {
+		...provider,
+		pluginId: '@test/consumer',
+		enabled: true,
+		dependsOn: { [provider.pluginId]: '^1.0.0' },
+	};
+	vi.stubGlobal(
+		'fetch',
+		vi
+			.fn()
+			.mockResolvedValueOnce(Response.json({ items: [consumer, provider] }))
+			.mockResolvedValueOnce(Response.json({ items: [consumer] })),
+	);
+	const wrapper = mount(MarketplaceBlockedWindow, {
+		props: { inventory, pluginId: consumer.pluginId },
+		global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: appMessages })] },
+	});
+	try {
+		await inventory.refresh();
+		expect(wrapper.text()).toContain('Provider is disabled');
+		expect(wrapper.get('button').text()).toBe('Enable');
+		await inventory.refresh();
+		expect(wrapper.text()).toContain('@test/provider is missing');
+		expect(wrapper.get('button').text()).toBe('Find plugin');
+		await wrapper.get('button').trigger('click');
+		expect(wrapper.emitted('recover')).toEqual([[consumer.pluginId]]);
+	} finally {
+		wrapper.unmount();
+		session.abort();
 		vi.unstubAllGlobals();
 	}
 });

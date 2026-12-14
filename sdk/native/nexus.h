@@ -14,7 +14,8 @@ extern "C" {
 
 /* Bytes are borrowed for the duration of a call. Return 0 for a valid
  * response. The caller releases any non-NULL result using the supplying
- * side's free_buffer, even on error. A method is a NUL-terminated string. */
+ * side's free_buffer, even on error. A method is a nonempty NUL-terminated
+ * string of at most NEXUS_METHOD_MAX bytes excluding the terminator. */
 typedef struct {
     void *ptr;
     size_t len;

@@ -16,6 +16,8 @@ import {
 	type AuthChangePassword,
 	type AuthState,
 } from './auth-http-types.js';
+import { pluginLoginMethods } from './auth-methods.js';
+import type { PluginContributionList } from '../../plugin/runtime/plugin-browser-api.js';
 import type { AuthLoginContribution } from './auth-plugin-api.js';
 
 export { default as AuthPage } from './AuthPage.vue';
@@ -64,6 +66,41 @@ export class AuthApi {
 		const { success, data } = AuthCredentialsSchema.safeParse(credentials);
 		if (!success) throw new CodedError('AUTH_CREDENTIALS_REQUIRED');
 		await this.#change(state.initialized ? authLoginPath : authInitializePath, data, signal);
+	}
+
+	get hasPluginMethods(): boolean {
+		const state = this.#state.value;
+		return !!state?.initialized && state.methods.some(({ pluginId }) => pluginId !== null);
+	}
+
+	async resumePluginLogin(id: string, query: string, contributions: PluginContributionList): Promise<void> {
+		this.#signal.throwIfAborted();
+		if (this.#state.value?.account) throw new CodedError('AUTH_METHOD_UNAVAILABLE');
+		const match = pluginLoginMethods(this.#state.value, contributions.value).find(
+			({ button }) => button?.entry.id === id,
+		)?.button;
+		if (!match?.entry.resume) throw new CodedError('AUTH_METHOD_UNAVAILABLE');
+		const { baseURL, entry } = match;
+		const resume = match.entry.resume;
+		const attempt = new AbortController();
+		const signal = AbortSignal.any([
+			this.#signal,
+			attempt.signal,
+			entry.lifetime.signal,
+			AbortSignal.timeout(35_000),
+		]);
+		try {
+			await pTimeout(
+				this.runPluginLogin(baseURL, signal, (action) => resume(action, query)),
+				{
+					milliseconds: Infinity,
+					signal,
+				},
+			);
+		} finally {
+			// 回跳已返回或失败后，不再接受插件迟到的完成回调。
+			attempt.abort();
+		}
 	}
 
 	async runPluginLogin(baseURL: string, signal: AbortSignal, run: AuthLoginContribution['start']): Promise<void> {

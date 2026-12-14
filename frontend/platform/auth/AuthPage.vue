@@ -3,14 +3,11 @@
 	import { computed, nextTick, onScopeDispose, ref, shallowRef, toValue, useTemplateRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { RefreshCw, LockKeyhole, UserRound, Eye, EyeOff, PanelsTopLeft, Puzzle, Terminal } from '@lucide/vue';
-	import type { PluginContributionList, PluginLoginEntry } from '../../plugin/runtime/plugin-browser-api.js';
+	import type { PluginContributionList } from '../../plugin/runtime/plugin-browser-api.js';
 	import { UiButton, UiInput, UiField } from '../../ui/ui-base-api.js';
 	import type { AuthApi } from './auth-api.js';
 
-	interface LoginButton {
-		readonly entry: PluginLoginEntry;
-		readonly baseURL: string;
-	}
+	import { pluginLoginMethods, type PluginLoginMethod } from './auth-methods.js';
 
 	const { auth, contributions, preloginPending } = defineProps<{
 		auth: AuthApi;
@@ -29,25 +26,10 @@
 	);
 	const username = ref('');
 	const password = ref('');
-	const active = shallowRef<LoginButton & { controller: AbortController }>();
+	const active = shallowRef<PluginLoginMethod & { controller: AbortController }>();
 	const pending = computed(() => loading.value || !!state.value?.account);
 	const pendingMethod = computed(() => (pending.value ? active.value?.entry : undefined));
-	const methods = computed(() => {
-		const session = state.value;
-		if (!session?.initialized) return [];
-		return session.methods.flatMap(({ pluginId, id, baseURL }) => {
-			if (pluginId === null) return [];
-			const entry = contributions.value.find(
-				(entry): entry is PluginLoginEntry =>
-					entry.kind === 'login' &&
-					entry.id === id &&
-					entry.context.self.id === pluginId &&
-					!entry.lifetime.signal.aborted,
-			);
-			if (!entry && (!preloginPending || session.account)) return [];
-			return [{ key: `${pluginId}:${id}`, button: entry ? { entry, baseURL } : undefined }];
-		});
-	});
+	const methods = computed(() => pluginLoginMethods(state.value, contributions.value, preloginPending));
 
 	onScopeDispose(() => page.abort());
 
@@ -98,7 +80,7 @@
 		await run(() => auth.refresh(page.signal));
 	}
 
-	async function startMethod(button: LoginButton): Promise<void> {
+	async function startMethod(button: PluginLoginMethod): Promise<void> {
 		if (pending.value || !methods.value.some(({ button: current }) => current === button)) return;
 		const { entry, baseURL } = button;
 		const controller = new AbortController();

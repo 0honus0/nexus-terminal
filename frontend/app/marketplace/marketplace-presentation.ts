@@ -4,7 +4,11 @@ import prerelease from 'semver/functions/prerelease.js';
 import valid from 'semver/functions/valid.js';
 import type { UiBadgeProps } from '../../ui/ui-component-types.js';
 import type { PluginManifest } from '../../plugin/runtime/plugin-manifest-types.js';
-import type { PluginReadiness, PluginRuntimeInfo } from '../../plugin/runtime/plugin-state-types.js';
+import type {
+	PluginReadiness,
+	PluginRuntimeInfo,
+	PluginRuntimeIssue,
+} from '../../plugin/runtime/plugin-state-types.js';
 import type { MarketplacePlugin } from './marketplace-types.js';
 import type { MarketplaceCatalogPlugin } from './marketplace-catalog-types.js';
 
@@ -156,6 +160,16 @@ export function marketplaceInstalledPresentation<T extends { id: string; readine
 	return { status: 'configuration', configuration };
 }
 
+const dependencyIssues = {
+	PLUGIN_DEPENDENCY_NOT_RUNNING: true,
+	PLUGIN_DEPENDENCY_NOT_READY: true,
+	PLUGIN_DEPENDENCY_VERSION_MISMATCH: true,
+	PLUGIN_DEPENDENCY_CYCLE: true,
+	PLUGIN_DEPENDENCY_SETUP_FAILED: true,
+	PLUGIN_START_FAILED: false,
+	PLUGIN_STOP_FAILED: false,
+} satisfies Record<PluginRuntimeIssue['code'], boolean>;
+
 function marketplaceInstalledStatus({
 	enabled,
 	hasBackend,
@@ -165,7 +179,7 @@ function marketplaceInstalledStatus({
 	if (runtime?.runtime === 'stopping') return 'stopping';
 	if (!enabled) return 'disabled';
 	if (issue || runtime?.runtime === 'failed') return 'failed';
-	if (runtime?.issues.some(({ code }) => code.startsWith('PLUGIN_DEPENDENCY_'))) return 'blocked';
+	if (runtime?.issues.some(({ code }) => dependencyIssues[code])) return 'blocked';
 	if (runtime?.runtime === 'running') {
 		if (runtime.readiness.state === 'ready') return 'available';
 		return runtime.readiness.reason ? 'configuration' : 'starting';

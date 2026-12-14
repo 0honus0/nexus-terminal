@@ -15,14 +15,15 @@ import (
 
 	"github.com/0honus0/nexus-terminal/internal/app/marketplace"
 	"github.com/0honus0/nexus-terminal/internal/app/settings"
+	"github.com/0honus0/nexus-terminal/internal/platform/storage"
 	"github.com/0honus0/nexus-terminal/internal/platform/web"
-	"github.com/0honus0/nexus-terminal/internal/plugin/backend"
 	"github.com/google/uuid"
 )
 
 const (
-	backupID   = "@nexus-terminal/backup"
-	backupPath = "/api/plugins/%40nexus-terminal%2Fbackup"
+	PluginID    = "@nexus-terminal/backup"
+	planChanged = "BACKUP_RESTORE_PLAN_CHANGED"
+	backupPath  = "/api/plugins/%40nexus-terminal%2Fbackup"
 )
 
 type restoreJob struct {
@@ -47,7 +48,7 @@ type Service struct {
 	DB       *sql.DB
 	Settings *settings.Service
 	Market   *marketplace.Service
-	Backends *backend.Service
+	Storage  *storage.Service
 	Publish  func(pluginID, name string, value any)
 
 	mu      sync.Mutex
@@ -78,7 +79,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+backupPath+"/preview", s.preview)
 	mux.HandleFunc("POST "+backupPath+"/restore", s.restore)
 	mux.HandleFunc("GET "+backupPath+"/status", s.status)
-	s.Publish(backupID, "backup.status", s.current)
+	s.Publish(PluginID, "backup.status", s.current)
 }
 
 // At most one archive may be resident or deriving a password key at a time.
@@ -129,7 +130,7 @@ func (s *Service) setJob(job restoreJob) {
 	s.mu.Lock()
 	s.current = status
 	s.mu.Unlock()
-	s.Publish(backupID, "backup.status", status)
+	s.Publish(PluginID, "backup.status", status)
 }
 
 // Zod checks JavaScript string lengths in UTF-16 code units.
@@ -182,7 +183,9 @@ func archiveFailure(w http.ResponseWriter, err error, fallback string) {
 		web.Fail(w, http.StatusBadRequest, err.Error())
 	case errTooLarge:
 		web.Fail(w, http.StatusRequestEntityTooLarge, err.Error())
-	case errMismatch, errDependency, errVersion, marketplace.ErrInventoryChanged, errRelationship, errTrigger:
+	case marketplace.ErrInventoryChanged:
+		web.Fail(w, http.StatusConflict, planChanged)
+	case errMismatch, errDependency, errVersion, errRelationship, errTrigger:
 		web.Fail(w, http.StatusConflict, err.Error())
 	default:
 		web.Fail(w, http.StatusInternalServerError, fallback)
@@ -307,7 +310,9 @@ func (s *Service) apply(job restoreJob, values *archive) {
 	defer cancel()
 	if err := s.replace(ctx, values); err != nil {
 		switch err {
-		case marketplace.ErrInventoryChanged, errTrigger, errRelationship:
+		case marketplace.ErrInventoryChanged:
+			job.Error = planChanged
+		case errTrigger, errRelationship:
 			job.Error = err.Error()
 		}
 		job.State = "failed"

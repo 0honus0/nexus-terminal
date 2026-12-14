@@ -3,8 +3,8 @@ import pTimeout from 'p-timeout';
 import { shallowRef, watch, type WatchHandle } from 'vue';
 import { AuthApi } from '../../platform/auth/auth-api.js';
 import { LogApi, LogWriter } from '../../platform/log/log-api.js';
-import { MarketplaceFrontendSource, readMarketplaceInstalled } from '../../app/marketplace/marketplace-frontend-api.js';
-import type { MarketplacePlugin } from '../../app/marketplace/marketplace-types.js';
+import { MarketplaceFrontendSource } from '../../app/marketplace/marketplace-frontend-api.js';
+import { MarketplaceInventoryApi } from '../../app/marketplace/marketplace-inventory-api.js';
 import { PluginRuntime } from '../../plugin/runtime/plugin-browser-api.js';
 import { StateClient } from '../../platform/state/state-api.js';
 import { CodedError } from '../../platform/errors/error-api.js';
@@ -57,7 +57,7 @@ export class App {
 	#imports: Promise<void> | undefined;
 	#stopAuth: WatchHandle | undefined;
 	#phase: AbortController | undefined;
-	#initialInstalled: Promise<readonly MarketplacePlugin[] | undefined> | undefined;
+	readonly #inventory = shallowRef<MarketplaceInventoryApi>();
 	#sessionCheck: { signal: AbortSignal; task: Promise<void> } | undefined;
 	#sessionRetry: ReturnType<typeof setTimeout> | undefined;
 	#recoveringState: StateClient | undefined;
@@ -100,8 +100,8 @@ export class App {
 		return this.#source.runtime;
 	}
 
-	get initialInstalled() {
-		return this.#initialInstalled;
+	get inventory() {
+		return this.#inventory.value;
 	}
 
 	/** 认证状态决定插件清单来源。登录前后的同一修订可以复用加载器与实例。 */
@@ -131,6 +131,7 @@ export class App {
 		this.#controller.abort();
 		this.#stopAuth?.();
 		this.#phase?.abort();
+		this.#inventory.value = undefined;
 		clearTimeout(this.#sessionRetry);
 		this.#state.value?.close();
 		return this.#plugins.close();
@@ -156,35 +157,37 @@ export class App {
 	#enter(account: 'owner' | null, wasAuthenticated: boolean): void {
 		this.#phase?.abort();
 		this.#phase = new AbortController();
-		this.#initialInstalled = undefined;
+		this.#inventory.value = undefined;
 		clearTimeout(this.#sessionRetry);
 		this.#recoveringState = undefined;
 		this.#state.value?.close();
 		this.#state.value = undefined;
 		this.#desktopPluginsReady.value = false;
 		this.#preloginPending.value = account === null;
+		if (wasAuthenticated && this.#resumingLogin.value) this.#finishLoginRedirect(location.pathname);
 		if (account) {
-			this.#resumingLogin.value = false;
 			const { signal } = this.#phase;
 			// 清单和桌面组件并行读取，首屏继续等到安装数量已知或读取超时。
-			this.#initialInstalled = readMarketplaceInstalled(
-				AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
-			).catch(() => {
-				if (!signal.aborted)
-					this.log.report({ source: 'marketplace', level: 'warn', code: 'MARKETPLACE_PLUGINS_READ_FAILED' });
-				return undefined;
-			});
+			this.#inventory.value = new MarketplaceInventoryApi(signal, this.log);
+			void this.#inventory.value.refresh();
 			// 首份清单或入口长时间不可用时，仍进入桌面。状态连接继续正常恢复。
 			const deadline = setTimeout(() => {
 				if (this.#desktopPluginsReady.value) return;
 
-				this.#desktopPluginsReady.value = true;
+				this.#finishDesktopStart();
 				this.log.report({ source: 'app', level: 'warn', code: 'APP_INSTALLED_PLUGINS_FAILED' });
 			}, 15_000);
 			this.#phase.signal.addEventListener('abort', () => clearTimeout(deadline), { once: true });
 			this.preparePlugins();
 			this.#connect();
 		} else void this.#startPrelogin(this.#phase.signal, wasAuthenticated);
+	}
+
+	#finishDesktopStart(): void {
+		// 已登录时的回跳可能用于绑定账户。先让插件在激活时处理自己的返回参数，
+		// 再于首次同步结束、失败或超时时清理路由。此流程不会发起匿名登录。
+		if (this.#resumingLogin.value) this.#finishLoginRedirect(location.pathname);
+		this.#desktopPluginsReady.value = true;
 	}
 
 	#connect(): void {
@@ -207,15 +210,14 @@ export class App {
 			});
 			state = client;
 			this.#source.connect(client, () => {
-				if (!this.#controller.signal.aborted && this.#state.value === client)
-					this.#desktopPluginsReady.value = true;
+				if (!this.#controller.signal.aborted && this.#state.value === client) this.#finishDesktopStart();
 			});
 			this.#state.value = client;
 			client.open();
 		} catch {
 			this.#state.value = undefined;
 			state?.close();
-			this.#desktopPluginsReady.value = true;
+			this.#finishDesktopStart();
 			this.log.report({ source: 'app', level: 'error', code: 'APP_INSTALLED_PLUGINS_FAILED' });
 		}
 	}
@@ -251,8 +253,7 @@ export class App {
 		// 退出会话先清理旧实例。登录时由会话快照接管，已加载的公开实例继续使用。
 		if (reset) await this.#source.reset();
 		if (signal.aborted) return;
-		const state = this.auth.state.value;
-		if (state?.initialized && state.methods.some(({ pluginId }) => pluginId !== null)) this.preparePlugins();
+		if (this.auth.hasPluginMethods) this.preparePlugins();
 
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
@@ -297,27 +298,7 @@ export class App {
 			const id = loginRedirectRoute.exec(pathname)?.[1];
 			if (!id || !search) return;
 			history.replaceState(history.state, '', pathname);
-			const methods = this.auth.state.value?.methods;
-			const candidates = this.#plugins.contributions.value.flatMap((entry) => {
-				if (entry.kind !== 'login' || entry.id !== id || !entry.resume || entry.lifetime.signal.aborted)
-					return [];
-				const method = methods?.find(
-					({ pluginId, id }) => pluginId === entry.context.self.id && id === entry.id,
-				);
-				return method ? [{ entry, method, resume: entry.resume }] : [];
-			});
-			const [candidate] = candidates;
-			if (!candidate || candidates.length !== 1) throw new CodedError('AUTH_METHOD_UNAVAILABLE');
-			const { entry, method, resume } = candidate;
-			const signal = AbortSignal.any([
-				this.#controller.signal,
-				entry.lifetime.signal,
-				AbortSignal.timeout(35_000),
-			]);
-			await pTimeout(
-				this.auth.runPluginLogin(method.baseURL, signal, (action) => resume(action, search)),
-				{ milliseconds: Infinity, signal },
-			);
+			await this.auth.resumePluginLogin(id, search, this.contributions);
 		} catch (cause) {
 			this.auth.reportFailure(cause);
 		} finally {

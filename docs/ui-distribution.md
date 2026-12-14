@@ -16,23 +16,28 @@
 
 ## 在业务视图中调整基础组件
 
-`UiInput` 实例公开 `focus(options?: FocusOptions)` 和 `select()`。搜索框通过 Vue 组件引用聚焦或全选，不查询内部 DOM。
+`UiButton` 实例公开 `focus(options?: FocusOptions): boolean`。按钮已脱离文档、禁用或位于 inert 区域时返回 false，调用原生聚焦时返回 true。`UiInput` 实例公开 `focus(options?: FocusOptions)` 和 `select()`。搜索框通过 Vue 组件引用聚焦或全选，不查询内部 DOM。
+
+在 `UiCard` 上设置 `--ui-card-icon-size` 调整 `icon` 属性提供的图标。使用 `#icon` 时由插槽内容指定尺寸。`UiTabs` 在当前选中的 `tabs-trigger` 和 `tabs-panel` 上提供 `data-ui-active`，固定面板高度时 `tabs-panels` 带有 `data-stable`。菜单触发器用 `aria-expanded="true"` 表示已展开。
+
+`UiScrollArea` 的 `focus(options?: FocusOptions)` 与 `scrollTop()` 作用在实际滚动节点上。浮动滚动条模式允许通过 `contentClass` 为内容层指定类名，选择器无需依赖视口和内容层之间的结构。
 
 优先使用组件属性、插槽和公开的 `--ui-*` 变量。需要定位组件根节点时，使用组件已有的 `data-ui`，例如 `[data-ui='button']` 和 `[data-ui='action-card']`。纯图标按钮带有 `[data-ui-icon-only]`。`.ui-count` 是可直接应用于自有元素的全局数字样式。只有下表列出的内部部件开放 `data-ui-part`。宿主业务模块和插件都遵守这一约定，避免依赖组件私有类名、固定标签或节点层级。
 
-| 组件            | `data-ui-part` 的值                                                                                                                      |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `UiActionCard`  | `action-card-content`                                                                                                                    |
-| `UiButton`      | `button-content`、`button-leading`                                                                                                       |
-| `UiCard`        | `card-main`、`card-icon`、`card-body`、`card-title-line`、`card-title-end`、`card-description`、`card-tags`、`card-side`、`card-actions` |
-| `UiDialog`      | `dialog-surface`、`dialog-header`、`dialog-heading`、`dialog-title`、`dialog-close`、`dialog-body`、`dialog-footer`                      |
-| `UiEmptyState`  | `empty-state-icon`                                                                                                                       |
-| `UiFormRow`     | `form-row-control`                                                                                                                       |
-| `UiListItem`    | `list-item-icon`、`list-item-description`、`list-item-actions`                                                                           |
-| `UiProgressRow` | `progress-row-label`                                                                                                                     |
-| `UiSection`     | `section-header`、`section-heading`、`section-trigger`                                                                                   |
-| `UiTabs`        | `tabs-list`、`tabs-trigger`、`tabs-panels`、`tabs-panel`                                                                                 |
-| `UiToolbar`     | `toolbar-content`                                                                                                                        |
+| 组件            | `data-ui-part` 的值                                                                                                                                    |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `UiActionCard`  | `action-card-content`                                                                                                                                  |
+| `UiButton`      | `button-content`、`button-leading`                                                                                                                     |
+| `UiCard`        | `card-main`、`card-icon`、`card-body`、`card-title`、`card-title-line`、`card-title-end`、`card-description`、`card-tags`、`card-side`、`card-actions` |
+| `UiDialog`      | `dialog-surface`、`dialog-header`、`dialog-heading`、`dialog-title`、`dialog-close`、`dialog-body`、`dialog-footer`                                    |
+| `UiEmptyState`  | `empty-state-icon`、`empty-state-glyph`、`empty-state-title`                                                                                           |
+| `UiField`       | `field-label`                                                                                                                                          |
+| `UiFormRow`     | `form-row-icon`、`form-row-label`、`form-row-control`                                                                                                  |
+| `UiListItem`    | `list-item-icon`、`list-item-description`、`list-item-actions`                                                                                         |
+| `UiProgressRow` | `progress-row-label`                                                                                                                                   |
+| `UiSection`     | `section-header`、`section-heading`、`section-trigger`                                                                                                 |
+| `UiTabs`        | `tabs-list`、`tabs-icon`、`tabs-trigger`、`tabs-panels`、`tabs-panel`                                                                                  |
+| `UiToolbar`     | `toolbar-content`                                                                                                                                      |
 
 将样式限制在自己的业务容器内。在 Vue 的 scoped 样式中可这样调整卡片的主操作区。
 
@@ -41,6 +46,8 @@
 	padding-inline: 12px;
 }
 ```
+
+使用 `data-ui-tooltip` 提供纯文字提示。提示打开时，最近的 `data-ui-tooltip-region` 容器会带上 `data-ui-tooltip-open`，关闭时移除。在该容器或带有 `data-ui-tooltip-toggle` 的触发器上监听 `ui-tooltip-open-change`，事件的 `detail` 是当前是否打开的布尔值。事件不冒泡。自动收起的工具栏据此判断是否仍需保持展开。
 
 手势处理也可使用 `target.closest('[data-ui-part="dialog-header"]')` 判断触点。部件随内容按需渲染，例如未传入页脚插槽时没有 `dialog-footer`。若插件依赖新增的部件，需要声明提供该部件的最低宿主版本。新增业务组合控件可以自行提供样式接口，随插件交付。
 

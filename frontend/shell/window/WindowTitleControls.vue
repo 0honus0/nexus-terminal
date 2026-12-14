@@ -15,7 +15,7 @@
 	const tabsList = ref<{ $el?: HTMLElement }>();
 
 	function revealActiveTab() {
-		const activeTab = tabsList.value?.$el?.querySelector<HTMLElement>(".window-tab:has([data-state='active'])");
+		const activeTab = tabsList.value?.$el?.querySelector<HTMLElement>(".window-tab[data-active='true']");
 		activeTab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 		return activeTab;
 	}
@@ -137,6 +137,7 @@
 			>
 				<div
 					class="window-tab"
+					:data-active="tab.id === tabs.activeId"
 					:data-tone="tab.status?.tone"
 					:data-ui-tooltip="tab.status ? tab.label + ' · ' + tab.status.label : undefined"
 				>
@@ -281,7 +282,7 @@
 		color: color-mix(in srgb, var(--ui-text) 25%, var(--ui-muted));
 		transition: color var(--ui-motion-duration, 150ms) ease;
 	}
-	.window-tab:has([data-state='inactive']) + .window-tab:has([data-state='inactive'])::before {
+	.window-tab[data-active='false'] + .window-tab[data-active='false']::before {
 		position: absolute;
 		inset-block: 0;
 		inset-inline-start: calc((var(--_tab-gap) + 1px) / -2);
@@ -298,7 +299,7 @@
 		.window-tabs__list {
 			--_tab-hover-inset: clamp(3px, calc(var(--_titlebar-height) - 30px), 6px);
 		}
-		.window-tab:has([data-state='inactive'])::after {
+		.window-tab[data-active='false']::after {
 			position: absolute;
 			inset: 0 0 var(--_tab-hover-inset);
 			z-index: -1;
@@ -309,14 +310,14 @@
 			content: '';
 			transition: opacity var(--ui-motion-duration, 150ms) ease;
 		}
-		.window-tab:has([data-state='inactive']):hover {
+		.window-tab[data-active='false']:hover {
 			color: var(--ui-text);
 		}
-		.window-tab:has([data-state='inactive']):hover::after {
+		.window-tab[data-active='false']:hover::after {
 			opacity: 1;
 		}
-		.window-tab:has([data-state='inactive']):hover::before,
-		.window-tab:hover + .window-tab:has([data-state='inactive'])::before {
+		.window-tab[data-active='false']:hover::before,
+		.window-tab:hover + .window-tab[data-active='false']::before {
 			opacity: 0;
 		}
 	}
@@ -338,14 +339,14 @@
 	.window-tab:is([data-tone='warning'], [data-tone='danger']) {
 		color: var(--ui-text);
 	}
-	.window-tab:has([data-state='active']) {
+	.window-tab[data-active='true'] {
 		z-index: 1;
 		border-radius: var(--_tab-top-radius) var(--_tab-top-radius) 0 0;
 		background: var(--_window-tab-surface);
 		color: var(--ui-text);
 	}
-	.window-tab:has([data-state='active'])::before,
-	.window-tab:has([data-state='active'])::after {
+	.window-tab[data-active='true']::before,
+	.window-tab[data-active='true']::after {
 		position: absolute;
 		bottom: 0;
 		width: calc(var(--_tab-bottom-radius) + 1px);
@@ -353,7 +354,7 @@
 		pointer-events: none;
 		content: '';
 	}
-	.window-tab:has([data-state='active'])::before {
+	.window-tab[data-active='true']::before {
 		right: calc(100% - 1px);
 		background: radial-gradient(
 			circle at top left,
@@ -361,7 +362,7 @@
 			var(--_window-tab-surface) var(--_tab-bottom-radius)
 		);
 	}
-	.window-tab:has([data-state='active'])::after {
+	.window-tab[data-active='true']::after {
 		left: calc(100% - 1px);
 		background: radial-gradient(
 			circle at top right,
@@ -369,9 +370,9 @@
 			var(--_window-tab-surface) var(--_tab-bottom-radius)
 		);
 	}
-	.window-tab[data-tone='warning']:has([data-state='active']),
-	.window-tab[data-tone='danger']:has([data-state='active']),
-	.window-tab[data-tone='info']:has([data-state='active']) {
+	.window-tab[data-tone='warning'][data-active='true'],
+	.window-tab[data-tone='danger'][data-active='true'],
+	.window-tab[data-tone='info'][data-active='true'] {
 		box-shadow: inset 0 2.5px 0 var(--_tab-tone);
 	}
 	.window-tab__dot {
@@ -382,7 +383,7 @@
 		flex: none;
 		transition: box-shadow var(--ui-motion-duration, 150ms) ease;
 	}
-	.window-tab:has([data-state='active']) .window-tab__dot,
+	.window-tab[data-active='true'] .window-tab__dot,
 	.window-tab:is([data-tone='warning'], [data-tone='danger']) .window-tab__dot {
 		box-shadow: 0 0 0 3px color-mix(in srgb, var(--_tab-tone) 18%, transparent);
 	}
@@ -439,7 +440,7 @@
 	}
 	.window-tab:hover > :deep([data-ui='button']),
 	.window-tab:focus-within > :deep([data-ui='button']),
-	.window-tab:has([data-state='active']) > :deep([data-ui='button']) {
+	.window-tab[data-active='true'] > :deep([data-ui='button']) {
 		opacity: 1;
 	}
 	.window-tabs > :deep([data-ui='button']) {

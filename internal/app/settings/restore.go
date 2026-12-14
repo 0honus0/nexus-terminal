@@ -4,7 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"maps"
+
+	"github.com/0honus0/nexus-terminal/internal/platform/storage"
 )
 
 // Export reads the owner's value from the same snapshot as the other data.
@@ -15,35 +16,48 @@ func Export(ctx context.Context, tx *sql.Tx) (string, error) {
 	return value, err
 }
 
-// Restore writes a complete snapshot atomically with related data. Take the
-// settings lock before opening the transaction, just as update does before
-// using the single SQLite connection. The callback must use the supplied
-// transaction for its checks and writes, leaving commit and publication here.
-func (s *Service) Restore(ctx context.Context, values map[string]any, apply func(*sql.Tx) error) error {
-	if !validSettings(values, false) {
-		return errInvalid
+// Validate checks the same complete value used for persisted preferences.
+func Validate(value string) error {
+	_, err := parse([]byte(value))
+	return err
+}
+
+func CheckRestore(ctx context.Context, tx *sql.Tx) error {
+	return storage.CheckReplacement(ctx, tx, "preferences")
+}
+
+// WriteRestore applies the validated preferences in the caller's transaction.
+type WriteRestore func(*sql.Tx) error
+
+// WithRestore serializes with ordinary updates before the caller acquires
+// the SQLite connection. The caller must execute write once and return the
+// transaction's commit result. Keep the lock through publication.
+func (s *Service) WithRestore(ctx context.Context, value string, commit func(write WriteRestore) error) error {
+	values, err := parse([]byte(value))
+	if err != nil {
+		return err
 	}
-	values = maps.Clone(values)
 	raw, err := json.Marshal(values)
 	if err != nil {
 		return err
 	}
 	s.write.Lock()
 	defer s.write.Unlock()
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := apply(tx); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	saved := snapshot{Preferences: values}
-	if err := tx.QueryRowContext(ctx, "UPDATE preferences SET value=?, revision=revision+1 WHERE id='owner' RETURNING revision", string(raw)).Scan(&saved.Revision); err != nil {
+	write := func(tx *sql.Tx) error {
+		if saved.Revision != 0 {
+			return errInvalid
+		}
+		return tx.QueryRowContext(ctx, "UPDATE preferences SET value=?, revision=revision+1 WHERE id='owner' RETURNING revision", string(raw)).Scan(&saved.Revision)
+	}
+	if err := commit(write); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return err
+	if saved.Revision == 0 {
+		return errInvalid
 	}
 	s.Publish(PluginID, "preferences", saved)
 	return nil

@@ -17,6 +17,9 @@ it('selects panels, preserving inactive content only when stable height is reque
 	expect(wrapper.findAll('[role="tabpanel"]')).toHaveLength(2);
 	await wrapper.findAll('[role="tab"]')[1]!.trigger('mousedown', { button: 0 });
 	expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['b']);
-	expect(wrapper.findAll('[role="tabpanel"]')[0]!.attributes('data-state')).toBe('inactive');
+	expect(wrapper.get('[data-ui-part="tabs-panel"][data-ui-active]').text()).toBe('Second');
+	expect(wrapper.get('[data-ui-part="tabs-trigger"][data-ui-active]').text()).toBe('B');
+	expect(wrapper.get('[data-ui-part="tabs-panels"]').attributes()).toHaveProperty('data-stable');
+	expect(wrapper.get('[data-ui-part="tabs-panel"]:not([data-ui-active])').text()).toBe('First');
 	wrapper.unmount();
 });

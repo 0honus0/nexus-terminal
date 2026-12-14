@@ -33,19 +33,15 @@ func AllowsRPC(caller, provider, method string) bool {
 		switch method {
 		case "resolve":
 			return caller == "@nexus-terminal/connections" || caller == "@nexus-terminal/remote-desktop"
-		case "connections.references":
+		case "references":
 			return caller == "@nexus-terminal/connections"
 		}
 	}
 	return true
 }
 
-// VaultStorage contains installation-bound ciphertext. It requires re-sealing
-// before it can be used on a different installation.
-const VaultStorage = "@nexus-terminal/credentials"
-
 // PortableStorage is an export grant, independent of login and RPC access.
 // Installing a plugin alone must never opt its data into portable archives.
 func PortableStorage() []string {
-	return []string{VaultStorage, "@nexus-terminal/connections", "@nexus-terminal/file-manager", "@nexus-terminal/remote-desktop", "@nexus-terminal/workspace"}
+	return []string{"@nexus-terminal/credentials", "@nexus-terminal/connections", "@nexus-terminal/file-manager", "@nexus-terminal/remote-desktop", "@nexus-terminal/workspace"}
 }

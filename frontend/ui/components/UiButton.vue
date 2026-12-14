@@ -1,7 +1,7 @@
 <script setup lang="ts">
 	import type { UiButtonProps } from '../ui-component-types.js';
 
-	import type { VNodeChild } from 'vue';
+	import { useTemplateRef, type VNodeChild } from 'vue';
 
 	const props = withDefaults(defineProps<UiButtonProps>(), {
 		appearance: 'soft',
@@ -21,6 +21,17 @@
 		trailing?: () => VNodeChild;
 	}>();
 
+	const button = useTemplateRef<HTMLButtonElement>('button');
+
+	defineExpose({
+		focus(options?: FocusOptions): boolean {
+			const target = button.value;
+			if (!target?.isConnected || target.disabled || target.closest('[inert]')) return false;
+			target.focus(options);
+			return true;
+		},
+	});
+
 	function animateIcon() {
 		return props.loadingAnimation === 'icon' && (props.iconOnly || !!slots.leading);
 	}
@@ -32,6 +43,7 @@
 
 <template>
 	<button
+		ref="button"
 		data-ui="button"
 		:data-ui-icon-only="props.iconOnly || undefined"
 		:data-ui-tooltip="

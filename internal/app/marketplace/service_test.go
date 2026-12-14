@@ -9,6 +9,8 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,18 +21,18 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/0honus0/nexus-terminal/internal/platform/storage"
 	"github.com/0honus0/nexus-terminal/internal/plugin/assets"
-	"github.com/0honus0/nexus-terminal/internal/plugin/backend"
 	"github.com/0honus0/nexus-terminal/internal/plugin/catalog"
+	"github.com/0honus0/nexus-terminal/internal/plugin/runtime"
 	"github.com/google/uuid"
 	_ "modernc.org/sqlite"
 )
 
 type testHost struct {
 	db       *sql.DB
-	catalog  catalog.Service
 	assets   assets.Store
-	backends backend.Service
+	backends runtime.Service
 	market   *Service
 	mux      *http.ServeMux
 	events   chan []operation
@@ -50,13 +52,10 @@ func (h *testHost) start(t *testing.T) {
 	db.SetMaxOpenConns(1)
 	h.db = db
 	t.Cleanup(func() { db.Close() })
-	h.catalog.DB = db
-	check(t, h.catalog.Init(t.Context()))
-	t.Cleanup(h.catalog.Close)
 	h.assets.Directory = t.TempDir()
 	check(t, h.assets.Init(t.Context()))
 	t.Cleanup(h.assets.Close)
-	h.backends.DB = db
+	h.backends.Storage = &storage.Service{DB: db}
 	h.backends.Directory = t.TempDir()
 	h.backends.Publish = h.publish
 	check(t, h.backends.Init(t.Context()))
@@ -70,13 +69,12 @@ func (h *testHost) restart(t *testing.T) {
 		h.market.Close()
 	}
 	h.events = make(chan []operation, 128)
-	h.market = &Service{DB: h.db, Catalog: &h.catalog, Assets: &h.assets, Backends: &h.backends, Publish: h.publish}
+	h.market = &Service{DB: h.db, Builtins: []string{PluginID}, Assets: &h.assets, Backends: &h.backends, Publish: h.publish}
 	check(t, h.market.Init(t.Context()))
 	t.Cleanup(h.market.Close)
 	h.mux = http.NewServeMux()
 	h.market.Register(h.mux)
-	h.catalog.Register(h.mux)
-	h.assets.Register(h.mux)
+	h.market.RegisterPublic(h.mux, func(*http.Request) bool { return true })
 	h.backends.Register(h.mux)
 }
 
@@ -199,7 +197,7 @@ func (h *testHost) previewWithDescription(t *testing.T, intercept func(http.Resp
 		json.NewEncoder(w).Encode(plugins)
 	})
 	var repo catalog.Repository
-	h.request(t, "POST", strings.TrimSuffix(base, "/manager")+"/repositories", map[string]string{"url": server.URL + "/catalog.json"}, 201, &repo)
+	h.request(t, "POST", repositoryBase+"/repositories", map[string]string{"url": server.URL + "/catalog.json"}, 201, &repo)
 	var plan installPreview
 	h.request(t, "POST", base+"/install-plan", catalog.Source{Kind: "repository", PluginID: appID, RepositoryID: repo.ID, Version: "1.0.0"}, 200, &plan)
 	if len(plan.Blockers) != 0 || len(plan.Steps) != 2 || plan.Steps[0].Package.Name != themeID {
@@ -346,14 +344,11 @@ func TestBrowserPluginLifecycle(t *testing.T) {
 		t.Fatalf("retained %+v", retainedData)
 	}
 	// 卸载后只删除该包保留的数据，并让另一包的数据保持可用。
-	_, err := h.db.Exec("INSERT INTO backend_storage(plugin_id,key,value) VALUES(?, 'settings', ?), (?, 'settings', ?)", appID, []byte("true"), themeID, []byte("false"))
-	check(t, err)
+	check(t, h.backends.Storage.Set(t.Context(), appID, "settings", []byte("true")))
+	check(t, h.backends.Storage.Set(t.Context(), themeID, "settings", []byte("false")))
 	h.command(t, "POST", "/clear-data", map[string]any{"pluginId": appID}, "")
-	var owner string
-	check(t, h.db.QueryRow("SELECT plugin_id FROM backend_storage").Scan(&owner))
-	if owner != themeID {
-		t.Fatalf("unexpected remaining storage owner %q", owner)
-	}
+	h.assertStored(t, appID, "settings", "")
+	h.assertStored(t, themeID, "settings", "false")
 	h.request(t, "GET", base+"/retained-data", nil, 200, &retainedData)
 	if len(retainedData.Items) != 0 {
 		t.Fatal("retained data was not cleared")
@@ -439,7 +434,7 @@ func TestRepositoryRemovedDuringDownload(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("download did not start")
 	}
-	h.request(t, "DELETE", strings.TrimSuffix(base, "/manager")+"/repositories/"+plan.Target.RepositoryID, nil, 204, nil)
+	h.request(t, "DELETE", repositoryBase+"/repositories/"+plan.Target.RepositoryID, nil, 204, nil)
 	close(release)
 	h.wait(t, op.ID, changed)
 	if len(h.market.snapshot()) != 0 {
@@ -583,7 +578,7 @@ func TestDependencyClearsSatisfiedAttemptsFromOtherRepositories(t *testing.T) {
 
 func TestCleanupStatus(t *testing.T) {
 	var updates int
-	b := &backend.Service{Directory: t.TempDir()}
+	b := &runtime.Service{Directory: t.TempDir()}
 	s := &Service{Backends: b, Publish: func(id, topic string, data any) {
 		status, ok := data.(map[string]bool)
 		if id != PluginID || topic != "marketplace.cleanup" || !ok || len(status) != 1 || status["restartRequired"] {
@@ -597,7 +592,7 @@ func TestCleanupStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	b.DB = db
+	b.Storage = &storage.Service{DB: db}
 	if err := b.Init(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -646,5 +641,53 @@ func TestLargeInstallPreviewUsesCompactConfirmation(t *testing.T) {
 	op := h.command(t, "POST", "/install", plan.confirmation(), "")
 	if op.Change.Revision != plan.Revision || !slices.Equal(op.Completed, []string{themeID, appID}) {
 		t.Fatal("operation did not install the confirmed plan")
+	}
+}
+
+func TestIssueClassifiesWrappedAssetErrors(t *testing.T) {
+	for err, want := range map[error]string{
+		assets.ErrMissing:  "MARKETPLACE_PACKAGE_MISSING",
+		assets.ErrPackage:  "MARKETPLACE_PACKAGE_INVALID",
+		assets.ErrIdentity: "MARKETPLACE_PACKAGE_IDENTITY_MISMATCH",
+		assets.ErrFetch:    "MARKETPLACE_PLUGIN_FETCH_FAILED",
+		assets.ErrFrontend: "MARKETPLACE_FRONTEND_INVALID",
+	} {
+		if got := assetIssue(fmt.Errorf("stage: %w", err), invalidBackend); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+	if got := assetIssue(errors.New(assets.ErrMissing.Error()), invalidBackend); got != invalidBackend {
+		t.Fatal("matched an error by text")
+	}
+}
+
+func TestInventoryIsolatedFromRegistry(t *testing.T) {
+	var h testHost
+	h.start(t)
+	plan := h.preview(t, nil)
+	h.command(t, "POST", "/install", plan.confirmation(), "")
+	inventory := h.market.Inventory()
+	p := inventory.Installed[appID]
+	if p.Version != "1.0.0" || p.Native || p.AuthMethods || p.DependsOn[themeID] == "" {
+		t.Fatal(p)
+	}
+	p.DependsOn[themeID] = "*changed*"
+	delete(inventory.Installed, themeID)
+	fresh := h.market.Inventory()
+	if fresh.Revision != inventory.Revision || len(fresh.Installed) != 2 || fresh.Installed[appID].DependsOn[themeID] == "*changed*" {
+		t.Fatal("caller mutated the published registry")
+	}
+	h.command(t, "PATCH", "/plugins/"+url.QueryEscape(appID), map[string]any{"enabled": false, "impactRevision": h.market.snapshot().impact(appID).Revision}, "")
+	if h.market.Inventory().Revision == inventory.Revision {
+		t.Fatal("enablement change did not invalidate the inventory")
+	}
+}
+
+func (h *testHost) assertStored(t *testing.T, id, key, want string) {
+	t.Helper()
+	value, err := h.backends.Storage.Get(t.Context(), id, key)
+	check(t, err)
+	if string(value) != want {
+		t.Fatalf("%s[%s] = %q, want %q", id, key, value, want)
 	}
 }

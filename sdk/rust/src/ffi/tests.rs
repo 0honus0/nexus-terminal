@@ -116,6 +116,23 @@ fn abi_lifecycle_and_callback_ownership() {
         call: Some(host_call),
         free: Some(release),
     };
+    let callbacks = Callbacks {
+        ctx: host.ctx,
+        call: host_call,
+        free: release,
+    };
+    let long = std::ffi::CString::new("x".repeat(METHOD_MAX + 1)).unwrap();
+    for method in [c"", long.as_c_str()] {
+        assert_eq!(callbacks.call(method, json!({})), Err(INTERNAL));
+    }
+    for method in [c"storage.set", c"storage.commit", c"references.set"] {
+        let input = json!({"value":"x".repeat(1024 * 1024)});
+        assert_eq!(
+            callbacks.call(method, input),
+            Err(Problem(413, "HTTP_PAYLOAD_TOO_LARGE"))
+        );
+    }
+    assert_eq!(FREES.load(Ordering::SeqCst), 0);
     let mut slot = MaybeUninit::<PluginApi>::uninit();
     assert_ne!(nexus_plugin_reset(), 0);
     let api = unsafe {

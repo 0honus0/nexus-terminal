@@ -36,16 +36,16 @@
 		--desktop-cover-art: var(--ui-backup-tile-art, light-dark(#a88b73, #b4977f));
 		--desktop-cover-background: var(--ui-backup-tile-background, light-dark(#f0e7dd, #332b24));
 	}
-	.backup-tile :deep(.desktop-cover__summary) {
+	.backup-tile :deep([data-desktop-part='cover-summary']) {
 		padding: 0;
 		border: 0;
 		background: transparent;
 	}
-	.backup-tile :deep(.desktop-cover__summary > :nth-child(2)) {
+	.backup-tile :deep([data-desktop-part='cover-summary'] .backup-tile__action + .backup-tile__action) {
 		padding-inline-start: 0;
 		border-inline-start: 0;
 	}
-	.backup-tile[data-portrait] :deep(.desktop-cover__art) {
+	.backup-tile[data-portrait] :deep([data-desktop-part='cover-art']) {
 		inset-block-start: 53%;
 		inset-inline: auto max(3px, 5cqi);
 		inline-size: min(56cqi, 31cqb, 126px);
@@ -72,15 +72,15 @@
 		height: 1em;
 	}
 	@container (width <= 109px) and (height >= 65px) {
-		.backup-tile[data-summary] :deep(.desktop-cover__identity),
-		.backup-tile[data-summary] :deep(.desktop-cover__summary) {
+		.backup-tile[data-summary] :deep([data-desktop-part='cover-identity']),
+		.backup-tile[data-summary] :deep([data-desktop-part='cover-summary']) {
 			align-items: start;
 			justify-content: start;
 			text-align: start;
 		}
 	}
 	@container (71px <= width <= 109px) and (height >= 65px) {
-		.backup-tile[data-summary] :deep(.desktop-cover__identity) {
+		.backup-tile[data-summary] :deep([data-desktop-part='cover-identity']) {
 			flex-direction: row;
 			align-items: center;
 		}

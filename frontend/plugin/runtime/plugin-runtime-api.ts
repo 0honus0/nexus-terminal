@@ -1,13 +1,14 @@
 import { alg } from '@dagrejs/graphlib';
 import pTimeout from 'p-timeout';
 import { shallowRef } from 'vue';
-import { PluginHttpClient } from '../../platform/http/http-plugin-client-api.js';
+import { PluginBrowserLog, type PluginLogSink } from './plugin-log-api.js';
+import { PluginHttpClient } from './plugin-http-client-api.js';
 import type { LogApi } from '../../platform/log/log-api.js';
-import { PluginStateClient, type StateClientSource } from '../../platform/state/state-plugin-client-api.js';
-import { PluginTasks } from '../../platform/task/task-plugin-api.js';
+import { PluginStateClient, type StateClientSource } from './plugin-state-client-api.js';
+import { Tasks } from '../../platform/task/task-api.js';
 import { CodedError } from '../../platform/errors/error-api.js';
 import type { WindowLauncher } from '../../shell/window/window-plugin-api.js';
-import { PluginWsClient } from '../../platform/ws/ws-plugin-client-api.js';
+import { PluginWsClient } from './plugin-ws-client-api.js';
 import type { PluginAppApi, PluginBackendState, PluginContextApi, PluginModuleApi } from './plugin-browser-api.js';
 import {
 	buildPluginDependencyGraph,
@@ -35,7 +36,7 @@ export interface BrowserPluginTarget extends PluginIdentity {
 interface PluginRuntimeOptions {
 	readonly services: {
 		readonly lifecycle: PluginAppApi['lifecycle'];
-		readonly log: Pick<LogApi, 'bind' | 'report'>;
+		readonly log: Pick<LogApi, 'report'> & PluginLogSink;
 		readonly state: StateClientSource;
 		readonly windows: Pick<WindowLauncher, 'bind'>;
 	};
@@ -235,7 +236,7 @@ export class PluginRuntime {
 		try {
 			const { lifecycle, log, state, windows } = this.#services;
 			const http = new PluginHttpClient(id, scope.signal);
-			const pluginLog = log.bind(id, scope);
+			const pluginLog = new PluginBrowserLog(log, id, scope.signal);
 			scope.signal.throwIfAborted();
 			const app: PluginAppApi = {
 				http,
@@ -244,7 +245,9 @@ export class PluginRuntime {
 
 					onResume: (listener, signal) => {
 						const active = signal ? AbortSignal.any([scope.signal, signal]) : scope.signal;
+						if (active.aborted) return () => {};
 						return lifecycle.onResume(async () => {
+							if (active.aborted) return;
 							try {
 								await listener();
 							} catch {
@@ -254,9 +257,19 @@ export class PluginRuntime {
 					},
 				},
 				log: pluginLog,
-				state: new PluginStateClient(id, scope, state, log),
-				tasks: new PluginTasks(id, scope, log),
-				ws: new PluginWsClient(id, scope, log),
+				state: new PluginStateClient(id, scope.signal, state, log),
+				tasks: new Tasks(scope.signal, (failure) => {
+					const background = failure === 'background';
+					// Framework failures use host messages rather than the plugin's own dictionary.
+					log.report({
+						source: id,
+						pluginId: id,
+						level: 'error',
+						code: background ? 'PLUGIN_BACKGROUND_TASK_FAILED' : 'PLUGIN_TASK_LISTENER_FAILED',
+						userVisible: background,
+					});
+				}),
+				ws: new PluginWsClient(id, scope.signal, log),
 				windows: windows.bind(id, scope),
 			};
 			scope.signal.throwIfAborted();
@@ -304,6 +317,12 @@ export class PluginRuntime {
 					batch.add(declarations, scope.signal);
 				},
 			};
+			// Contributions retain this instance's identity and capability bindings throughout activation.
+			Object.freeze(app.lifecycle);
+			Object.freeze(app);
+			Object.freeze(context.self.readiness);
+			Object.freeze(context.self);
+			Object.freeze(context);
 			const instance: Instance = { context, scope, views, owner };
 			record.instance = instance;
 			record.activation = Promise.resolve().then(() => this.#activate(record, instance, batch));

@@ -15,7 +15,7 @@ it('associates generated labels and descriptions with independent native and Rek
 	);
 	const input = wrapper.get('input');
 	const control = wrapper.get('[role="switch"]');
-	const labels = wrapper.findAll('label');
+	const labels = wrapper.findAll('[data-ui-part="form-row-label"]');
 	expect(labels[0]!.attributes('for')).toBe(input.attributes('id'));
 	expect(labels[1]!.attributes('for')).toBe(control.attributes('id'));
 	expect(input.attributes('id')).not.toBe(control.attributes('id'));

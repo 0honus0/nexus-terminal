@@ -1,7 +1,7 @@
 import { computed, shallowReactive, shallowRef, type Component, type ComputedRef, type Ref } from 'vue';
 import { useStorage } from '@vueuse/core';
 import { z } from 'zod';
-import { LayoutProfileSchema, resolveLayoutProfile, type LayoutProfile } from '../layout/layout-api.js';
+import { LayoutProfileSchema, resolveLayoutProfile, type LayoutProfile } from '../../platform/viewport/viewport-api.js';
 import type { DismissLayer } from '../../ui/ui-dismiss-layer-api.js';
 import type { LogApi } from '../../platform/log/log-api.js';
 import { PluginViewScope, type PluginViewApi } from '../../plugin/runtime/plugin-view-api.js';

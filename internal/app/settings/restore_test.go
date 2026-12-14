@@ -3,12 +3,24 @@ package settings
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/0honus0/nexus-terminal/internal/platform/storage"
 )
+
+func restoreValue(t *testing.T, values map[string]any) string {
+	t.Helper()
+	raw, err := json.Marshal(values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
 
 func TestRestoreAndPatchPublication(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -30,11 +42,22 @@ func TestRestoreAndPatchPublication(t *testing.T) {
 
 	values := maps.Clone(defaults)
 	values["theme"] = "dark"
+	value := restoreValue(t, values)
 	restored := make(chan error, 1)
 	go func() {
-		restored <- s.Restore(ctx, values, func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, "CREATE TABLE related_data(id TEXT)")
-			return err
+		restored <- s.WithRestore(ctx, value, func(write WriteRestore) error {
+			tx, err := s.DB.BeginTx(ctx, nil)
+			if err != nil {
+				return err
+			}
+			defer tx.Rollback()
+			if _, err := tx.ExecContext(ctx, "CREATE TABLE related_data(id TEXT)"); err != nil {
+				return err
+			}
+			if err := write(tx); err != nil {
+				return err
+			}
+			return tx.Commit()
 		})
 	}()
 	select {
@@ -82,16 +105,23 @@ func TestRestoreRollsBackRelatedWrites(t *testing.T) {
 	var events int
 	s, _ := host(t, func(string, string, any) { events++ })
 	ctx := t.Context()
-	if err := s.Restore(ctx, map[string]any{"locale": "en"}, func(*sql.Tx) error {
+	if err := s.WithRestore(ctx, restoreValue(t, map[string]any{"locale": "en"}), func(WriteRestore) error {
 		t.Fatal("incomplete settings reached the write transaction")
 		return nil
 	}); err != errInvalid {
 		t.Fatalf("accepted partial settings: %v", err)
 	}
 	// A late failure of the settings update rolls back preceding writes.
-	err := s.Restore(ctx, defaults, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, "DELETE FROM preferences WHERE id='owner'")
-		return err
+	err := s.WithRestore(ctx, restoreValue(t, defaults), func(write WriteRestore) error {
+		tx, err := s.DB.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err := tx.ExecContext(ctx, "DELETE FROM preferences WHERE id='owner'"); err != nil {
+			return err
+		}
+		return write(tx)
 	})
 	if !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("expected missing owner, got %v", err)
@@ -99,5 +129,70 @@ func TestRestoreRollsBackRelatedWrites(t *testing.T) {
 	current, err := s.read(ctx)
 	if err != nil || current.Revision != 0 || !maps.Equal(current.Preferences, defaults) || events != 1 {
 		t.Fatalf("rollback left settings=%+v events=%d err=%v", current, events, err)
+	}
+}
+
+func TestRestoreWithoutCommitDoesNotPublish(t *testing.T) {
+	var events int
+	s, _ := host(t, func(string, string, any) { events++ })
+	ctx := t.Context()
+	value := restoreValue(t, defaults)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := s.WithRestore(canceled, value, func(WriteRestore) error {
+		t.Fatal("canceled restore opened a transaction")
+		return nil
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled restore returned %v", err)
+	}
+	if err := s.WithRestore(ctx, value, func(WriteRestore) error { return nil }); err != errInvalid {
+		t.Fatalf("omitted write returned %v", err)
+	}
+	aborted := errors.New("commit aborted")
+	err := s.WithRestore(ctx, value, func(write WriteRestore) error {
+		tx, err := s.DB.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err := write(tx); err != nil {
+			return err
+		}
+		if err := write(tx); err != errInvalid {
+			t.Fatal("applied preferences twice")
+		}
+		return aborted
+	})
+	if !errors.Is(err, aborted) {
+		t.Fatal(err)
+	}
+	saved, err := s.read(ctx)
+	if err != nil || saved.Revision != 0 || events != 1 {
+		t.Fatalf("revision=%d events=%d err=%v", saved.Revision, events, err)
+	}
+}
+
+func TestRestoreTableGuards(t *testing.T) {
+	s, _ := host(t, func(string, string, any) {})
+	for _, test := range []struct {
+		ddl  string
+		want error
+	}{
+		{"CREATE TRIGGER unexpected AFTER UPDATE ON preferences BEGIN SELECT 1; END", storage.ErrTrigger},
+		{"CREATE TABLE unexpected(link REFERENCES PREFERENCES(id))", storage.ErrForeignKey},
+	} {
+		func() {
+			tx, err := s.DB.BeginTx(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if _, err := tx.ExecContext(t.Context(), test.ddl); err != nil {
+				t.Fatal(err)
+			}
+			if err := CheckRestore(t.Context(), tx); err != test.want {
+				t.Fatalf("expected %v, got %v", test.want, err)
+			}
+		}()
 	}
 }

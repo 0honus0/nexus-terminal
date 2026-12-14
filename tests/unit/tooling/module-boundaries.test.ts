@@ -67,6 +67,7 @@ function runtimeImport(node: ts.Statement): string | undefined {
 test('前端只依赖公开契约，禁止循环、倒引 SDK、加载插件实现、测试夹具或 Node 模块', async () => {
 	const graph = new Graph({ directed: true });
 	const modules = new Graph({ directed: true });
+	const initial = new Graph({ directed: true });
 	const violations: string[] = [];
 	for (const from of files) {
 		if (!/\.(?:[cm]?[jt]s|vue|css)$/u.test(from)) continue;
@@ -78,7 +79,8 @@ test('前端只依赖公开契约，禁止循环、倒引 SDK、加载插件实�
 				? ''
 				: text;
 		const ast = ts.createSourceFile(from, script, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
-		const runtime = new Set(ast.statements.map(runtimeImport));
+		const direct = new Set(ast.statements.map(runtimeImport));
+		const runtime = new Set(direct);
 
 		function collectDynamic(node: ts.Node): void {
 			if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
@@ -117,9 +119,19 @@ test('前端只依赖公开契约，禁止循环、倒引 SDK、加载插件实�
 				continue;
 			}
 			if (runtime.has(id)) graph.setEdge(from, to);
+			if (direct.has(id)) initial.setEdge(from, to);
 			const owner = moduleName(to);
 			const source = moduleName(from);
 			if (source === owner) continue;
+			// 平台只接收通用生命周期和调用参数，类型依赖也不能带回插件作用域或窗口。
+			if (
+				/^platform\/(errors|http|log|state|task|ws)$/u.test(source) &&
+				(owner.startsWith('plugin/') || owner.startsWith('shell/'))
+			)
+				violations.push(from + ' → ' + to);
+			if ((source === 'ui' || source === 'platform/viewport') && owner.startsWith('shell/'))
+				violations.push(from + ' → ' + to);
+
 			if (runtime.has(id)) {
 				modules.setEdge(source, owner);
 				// Only the startup module assembles applications. Shared infrastructure
@@ -140,4 +152,10 @@ test('前端只依赖公开契约，禁止循环、倒引 SDK、加载插件实�
 	assert.deepEqual(violations, []);
 	assert.deepEqual(alg.findCycles(graph), []);
 	assert.deepEqual(alg.findCycles(modules), []);
+	// 启动可静态引用业务文案和服务，应用界面等桌面动态加载后才需要。
+	const startup = alg.preorder(initial, ['shell/startup/main.ts']);
+	assert.deepEqual(
+		startup.filter((path) => path.startsWith('app/') && path.endsWith('.vue')),
+		[],
+	);
 });

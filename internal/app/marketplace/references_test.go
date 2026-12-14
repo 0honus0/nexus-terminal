@@ -1,17 +1,24 @@
 package marketplace
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/0honus0/nexus-terminal/internal/plugin/runtime"
+)
 
 func TestDataReferencesProtectInstalledAndRetainedProviders(t *testing.T) {
 	var h testHost
 	h.start(t)
 	plan := h.preview(t, nil)
 	h.command(t, "POST", "/install", plan.confirmation(), "")
-	_, err := h.db.Exec("INSERT INTO backend_references(consumer_id,provider_id,value) VALUES(?,?,?)", appID, themeID, []byte(`{"items":["example"]}`))
+	ctx := t.Context()
+	tx, err := h.db.BeginTx(ctx, nil)
 	check(t, err)
+	defer tx.Rollback()
+	check(t, runtime.RestoreReference(ctx, tx, appID, themeID, []byte(`{"items":["example"]}`)))
+	check(t, tx.Commit())
 	for _, id := range []string{themeID, appID} {
-		_, err = h.db.Exec("INSERT INTO backend_storage(plugin_id,key,value) VALUES(?,?,?)", id, "config", []byte("true"))
-		check(t, err)
+		check(t, h.backends.Storage.Set(ctx, id, "config", []byte("true")))
 	}
 	remove := func(id, data, issue string) {
 		t.Helper()
@@ -21,16 +28,22 @@ func TestDataReferencesProtectInstalledAndRetainedProviders(t *testing.T) {
 		t.Helper()
 		h.command(t, "POST", "/clear-data", map[string]any{"pluginId": id}, issue)
 	}
-	assertCounts := func(references, records int) {
+	assertData := func(referenced bool, app, theme string) {
 		t.Helper()
-		var refs, stored int
-		check(t, h.db.QueryRow("SELECT (SELECT COUNT(*) FROM backend_references), (SELECT COUNT(*) FROM backend_storage)").Scan(&refs, &stored))
-		if refs != references || stored != records {
-			t.Fatalf("refs=%d records=%d", refs, stored)
+		tx, err := h.db.BeginTx(ctx, nil)
+		check(t, err)
+		defer tx.Rollback()
+		refs, err := runtime.HasReferences(ctx, tx, themeID)
+		check(t, err)
+		check(t, tx.Rollback())
+		if refs != referenced {
+			t.Fatalf("referenced=%t, want %t", refs, referenced)
 		}
+		h.assertStored(t, appID, "config", app)
+		h.assertStored(t, themeID, "config", theme)
 	}
 	remove(themeID, "clear", "MARKETPLACE_PLUGIN_DATA_REFERENCED")
-	assertCounts(1, 2)
+	assertData(true, "true", "true")
 	if !h.market.snapshot()[themeID].running() {
 		t.Fatal("rejected removal affected provider")
 	}
@@ -40,15 +53,18 @@ func TestDataReferencesProtectInstalledAndRetainedProviders(t *testing.T) {
 	}
 	remove(appID, "keep", "")
 	clear(themeID, "MARKETPLACE_PLUGIN_DATA_REFERENCED")
-	assertCounts(1, 2)
-	_, err = h.db.Exec("CREATE TRIGGER storage_busy BEFORE DELETE ON backend_storage BEGIN SELECT RAISE(ABORT,'busy'); END")
+	assertData(true, "true", "true")
+	// Fail at commit, after references and storage have been cleared in the transaction.
+	_, err = h.db.Exec(`PRAGMA foreign_keys=ON;
+        CREATE TABLE guard(plugin_id TEXT REFERENCES market_retained(plugin_id) DEFERRABLE INITIALLY DEFERRED);
+        INSERT INTO guard VALUES (?)`, appID)
 	check(t, err)
 	clear(appID, "MARKETPLACE_PLUGIN_DATA_CLEAR_FAILED")
-	assertCounts(1, 2)
-	_, err = h.db.Exec("DROP TRIGGER storage_busy")
+	assertData(true, "true", "true")
+	_, err = h.db.Exec("DROP TABLE guard")
 	check(t, err)
 	clear(appID, "")
-	assertCounts(0, 1)
+	assertData(false, "", "true")
 	clear(themeID, "")
-	assertCounts(0, 0)
+	assertData(false, "", "")
 }

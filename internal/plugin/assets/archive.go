@@ -51,7 +51,7 @@ func install(ctx context.Context, dir *os.Root, manifest catalog.Manifest, dist 
 func download(ctx context.Context, file *os.File, dist catalog.Distribution) error {
 	algo, expected, ok := dist.IntegrityDigest()
 	if !ok {
-		return errPackage
+		return ErrPackage
 	}
 	var hasher hash.Hash
 	switch algo {
@@ -62,37 +62,37 @@ func download(ctx context.Context, file *os.File, dist catalog.Distribution) err
 	case "sha512":
 		hasher = sha512.New()
 	default:
-		return errPackage
+		return ErrPackage
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dist.Tarball, nil)
 	if err != nil || !validURL(req.URL) {
-		return errFetch
+		return ErrFetch
 	}
 	req.Header.Set("Accept-Encoding", "identity")
 	client := http.Client{CheckRedirect: func(next *http.Request, via []*http.Request) error {
 		if len(via) >= 10 || !validURL(next.URL) || (via[len(via)-1].URL.Scheme == "https" && next.URL.Scheme != "https") {
-			return errFetch
+			return ErrFetch
 		}
 		return nil
 	}}
 	res, err := client.Do(req)
 	if err != nil {
-		return errFetch
+		return ErrFetch
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return errFetch
+		return ErrFetch
 	}
 	if res.ContentLength > maxDownload {
-		return errPackage
+		return ErrPackage
 	}
 	n, err := io.Copy(io.MultiWriter(file, hasher), io.LimitReader(res.Body, maxDownload+1))
 	if err != nil {
-		return errFetch
+		return ErrFetch
 	}
 	if n > maxDownload || !bytes.Equal(expected, hasher.Sum(nil)) {
-		return errPackage
+		return ErrPackage
 	}
 	return nil
 }
@@ -126,7 +126,7 @@ func (r contextReader) Read(p []byte) (int, error) {
 func extract(ctx context.Context, dir *os.Root, file io.Reader, manifest catalog.Manifest, digest io.Writer) error {
 	gz, err := gzip.NewReader(file)
 	if err != nil {
-		return errPackage
+		return ErrPackage
 	}
 	defer gz.Close()
 	// Include tar padding, PAX metadata and skipped files in the archive limit.
@@ -147,7 +147,7 @@ func extract(ctx context.Context, dir *os.Root, file io.Reader, manifest catalog
 			break
 		}
 		if err != nil || count >= maxFiles || header.Size > remaining {
-			return errPackage
+			return ErrPackage
 		}
 		remaining -= header.Size
 		if header.Typeflag == tar.TypeDir && strings.TrimSuffix(header.Name, "/") == "package" {
@@ -158,13 +158,13 @@ func extract(ctx context.Context, dir *os.Root, file io.Reader, manifest catalog
 			name = strings.TrimSuffix(name, "/")
 		}
 		if !ok || !catalog.ValidPackagePath(name) {
-			return errPackage
+			return ErrPackage
 		}
 		if header.Typeflag == tar.TypeDir {
 			continue
 		}
 		if header.Typeflag != tar.TypeReg {
-			return errPackage
+			return ErrPackage
 		}
 
 		// Native libraries are never browser assets. Keep only the one
@@ -172,7 +172,7 @@ func extract(ctx context.Context, dir *os.Root, file io.Reader, manifest catalog
 		backend := name == manifest.Nexus.Entry.Backend
 		if name == "package.json" {
 			if header.Size > maxManifest {
-				return errPackage
+				return ErrPackage
 			}
 		} else if !backend && name != entry && (entry == "" || !strings.HasPrefix(name, base) || contentType(name) == "") {
 			continue
@@ -182,15 +182,15 @@ func extract(ctx context.Context, dir *os.Root, file io.Reader, manifest catalog
 			stored = browserPath(name)
 		}
 		if err := dir.MkdirAll(filepath.FromSlash(path.Dir(stored)), 0700); err != nil {
-			return errPackage
+			return ErrPackage
 		}
 		out, err := dir.OpenFile(filepath.FromSlash(stored), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0400)
 		if err != nil {
-			return errPackage
+			return ErrPackage
 		}
 		if name == entry && header.Size == 0 {
 			out.Close()
-			return errFrontend
+			return ErrFrontend
 		}
 		var dst io.Writer = out
 		if backend {
@@ -208,12 +208,12 @@ func extract(ctx context.Context, dir *os.Root, file io.Reader, manifest catalog
 			err = encoder.Close()
 		}
 		if closeErr := out.Close(); err != nil || closeErr != nil {
-			return errPackage
+			return ErrPackage
 		}
 	}
 	// Read through the trailer to verify the gzip checksum.
 	if _, err := io.Copy(io.Discard, limited); err != nil || limited.N == 0 {
-		return errPackage
+		return ErrPackage
 	}
 	return ctx.Err()
 }

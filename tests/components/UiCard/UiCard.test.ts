@@ -81,3 +81,14 @@ it('keeps footer actions available when the primary content is disabled', async 
 		wrapper.unmount();
 	}
 });
+
+it.each([false, true])('publishes one card title with or without title-end (slot=%s)', (withEnd) => {
+	const wrapper = mount(UiCard, { props: { title: 'Server' }, slots: withEnd ? { 'title-end': 'SSH' } : {} });
+	try {
+		const titles = wrapper.findAll('[data-ui-part="card-title"]');
+		expect(titles).toHaveLength(1);
+		expect(titles[0]!.text()).toBe('Server');
+	} finally {
+		wrapper.unmount();
+	}
+});

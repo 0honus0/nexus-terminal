@@ -126,6 +126,7 @@
 	}>();
 	const { t, n, locale } = useI18n({ useScope: 'global' });
 	const root = ref<HTMLElement>();
+	const installedCards = useTemplateRef<InstanceType<typeof MarketplaceInstalledCard>[]>('installedCards');
 	const content = useTemplateRef<HTMLElement>('content');
 	const searchOpen = ref(false);
 	const searchId = useId();
@@ -350,7 +351,7 @@
 		},
 	});
 	const searchLabel = computed(() =>
-		t(managing.value ? 'marketplaceTile.searchInstalled' : 'marketplaceTile.search'),
+		t(managing.value ? 'marketplace.tile.searchInstalled' : 'marketplace.tile.search'),
 	);
 	// 依赖跳转和切回之前筛选的页面也要显示查询条件，但不把焦点从卡片或对话框抢走。
 	watch(query, (value) => {
@@ -569,7 +570,7 @@
 				inspectInstalled(pluginId);
 				managedFocusId = focusId;
 				void nextTick(() => {
-					if (managedOpen.value && managedId.value === pluginId) managedDetails.value?.$el.focus();
+					if (managedOpen.value && managedId.value === pluginId) managedDetails.value?.focus();
 				});
 			} else manage(pluginId);
 			return;
@@ -609,12 +610,8 @@
 		const id = managedFocusId;
 		managedFocusId = undefined;
 		if (minimized || !managing.value || scope.signal.aborted) return;
-		const button = root.value?.querySelector<HTMLButtonElement>(
-			`[data-marketplace-plugin="${CSS.escape(id)}"] .installed-card__manage`,
-		);
-		if (!button?.isConnected || button.disabled) return;
-		event.preventDefault();
-		button.focus();
+		const card = installedCards.value?.find((item) => item.pluginId === id);
+		if (card?.focusManage()) event.preventDefault();
 	}
 
 	async function startInstallation(
@@ -881,7 +878,7 @@
 		if (uninstallLoading.value || activeIds.value.has(item.pluginId)) return;
 		if (!confirmingUninstall.value) {
 			confirmingUninstall.value = true;
-			void nextTick(() => managedDetails.value?.$el.focus());
+			void nextTick(() => managedDetails.value?.focus());
 		}
 		const request = new AbortController();
 		uninstallRequest = request;
@@ -921,7 +918,7 @@
 		if (!confirmingUninstall.value || uninstallSubmitting.value) return;
 		event?.preventDefault();
 		resetUninstall();
-		void nextTick(() => uninstallTrigger.value?.$el.focus());
+		void nextTick(() => uninstallTrigger.value?.focus());
 	}
 
 	function confirmUninstall(): void {
@@ -976,7 +973,7 @@
 	function closeSearch(): void {
 		query.value = '';
 		searchOpen.value = false;
-		searchToggle.value?.$el.focus({ preventScroll: true });
+		searchToggle.value?.focus({ preventScroll: true });
 	}
 
 	function toggleSearch(): void {
@@ -1015,11 +1012,11 @@
 <template>
 	<div ref="root" class="marketplace-app">
 		<UiToolbar v-toast-boundary class="marketplace-toolbar" @keydown.esc="handleSearchEscape">
-			<div class="marketplace-nav" role="group" @keydown="navigate" :aria-label="t('market')">
+			<div class="marketplace-nav" role="group" @keydown="navigate" :aria-label="t('marketplace.title')">
 				<button
 					type="button"
 					class="marketplace-nav__item"
-					:data-ui-tooltip="t('marketplaceTile.discover')"
+					:data-ui-tooltip="t('marketplace.tile.discover')"
 					:aria-pressed="!managing"
 					@click="setManaging(false)"
 				>
@@ -1029,8 +1026,8 @@
 				<button
 					type="button"
 					class="marketplace-nav__item"
-					:aria-label="t('marketplaceTile.manage')"
-					:data-ui-tooltip="t('marketplaceTile.manage')"
+					:aria-label="t('marketplace.tile.manage')"
+					:data-ui-tooltip="t('marketplace.tile.manage')"
 					:aria-pressed="managing"
 					@click="setManaging(true)"
 				>
@@ -1079,7 +1076,7 @@
 					class="marketplace-refresh"
 					appearance="ghost"
 					icon-only
-					:aria-label="t('desktop.refresh')"
+					:aria-label="t('marketplace.refresh')"
 					:loading="refreshing || (managing && loading)"
 					@click="refresh()"
 				>
@@ -1108,7 +1105,7 @@
 					<UiEmptyState
 						v-if="results?.length === 0 && !builtinResults.length"
 						:icon="Package"
-						:title="t(query.trim() ? 'marketplace.noMatchingPlugins' : 'marketplaceTile.empty')"
+						:title="t(query.trim() ? 'marketplace.noMatchingPlugins' : 'marketplace.tile.empty')"
 					>
 						<template v-if="query.trim()" #default>
 							<UiButton @click="clearSearch()">{{ t('marketplace.clearSearch') }}</UiButton>
@@ -1131,7 +1128,8 @@
 								<MarketplaceInstalledCard
 									v-for="{ item, name, icon, status, launch, update, recovery } in group.items"
 									:key="item.pluginId"
-									:data-marketplace-plugin="item.pluginId"
+									ref="installedCards"
+									:plugin-id="item.pluginId"
 									:name="name"
 									:description="marketplaceInstalledDescription(item, locale)"
 									:icon="icon"

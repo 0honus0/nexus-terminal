@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/0honus0/nexus-terminal/internal/plugin/catalog"
@@ -62,7 +61,7 @@ func (h *testHost) nativeRepository(t *testing.T) string {
 		json.NewEncoder(w).Encode([]any{map[string]any{"id": appID, "versions": releases}})
 	})
 	var repo catalog.Repository
-	h.request(t, "POST", strings.TrimSuffix(base, "/manager")+"/repositories", map[string]string{"url": server.URL + "/catalog"}, 201, &repo)
+	h.request(t, "POST", repositoryBase+"/repositories", map[string]string{"url": server.URL + "/catalog"}, 201, &repo)
 	return repo.ID
 }
 
@@ -103,39 +102,30 @@ func TestNativeActivationRollbackAndRetirement(t *testing.T) {
 	if h.backends.Pending() {
 		t.Fatal("idempotent enable retired an active backend")
 	}
-	_, err := h.db.Exec("INSERT INTO backend_storage(plugin_id,key,value) VALUES(?, 'key', ?)", appID, []byte("true"))
-	check(t, err)
-	assertRows := func(want int) {
-		t.Helper()
-		var count int
-		check(t, h.db.QueryRow("SELECT COUNT(*) FROM backend_storage WHERE plugin_id=?", appID).Scan(&count))
-		if count != want {
-			t.Fatalf("expected %d rows, got %d", want, count)
-		}
-	}
+	check(t, h.backends.Storage.Set(t.Context(), appID, "key", []byte("true")))
 	h.installVersion(t, repo, "2.0.0", invalidBackend)
 	if current := h.market.snapshot()[appID]; current.key != old.key || current.entryURL != old.entryURL {
 		t.Fatal("failed upgrade retired the live package")
 	}
 	h.request(t, "GET", old.entryURL, nil, 200, nil)
 	h.request(t, "GET", endpoint, nil, 200, nil)
-	assertRows(1)
+	h.assertStored(t, appID, "key", "true")
 
 	// Revert a database failure after the old instance was paused.
-	_, err = h.db.Exec("CREATE TRIGGER block_data BEFORE DELETE ON backend_storage BEGIN SELECT RAISE(ABORT,'storage busy'); END")
+	_, err := h.db.Exec("CREATE TRIGGER block_data BEFORE DELETE ON market_installed BEGIN SELECT RAISE(ABORT,'storage busy'); END")
 	check(t, err)
 	remove := func(data, issue string) {
 		t.Helper()
 		h.command(t, "POST", "/uninstall", map[string]any{"pluginId": appID, "revision": h.market.snapshot().impact(appID).Revision, "data": data}, issue)
 	}
 	remove("clear", failed)
-	assertRows(1)
+	h.assertStored(t, appID, "key", "true")
 	h.request(t, "GET", endpoint, nil, 200, nil)
 	_, err = h.db.Exec("DROP TRIGGER block_data")
 	check(t, err)
 
 	h.installVersion(t, repo, "1.1.0", "")
-	assertRows(1)
+	h.assertStored(t, appID, "key", "true")
 	h.request(t, "GET", old.entryURL, nil, 404, nil)
 	h.checkBackendVersion(t, appID, "1.1.0")
 	if v := h.market.snapshot()[appID]; v.entryURL != "" || v.runtime() == nil || v.runtime().Version != "1.1.0" {
@@ -149,16 +139,16 @@ func TestNativeActivationRollbackAndRetirement(t *testing.T) {
 	h.checkBackendVersion(t, appID, "1.1.0")
 	remove("keep", "")
 	h.request(t, "GET", endpoint, nil, 404, nil)
-	assertRows(1)
+	h.assertStored(t, appID, "key", "true")
 	h.installVersion(t, repo, "1.0.0", "")
 	h.installVersion(t, repo, "3.0.0", "")
 	h.request(t, "GET", endpoint, nil, 404, nil)
 	if v := h.market.snapshot()[appID].view(); v.HasBackend || v.Runtime != nil {
 		t.Fatalf("stale runtime %+v", v)
 	}
-	assertRows(1)
+	h.assertStored(t, appID, "key", "true")
 	remove("clear", "")
-	assertRows(0)
+	h.assertStored(t, appID, "key", "")
 }
 
 func nativeLibrary(t *testing.T, id, version string) []byte {

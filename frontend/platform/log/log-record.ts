@@ -1,5 +1,5 @@
 import type { Level } from 'pino';
-import type { LogParams } from './log-plugin-api.js';
+import type { LogParams } from './log-types.js';
 
 /** 两端输出都会使用的事件字段。 */
 export interface LogFields {

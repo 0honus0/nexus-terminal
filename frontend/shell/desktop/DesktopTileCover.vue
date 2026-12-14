@@ -49,7 +49,7 @@
 <style scoped>
 	.desktop-cover {
 		--_accent: var(--app-accent, var(--ui-primary));
-		--_padding: clamp(7px, 7cqmin, 20px);
+		--desktop-cover-padding: clamp(7px, 7cqmin, 20px);
 		--_ink: var(--desktop-cover-text, var(--ui-text));
 		--_muted: var(--desktop-cover-muted, var(--ui-muted));
 		--_art: var(--desktop-cover-art, var(--_accent));
@@ -67,7 +67,7 @@
 		gap: clamp(5px, 5cqb, 12px);
 		width: 100%;
 		height: 100%;
-		padding: var(--_padding);
+		padding: var(--desktop-cover-padding);
 	}
 	.desktop-cover__identity {
 		z-index: 1;
@@ -113,7 +113,7 @@
 	.desktop-cover__art {
 		position: absolute;
 		inset-block-start: 50%;
-		inset-inline-end: var(--_padding);
+		inset-inline-end: var(--desktop-cover-padding);
 		display: grid;
 		place-items: center;
 		width: min(43cqi, 45cqb, 138px);
@@ -127,8 +127,8 @@
 		transform: translateY(-50%) rotate(-9deg);
 	}
 	.desktop-cover__art > svg {
-		width: 65%;
-		height: 65%;
+		width: var(--desktop-cover-art-size, 65%);
+		height: var(--desktop-cover-art-size, 65%);
 	}
 	.desktop-cover__summary {
 		z-index: 1;
@@ -138,7 +138,7 @@
 		gap: clamp(7px, 6cqi, 24px);
 		min-width: 0;
 	}
-	.desktop-cover__summary :deep(.desktop-cover__field) {
+	.desktop-cover__summary :deep([data-desktop-part='cover-field']) {
 		display: grid;
 		gap: 3px;
 		min-width: 0;
@@ -146,10 +146,10 @@
 		line-height: 1.2;
 		overflow-wrap: anywhere;
 	}
-	.desktop-cover__summary :deep(.desktop-cover__field > span) {
+	.desktop-cover__summary :deep([data-desktop-part='cover-field'] > span) {
 		color: var(--_muted);
 	}
-	.desktop-cover__summary :deep(.desktop-cover__field > strong) {
+	.desktop-cover__summary :deep([data-desktop-part='cover-field'] > strong) {
 		font-size: clamp(13px, 7cqi, 21px);
 		font-weight: 630;
 	}
@@ -174,7 +174,7 @@
 		display: none;
 	}
 	.desktop-cover[data-single] {
-		--_padding: 2px 2px 0;
+		--desktop-cover-padding: 2px 2px 0;
 		color: var(--ui-text);
 		background: transparent;
 		box-shadow: none;
@@ -232,7 +232,7 @@
 	}
 	@container (max-width: 109px) {
 		.desktop-cover {
-			--_padding: clamp(6px, 9cqi, 10px);
+			--desktop-cover-padding: clamp(6px, 9cqi, 10px);
 		}
 		.desktop-cover__identity {
 			flex-direction: column;
@@ -309,24 +309,24 @@
 		.desktop-cover__summary > :deep(:nth-child(2)) {
 			padding-inline-start: 6px;
 		}
-		.desktop-cover__summary :deep(.desktop-cover__field > strong) {
+		.desktop-cover__summary :deep([data-desktop-part='cover-field'] > strong) {
 			font-size: clamp(12px, 7cqi, 14px);
 		}
 	}
 	@container (max-width: 70px) {
 		.desktop-cover {
-			--_padding: 4px;
+			--desktop-cover-padding: 4px;
 		}
 		.desktop-cover__title {
 			letter-spacing: -0.02em;
 		}
-		.desktop-cover__summary :deep(.desktop-cover__field > strong) {
+		.desktop-cover__summary :deep([data-desktop-part='cover-field'] > strong) {
 			font-size: clamp(10px, 20cqi, 13px);
 		}
 	}
 	@container (min-width: 110px) and (max-height: 130px) {
 		.desktop-cover {
-			--_padding: clamp(7px, 10cqb, 13px);
+			--desktop-cover-padding: clamp(7px, 10cqb, 13px);
 		}
 		.desktop-cover__art {
 			width: min(29cqi, 62cqb, 88px);
@@ -358,7 +358,7 @@
 	}
 	@container (max-height: 64px) {
 		.desktop-cover {
-			--_padding: 4px;
+			--desktop-cover-padding: 4px;
 		}
 		.desktop-cover__layout {
 			justify-content: center;

@@ -2,22 +2,41 @@ package marketplace
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 
 	"github.com/0honus0/nexus-terminal/internal/platform/version"
 	"github.com/0honus0/nexus-terminal/internal/plugin/assets"
-	"github.com/0honus0/nexus-terminal/internal/plugin/backend"
+	"github.com/0honus0/nexus-terminal/internal/plugin/runtime"
 )
 
 const invalidBackend = "MARKETPLACE_BACKEND_INVALID"
+
+// Expose only known package failures, including when the caller added context.
+func assetIssue(err error, fallback string) string {
+	switch {
+	case errors.Is(err, assets.ErrMissing):
+		return "MARKETPLACE_PACKAGE_MISSING"
+	case errors.Is(err, assets.ErrPackage):
+		return "MARKETPLACE_PACKAGE_INVALID"
+	case errors.Is(err, assets.ErrIdentity):
+		return "MARKETPLACE_PACKAGE_IDENTITY_MISMATCH"
+	case errors.Is(err, assets.ErrFetch):
+		return "MARKETPLACE_PLUGIN_FETCH_FAILED"
+	case errors.Is(err, assets.ErrFrontend):
+		return "MARKETPLACE_FRONTEND_INVALID"
+	default:
+		return fallback
+	}
+}
 
 // 一次变更持有尚未发布的静态入口、原生实例和旧实例的恢复句柄。
 // 数据库事务之前先完成可能失败的准备，事务提交后仅移交所有权。
 type activation struct {
 	id       string
 	entry    *assets.Entry
-	instance *backend.Instance
+	instance *runtime.Instance
 }
 
 type paused struct {
@@ -61,7 +80,7 @@ func (s *Service) pause(previous registry, batch *activations) {
 	}
 }
 
-func (s *Service) prepareBackend(ctx context.Context, p plugin) (*backend.Instance, error) {
+func (s *Service) prepareBackend(ctx context.Context, p plugin) (*runtime.Instance, error) {
 	file, err := s.Assets.BackendSource(p.key, p.pkg)
 	if err != nil {
 		return nil, err
@@ -72,16 +91,20 @@ func (s *Service) prepareBackend(ctx context.Context, p plugin) (*backend.Instan
 func (s *Service) stage(ctx context.Context, next registry, id string, batch *activations) string {
 	p := next[id]
 	a := activation{id: id}
+	// A restart after changing host versions must recheck the installed manifest.
+	if !p.pkg.CompatibleSDK() {
+		return "MARKETPLACE_PACKAGE_INVALID"
+	}
 	if !p.pkg.Supported() {
 		return invalidBackend
 	}
 	if p.pkg.Nexus.Entry.Frontend != "" {
 		entry, err := s.Assets.Stage(p.key, p.pkg)
 		if err != nil {
-			return assets.Issue(err, "MARKETPLACE_FRONTEND_INVALID")
+			return assetIssue(err, "MARKETPLACE_FRONTEND_INVALID")
 		}
 		a.entry = entry
-		p.entryURL = entry.URL()
+		p.entryURL = frontendBase + entry.Path()
 	}
 	if p.pkg.Native() {
 		var err error
@@ -90,7 +113,7 @@ func (s *Service) stage(ctx context.Context, next registry, id string, batch *ac
 			if a.entry != nil {
 				a.entry.Close()
 			}
-			return assets.Issue(err, invalidBackend)
+			return assetIssue(err, invalidBackend)
 		}
 	}
 	next[id] = p
@@ -171,10 +194,9 @@ func (p plugin) runtime() *runtimeInfo {
 }
 
 func (s *Service) publishRegistry(installed registry) {
-	runtimes := []runtimeInfo{
-		ready(PluginID, version.Host),
-		ready("@nexus-terminal/settings", version.Host),
-		ready("@nexus-terminal/backup", version.Host),
+	runtimes := make([]runtimeInfo, 0, len(s.Builtins)+len(installed))
+	for _, id := range s.Builtins {
+		runtimes = append(runtimes, ready(id, version.Host))
 	}
 	frontends := make([]frontend, 0, len(installed))
 	for _, id := range slices.Sorted(maps.Keys(installed)) {

@@ -328,6 +328,7 @@
 				<UiScrollArea
 					ref="body"
 					class="application-window__body"
+					content-class="application-window__content"
 					:data-scroll-mode="scrollMode"
 					:aria-label="scrollMode === 'window' ? title : undefined"
 					:overflow="scrollMode === 'window' ? 'auto' : 'hidden'"
@@ -350,7 +351,7 @@
 					<slot v-else />
 				</UiScrollArea>
 			</div>
-			<UiResizeHandle v-if="resizable" edges :label="t('desktop.resize', { title })" @resize="resizeBy" />
+			<UiResizeHandle v-if="resizable" edges :label="t('ui.resize', { title })" @resize="resizeBy" />
 		</section>
 	</Transition>
 </template>
@@ -509,13 +510,13 @@
 		) {
 		--ui-button-text: var(--_titlebar-action-accent, var(--ui-text));
 	}
-	.application-window__titlebar :deep(.window-titlebar-actions > [data-ui='button'][data-state='open']) {
+	.application-window__titlebar :deep(.window-titlebar-actions > [data-ui='button'][aria-expanded='true']) {
 		--ui-button-background: color-mix(in srgb, var(--ui-primary) 17%, transparent);
 		--ui-button-hover-background: var(--ui-button-background);
 		--ui-button-active-background: var(--ui-button-background);
 	}
 	.application-window__titlebar
-		:deep(.window-titlebar-actions > [data-ui='button'][data-state='open']:not(:focus-visible)) {
+		:deep(.window-titlebar-actions > [data-ui='button'][aria-expanded='true']:not(:focus-visible)) {
 		outline: 1px solid color-mix(in srgb, var(--ui-primary) 45%, transparent);
 		outline-offset: -1px;
 	}
@@ -523,7 +524,7 @@
 		outline-offset: -2px;
 	}
 	.application-window__titlebar
-		:deep(.window-titlebar-actions > [data-ui-icon-only]:is(:focus-visible, [data-state='open'])) {
+		:deep(.window-titlebar-actions > [data-ui-icon-only]:is(:focus-visible, [aria-expanded='true'])) {
 		outline-offset: calc(-1 * var(--_titlebar-action-inset));
 	}
 	@media (pointer: coarse), (hover: none) {
@@ -540,17 +541,16 @@
 		flex: 1;
 	}
 	/* 应用页面保持普通文档流，避免容器查询配合自动外边距时被当作 flex 项收窄。 */
-	.application-window__body[data-scroll-mode='window'] :deep(> [data-ui-scroll-viewport] > [data-ui-scroll-content]) {
+	.application-window__body[data-scroll-mode='window'] :deep(.application-window__content) {
 		display: flow-root;
 	}
 	/* 只在独占等待时补齐高度链。普通页面仍按内容自然增高，列表和弹层的局部等待不参与。 */
 	.application-window__body[data-scroll-mode='window']
 		:deep(
-			> [data-ui-scroll-viewport]
-				> [data-ui-scroll-content]:has(
-					> [data-ui='loading-tiles']:only-child,
-					> :only-child > [data-ui='loading-tiles']:only-child
-				)
+			.application-window__content:has(
+				> [data-ui='loading-tiles']:only-child,
+				> :only-child > [data-ui='loading-tiles']:only-child
+			)
 		) {
 		block-size: 100%;
 	}
@@ -558,8 +558,7 @@
 		:deep(> :only-child:is([data-ui='loading-tiles'], :has(> [data-ui='loading-tiles']:only-child))),
 	.application-window__body[data-scroll-mode='window']
 		:deep(
-			> [data-ui-scroll-viewport]
-				> [data-ui-scroll-content]
+			.application-window__content
 				> :only-child:is([data-ui='loading-tiles'], :has(> [data-ui='loading-tiles']:only-child))
 		) {
 		display: grid;

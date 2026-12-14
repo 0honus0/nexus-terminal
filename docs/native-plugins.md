@@ -39,7 +39,7 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory ../plugin/dist/native
 ## 包与协议
 
 - 清单使用 `type: "module"` 和 `nexus.entry.backend: "native/backend.so"`。可选的 `nexus.entry.frontend` 放在独立目录，如 `web/index.js`。市场按当前平台匹配发行包，示例为 `{"os":"linux","arch":"amd64","libc":"glibc","abi":"1"}`。纯浏览器包继续使用无平台信息的发行包。
-- [C 头文件](../sdk/native/nexus.h) 定义 ABI 1。库导出 `nexus_plugin_init`，初始化时拷贝宿主回调表并返回 `call`、`free_buffer` 和可选的 `shutdown`。方法名上限 128 字节，单次请求和响应各限 4 MiB。返回缓冲区由分配方的 `free_buffer` 释放。禁止保留借用的内存或在调用结束后继续使用请求资源。
+- [C 头文件](../sdk/native/nexus.h) 定义 ABI 1。库导出 `nexus_plugin_init`，初始化时拷贝宿主回调表并返回 `call`、`free_buffer` 和可选的 `shutdown`。方法名为 1 至 128 字节，长度不含末尾的 NUL。单次请求和响应各限 4 MiB。只要返回的缓冲区指针非空，调用方就应调用分配方的 `free_buffer` 释放，即使本次调用失败。禁止保留借用的内存或在调用结束后继续使用请求资源。
 - 宿主先调用 `plugin.register`，发送 `{}`，核对插件标识、版本和方法。业务协议版本独立于 ABI 版本。首版注册结果示例如下。
 
 ```json
@@ -64,20 +64,27 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory ../plugin/dist/native
 - 登录扩展由 `internal/platform/policy/plugins.go` 显式授权。清单需声明匹配的 `authMethods`，插件还需通过 `auth.status` 就绪检查。公开的登录步骤通过宿主认证模块调用，挑战与浏览器绑定。配置、注册和绑定仍须登录。
 - 重定向登录的起始响应在顶层返回 `challengeId`，由 32 字节随机值按无填充 base64url 编码。完成时浏览器插件在请求体提供同一字段。宿主用它选择本次挑战的浏览器 Cookie，移除该字段后向插件传递业务参数。协议数据、回跳解析和校验由登录插件负责。宿主只在完成阶段接受认证成功。
 
-| 宿主回调                           | 输入                               | 返回                     |
-| ---------------------------------- | ---------------------------------- | ------------------------ |
-| `storage.get`                      | `{key}`                            | `{value}`，缺失值为 null |
-| `storage.set`、`storage.delete`    | `{key,value}` 或 `{key}`           | `{}`                     |
-| `host.uuid`                        | `{}`                               | `{id}`                   |
-| `plugin.call`                      | `{pluginId,method,input}`          | `{status,body}`          |
-| `request.cancelled`                | `{}`                               | `{cancelled}`            |
-| `upload.read`                      | `{id}`                             | `{data,done}`            |
-| `state.publish`                    | `{name,state}`                     | `{}`                     |
-| `crypto.seal`、`crypto.open`       | `{value}`                          | `{value}`                |
-| `references.get`、`references.set` | `{consumer}` 或 `{consumer,value}` | `{value}` 或 `{}`        |
-| `auth.account`                     | `{}`，仅通行密钥                   | `{username}`             |
+| 宿主回调                           | 输入                            | 返回                     |
+| ---------------------------------- | ------------------------------- | ------------------------ |
+| `storage.get`                      | `{key}`                         | `{value}`，缺失值为 null |
+| `storage.commit`                   | `{key,value,secret:{id,value}}` | `{}`                     |
+| `secret.get`                       | `{id}`                          | `{value}`，缺失值为 null |
+| `storage.set`、`storage.delete`    | `{key,value}` 或 `{key}`        | `{}`                     |
+| `host.uuid`                        | `{}`                            | `{id}`                   |
+| `plugin.call`                      | `{pluginId,method,input}`       | `{status,body}`          |
+| `request.cancelled`                | `{}`                            | `{cancelled}`            |
+| `upload.read`                      | `{id}`                          | `{data,done}`            |
+| `state.publish`                    | `{name,state}`                  | `{}`                     |
+| `crypto.seal`、`crypto.open`       | `{value}`                       | `{value}`                |
+| `references.get`、`references.set` | `{}` 或 `{value}`               | `{value}` 或 `{}`        |
+| `references.list`                  | `{}`                            | `{values}`               |
+| `auth.account`                     | `{}`，仅通行密钥                | `{username}`             |
 
-宿主按插件 ID 隔离 SQLite 数据。凭据与连接将大文档按 512 KiB 分块写入备用槽，完整写入后切换索引。可移植备份保留连接的整个存储空间。凭据的备用块可能包含废弃密文，故只导出当前索引指向的块，跨机恢复时用本机密钥重新加密。键由 1 至 128 个 ASCII 字母、数字、点、下划线或连字符组成。单次存储请求含键和值的上限为 1 MiB。密文使用 AES-GCM 绑定插件 ID，主密钥位于数据目录的 `backend.key`。直接复制数据目录时需一并保护该文件，丢失它将无法解开原密文。插件停用时撤销其状态主题。凭据引用分为 SSH 目标（`targets`）、代理（`proxies`）和桌面（`desktops`），代理和桌面仅可关联密码凭据。引用仍存在时市场会阻止清除被引用的数据。
+运行时按实例绑定命名空间。普通键和独立密文的 ID 均由 1 至 128 个 ASCII 字母、数字、点、下划线或连字符组成。单次存储请求含键和值的上限为 1 MiB。`storage.commit` 在同一事务内发布普通 JSON 值并更新一个密文。内部的 `secret.value` 接受字符串或表示删除的 null。普通键的写入和删除不影响同名密文。平台用 AES-GCM 将独立密文绑定到安装、插件 ID 和记录 ID，直接复制数据目录时必须一并保护 `backend.key`。
+
+需要随备份跨机恢复的秘密使用独立密文记录。备份仅导出显式授权的命名空间，在加密归档内携带可移植数据，还原时用目标机密钥重封。插件自行维护普通 JSON 的内部结构。`crypto.seal` 用于仅在当前安装有效的值。停用保留存储，撤销状态主题。
+
+`references.get` 和 `references.set` 仅在直接依赖的同步 RPC 中可用。宿主绑定调用方和提供方，写入 null 清除此对关系。提供方用 `references.list` 读取指向自己的所有值，并自行解释其内容。保留消费者数据时引用继续生效，市场拒绝清除仍被引用的提供方数据。
 
 ## 升级、卸载与空间回收
 
@@ -122,21 +129,21 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory ../plugin/dist/native
 ```sh
 export NEXUS_TEST_CATALOG="$PWD/../plugin/dist/native/catalog.json"
 (cd sdk/go && go vet ./... && go test -race ./...)
-(cd cmd/nexus/testdata/ssh && go vet ./... && go build ./...)
+(cd tests/host/testdata/ssh && go vet ./... && go build ./...)
 bash ../plugin/scripts/check-rust.sh
 pnpm --dir ../plugin test:unit
-go test -count=1 -v -run '^TestNativeFootprint$' ./cmd/nexus
+go test -count=1 -v -run '^TestNativeFootprint$' ./tests/host
 cargo test --manifest-path sdk/rust/Cargo.toml
 go test -race -count=1 ./...
 pnpm exec playwright install --with-deps --only-shell chromium
 pnpm build:frontend && pnpm build:backend
-NEXUS_TEST_PASSKEY_CATALOG="$NEXUS_TEST_CATALOG" NEXUS_TEST_OIDC_BROWSER=1 go test -count=1 -run '^(TestNativeOIDC|TestPasskeyLogin)$' ./cmd/nexus
+NEXUS_TEST_PASSKEY_CATALOG="$NEXUS_TEST_CATALOG" NEXUS_TEST_OIDC_BROWSER=1 go test -count=1 -run '^(TestNativeOIDC|TestPasskeyLogin)$' ./tests/host
 node ../plugin/plugins/workspace/tests/browser.mjs
 node ../plugin/plugins/remote-desktop/tests/browser.mjs
 docker build -t nexus-terminal:go-local .
-NEXUS_TEST_IMAGE=nexus-terminal:go-local go test -count=1 -run '^TestNativeImage$' ./cmd/nexus
+NEXUS_TEST_IMAGE=nexus-terminal:go-local go test -count=1 -run '^TestNativeImage$' ./tests/host
 ```
 
 测试只使用可信的本地构建目录、临时账号和随机回环端口。容器测试需要 Linux Docker，使用 host 网络从临时仓库安装全部十个包，验证读写与停启，结束时删除测试容器及其数据卷。
 
-直传与远端归档另有[隔离集成用例](../cmd/nexus/direct_linux_test.go)，需要 Linux 测试机、回环专用网络命名空间和创建临时 chroot 的权限。依赖和命令见测试文件开头。两个对端均使用临时账户、密钥和目录。
+直传与远端归档另有[隔离集成用例](../tests/host/direct_linux_test.go)，需要 Linux 测试机、回环专用网络命名空间和创建临时 chroot 的权限。依赖和命令见测试文件开头。两个对端均使用临时账户、密钥和目录。

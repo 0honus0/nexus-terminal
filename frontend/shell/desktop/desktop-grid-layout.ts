@@ -1,5 +1,6 @@
 import { GridStackEngine, Utils, type GridStackNode } from 'gridstack';
-import { desktopRows, LayoutProfiles, type LayoutProfile } from '../layout/layout-api.js';
+import { desktopRows, LayoutProfiles } from '../layout/layout-api.js';
+import { type LayoutProfile } from '../../platform/viewport/viewport-api.js';
 import type { DesktopPage, DesktopTile } from './desktop-api.js';
 
 interface DesktopGridMetrics {

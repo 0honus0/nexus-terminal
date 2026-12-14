@@ -5,12 +5,12 @@
 	import { PaginationList, PaginationListItem, PaginationRoot } from 'reka-ui';
 	import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, toValue, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { LayoutProfiles } from '../layout/layout-api.js';
 	import {
-		LayoutProfiles,
 		LayoutProfileSchema,
 		resolveLayoutProfile,
 		type LayoutProfile,
-	} from '../layout/layout-api.js';
+	} from '../../platform/viewport/viewport-api.js';
 	import type { LogApi } from '../../platform/log/log-api.js';
 	import { PluginView } from '../../plugin/runtime/plugin-view-api.js';
 	import {
@@ -21,7 +21,7 @@
 		type PluginIconAppearance,
 	} from '../../plugin/runtime/plugin-browser-api.js';
 	import { UiButton, UiContextMenu, UiDialog, UiList, UiListItem, UiScrollArea } from '../../ui/ui-components-api.js';
-	import { provideDismissLayers, type DismissLayer } from '../../ui/ui-dismiss-layer-api.js';
+	import { provideDismissLayers, useOverlayVisibility, type DismissLayer } from '../../ui/ui-dismiss-layer-api.js';
 	import { useUiMotion } from '../../ui/ui-motion-api.js';
 	import { WindowApi, WindowLayer, type DesktopWindow, type WindowApplication } from '../window/window-api.js';
 	import type { DesktopApi, DesktopPage, DesktopTile } from './desktop-api.js';
@@ -66,6 +66,7 @@
 	const profileConfig = computed(() => LayoutProfiles[profile.value]);
 	const windows = new WindowApi(log, (pluginId) => blockedPlugins.has(pluginId));
 	const dismissLayers = provideDismissLayers();
+	const overlayOpen = useOverlayVisibility();
 	const compact = computed(() => profile.value === 'compact');
 	const editing = ref(false);
 	const adding = ref(false);
@@ -238,7 +239,7 @@
 	let turningPageId: string | undefined;
 	let pageTurn: { from: string; to: string; direction: number } | undefined;
 	let finishPageExit: (() => void) | undefined;
-	useDesktopNavigation(gridFrame, () => editing.value || !!windows.active.value, stepPage);
+	useDesktopNavigation(gridFrame, () => editing.value || !!windows.active.value || overlayOpen.value, stepPage);
 	useEventListener(() => (draggingTile.value ? document : undefined), 'mousemove', updateDrag, {
 		capture: true,
 		passive: true,

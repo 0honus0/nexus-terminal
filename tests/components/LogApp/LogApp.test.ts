@@ -61,8 +61,15 @@ it('keeps the inline event expanded with its original filters and position when 
 
 it('keeps plugin event codes distinct from host notices with the same identifier', () => {
 	const log = new LogApi({ write() {} });
-	log.report({ source: 'example', pluginId: 'example', level: 'info', code: 'BACKUP_RESTORED' });
-	log.report({ source: 'backup', level: 'info', code: 'BACKUP_RESTORED' });
+	const owner = new AbortController();
+	log.reportOwned(owner.signal, {
+		source: 'custom source',
+		pluginId: 'example',
+		level: 'info',
+		code: 'BACKUP_RESTORED',
+	});
+	log.releaseOwner(owner.signal);
+	log.report({ source: 'backup', pluginId: 'backup', level: 'info', code: 'BACKUP_RESTORED' });
 	const wrapper = mount(LogApp, {
 		props: { history: log.history, minimized: false },
 		global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: appMessages })] },

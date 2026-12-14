@@ -8,6 +8,7 @@ use std::ptr;
 use std::sync::Mutex;
 
 const ABI: u32 = 1;
+const METHOD_MAX: usize = 128;
 const MAX: usize = 4 * 1024 * 1024;
 
 #[repr(C)]
@@ -54,8 +55,16 @@ unsafe impl Send for Callbacks {}
 
 impl Callbacks {
     pub(crate) fn call(&self, method: &CStr, input: Value) -> Result<Value, Problem> {
+        if !(1..=METHOD_MAX).contains(&method.to_bytes().len()) {
+            return Err(INTERNAL);
+        }
         let bytes = serde_json::to_vec(&input).map_err(|_| INTERNAL)?;
-        if method == c"storage.set" && bytes.len() > 1024 * 1024 {
+        if bytes.len() > 1024 * 1024
+            && matches!(
+                method.to_bytes(),
+                b"storage.set" | b"storage.commit" | b"references.set"
+            )
+        {
             return Err(Problem(413, "HTTP_PAYLOAD_TOO_LARGE"));
         }
         if bytes.len() > MAX {
@@ -201,6 +210,9 @@ unsafe extern "C" fn call(
     }
     // SAFETY: Host provides a C string and len borrowed bytes for this call.
     let method = unsafe { CStr::from_ptr(method) }.to_bytes();
+    if !(1..=METHOD_MAX).contains(&method.len()) {
+        return -1;
+    }
     let bytes = if len == 0 {
         &[]
     } else {

@@ -27,20 +27,12 @@ func (s *Service) AuthActive(id string) bool {
 	return s.snapshot()[id].authProvider()
 }
 
-func (s *Service) AuthPlugins() []string {
-	providers := []string{}
-	for id, p := range s.snapshot() {
-		if p.authProvider() {
-			providers = append(providers, id)
-		}
-	}
-	slices.Sort(providers)
-	return providers
-}
-
 // Never hold the registry lock across an RPC. A later configuration change
 // or package replacement discards the whole earlier result.
 func (s *Service) RefreshAuth(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
 	s.mu.Lock()
 	s.authRevision++
 	revision := s.authRevision
@@ -58,7 +50,7 @@ func (s *Service) RefreshAuth(ctx context.Context) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if revision != s.authRevision {
+	if revision != s.authRevision || ctx.Err() != nil {
 		return
 	}
 	s.installed = next
@@ -75,15 +67,19 @@ type preloginEntry struct {
 	Backend preloginBackend `json:"backend"`
 }
 
+const frontendBase = "/api/marketplace/frontends/"
+
 func (s *Service) RegisterPublic(mux *http.ServeMux, authenticated func(*http.Request) bool) {
-	mux.HandleFunc("GET /api/marketplace/frontends/prelogin", s.prelogin)
-	mux.HandleFunc("GET /api/marketplace/frontends/{pluginID}/{revision}/{asset...}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET "+frontendBase+"prelogin", s.prelogin)
+	mux.HandleFunc("GET "+frontendBase+"{pluginID}/{revision}/{asset...}", func(w http.ResponseWriter, r *http.Request) {
 		p := s.snapshot()[r.PathValue("pluginID")]
 		if !(p.authProvider() && p.authReady) && !authenticated(r) {
 			web.Fail(w, 401, "AUTH_REQUIRED")
 			return
 		}
-		s.Assets.ServeHTTP(w, r)
+		if !s.Assets.ServeFrontend(w, r) {
+			web.Fail(w, 404, "MARKETPLACE_FRONTEND_NOT_FOUND")
+		}
 	})
 }
 

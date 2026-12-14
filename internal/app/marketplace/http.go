@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const base = "/api/plugins/%40nexus-terminal%2Fmarketplace/manager"
+const base = repositoryBase + "/manager"
 
 var hashPattern = regexp.MustCompile("^[0-9a-f]{64}$")
 
@@ -24,6 +24,7 @@ func (s *Service) PublishCleanup() {
 }
 
 func (s *Service) Register(mux *http.ServeMux) {
+	s.registerRepositories(mux)
 	mux.HandleFunc("GET "+base+"/cleanup", func(w http.ResponseWriter, r *http.Request) { web.JSON(w, s.cleanup()) })
 	mux.HandleFunc("GET "+base+"/plugins", s.plugins)
 	mux.HandleFunc("GET "+base+"/plugins/{id}", s.get)
@@ -123,7 +124,7 @@ func (s *Service) plan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	plan, err := s.Catalog.Plan(r.Context(), target, current.baseline())
+	plan, err := s.resolve(r.Context(), target, current.baseline())
 	if err != nil {
 		web.Fail(w, 500, "HTTP_INTERNAL_ERROR")
 		return

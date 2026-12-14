@@ -1,4 +1,10 @@
-import { effectScope, nextTick, shallowRef, type EffectScope } from 'vue';
+import { mount } from '@vue/test-utils';
+import {
+	provideDismissLayers,
+	useOverlayVisibility,
+	useDismissLayer,
+} from '../../../frontend/ui/ui-dismiss-layer-api.js';
+import { defineComponent, h, effectScope, nextTick, shallowRef, type EffectScope } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
 	computeDesktopGridMetrics,
@@ -544,5 +550,77 @@ it('两种互斥能力均不可用时保留原有布局，不执行无锁降级�
 		expect(desktop.get('compact').pages).toHaveLength(1);
 	} finally {
 		vi.unstubAllGlobals();
+	}
+});
+
+it('浮层按组件作用域阻断桌面翻页，关闭或卸载后不续接先前手势', async () => {
+	const canvas = document.createElement('div');
+	const step = vi.fn();
+	const open = shallowRef(false);
+	const mounted = shallowRef(true);
+	const Overlay = defineComponent({
+		setup() {
+			useDismissLayer(
+				() => open.value,
+				() => true,
+				'overlay',
+			);
+			return () => h('aside');
+		},
+	});
+	const ChildWindow = defineComponent({
+		setup() {
+			provideDismissLayers();
+			useOverlayVisibility();
+			return () => (mounted.value ? h(Overlay) : null);
+		},
+	});
+	const wrapper = mount(
+		{
+			setup() {
+				const blocked = useOverlayVisibility();
+				useDesktopNavigation(shallowRef(canvas), () => blocked.value, step);
+				return () => h('div', { role: 'dialog', 'data-state': 'open' }, h(ChildWindow));
+			},
+		},
+		{ attachTo: document.body },
+	);
+
+	function key() {
+		document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', cancelable: true }));
+	}
+
+	function wheel() {
+		canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: 30, cancelable: true }));
+	}
+
+	function touch(type: string, clientX?: number) {
+		canvas.dispatchEvent(new TouchEvent(type, { touches: clientX ? [{ clientX, clientY: 12 } as Touch] : [] }));
+	}
+
+	try {
+		await nextTick();
+		key();
+		expect(step).toHaveBeenCalledExactlyOnceWith(-1);
+		step.mockClear();
+		wheel();
+		touch('touchstart', 180);
+		touch('touchmove', 50);
+		open.value = true;
+		wheel();
+		key();
+		open.value = false;
+		touch('touchend');
+		wheel();
+		expect(step).not.toHaveBeenCalled();
+		wheel();
+		expect(step).toHaveBeenCalledExactlyOnceWith(1);
+		open.value = true;
+		mounted.value = false;
+		await nextTick();
+		key();
+		expect(step).toHaveBeenLastCalledWith(-1);
+	} finally {
+		wrapper.unmount();
 	}
 });

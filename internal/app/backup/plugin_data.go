@@ -8,12 +8,14 @@ import (
 	"slices"
 
 	"github.com/0honus0/nexus-terminal/internal/platform/policy"
-	"github.com/0honus0/nexus-terminal/internal/plugin/backend"
+	"github.com/0honus0/nexus-terminal/internal/platform/storage"
+	"github.com/0honus0/nexus-terminal/internal/plugin/catalog"
+	"github.com/0honus0/nexus-terminal/internal/plugin/runtime"
 )
 
 var storageTable = declaration{
-	Table: "storage", Version: 1, Keys: []string{"id"},
-	Fields: map[string]string{"id": "plain", "value": "plain"},
+	Table: "storage", Version: 2, Keys: []string{"id", "secret"},
+	Fields: map[string]string{"id": "plain", "value": "plain", "secret": "boolean"},
 }
 
 type reference struct {
@@ -22,23 +24,8 @@ type reference struct {
 	Value    string `json:"value"`
 }
 
-func (e *entry) captureRows(ctx context.Context, tx *sql.Tx, capturedBytes *int) error {
-	var active vaultIndex
-	return backend.WalkStorage(ctx, tx, e.PluginID, func(r row) error {
-		// WalkStorage orders the index ahead of its blocks. Retired and
-		// staged ciphertext, including a first write without an index,
-		// must not travel with a portable snapshot or consume its budget.
-		if e.PluginID == policy.VaultStorage {
-			if r.ID == "vault" {
-				var err error
-				active, err = parseVaultIndex(r.Value)
-				if err != nil {
-					return err
-				}
-			} else if vaultChunk.MatchString(r.ID) && !slices.Contains(active.keys, r.ID) {
-				return nil
-			}
-		}
+func (e *entry) captureRows(ctx context.Context, tx *sql.Tx, store *storage.Service, capturedBytes *int) error {
+	return store.WalkStorage(ctx, tx, e.PluginID, func(r row) error {
 		*capturedBytes += len(r.Value) + len(r.ID) + len(`{"id":"","value":""}`)
 		if *capturedBytes > captureLimit {
 			return errTooLarge
@@ -53,12 +40,17 @@ func validateStorage(rows []row) error {
 	if rows == nil {
 		return errInvalid
 	}
-	seen := make(map[string]bool, len(rows))
+	type key struct {
+		id     string
+		secret bool
+	}
+	seen := make(map[key]bool, len(rows))
 	for _, r := range rows {
-		if seen[r.ID] || !r.Valid() {
+		k := key{r.ID, r.Secret}
+		if seen[k] || !r.Valid() {
 			return errInvalid
 		}
-		seen[r.ID] = true
+		seen[k] = true
 	}
 	return nil
 }
@@ -72,17 +64,12 @@ func (a *archive) validatePlugins() error {
 		if duplicate || p.PluginID != e.PluginID || !slices.Contains(grants, p.PluginID) {
 			return errMismatch
 		}
-		if p.PluginVersion == "" || p.PluginVersion != e.PluginVersion || !reflect.DeepEqual(e.Table, storageTable) {
+		if !catalog.ValidVersion(p.PluginVersion) || p.PluginVersion != e.PluginVersion || !reflect.DeepEqual(e.Table, storageTable) {
 			return errMismatch
 		}
 		dependencies[p.PluginID] = p.DependsOn
 		if err := validateStorage(e.Rows); err != nil {
 			return err
-		}
-		if p.PluginID == policy.VaultStorage {
-			if _, err := readVault(e, false); err != nil {
-				return err
-			}
 		}
 	}
 	// Dependencies in the portable set are part of the same snapshot.
@@ -98,7 +85,7 @@ func (a *archive) validatePlugins() error {
 		key := [2]string{r.Consumer, r.Provider}
 		_, exported := dependencies[r.Provider]
 		if seen[key] || !exported || dependencies[r.Consumer][r.Provider] == "" ||
-			!backend.ValidReference(r.Consumer, r.Provider, json.RawMessage(r.Value)) {
+			!runtime.ValidReference(r.Consumer, r.Provider, json.RawMessage(r.Value)) {
 			return errRelationship
 		}
 		seen[key] = true
@@ -114,7 +101,7 @@ func (a *archive) captureReferences(ctx context.Context, tx *sql.Tx, size *int) 
 	if len(a.Packages) == 0 {
 		return nil
 	}
-	return backend.WalkReferences(ctx, tx, func(consumer, provider string, value json.RawMessage) error {
+	return runtime.WalkReferences(ctx, tx, func(consumer, provider string, value json.RawMessage) error {
 		if !a.includes(consumer) {
 			return nil
 		}
@@ -133,7 +120,7 @@ func (a *archive) checkReferences(ctx context.Context, tx *sql.Tx) error {
 	if len(a.Packages) == 0 {
 		return nil
 	}
-	return backend.WalkReferences(ctx, tx, func(consumer, provider string, _ json.RawMessage) error {
+	return runtime.WalkReferences(ctx, tx, func(consumer, provider string, _ json.RawMessage) error {
 		if a.includes(consumer) != a.includes(provider) {
 			return errRelationship
 		}
@@ -143,12 +130,12 @@ func (a *archive) checkReferences(ctx context.Context, tx *sql.Tx) error {
 
 func (a *archive) restoreReferences(ctx context.Context, tx *sql.Tx) error {
 	for _, p := range a.Packages {
-		if err := backend.ClearReferences(ctx, tx, p.PluginID); err != nil {
+		if err := runtime.ClearReferences(ctx, tx, p.PluginID); err != nil {
 			return err
 		}
 	}
 	for _, r := range a.References {
-		if err := backend.RestoreReference(ctx, tx, r.Consumer, r.Provider, json.RawMessage(r.Value)); err != nil {
+		if err := runtime.RestoreReference(ctx, tx, r.Consumer, r.Provider, json.RawMessage(r.Value)); err != nil {
 			return err
 		}
 	}

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+	import { unrefElement } from '@vueuse/core';
 	import { Primitive, ScrollAreaRoot, ScrollAreaScrollbar, ScrollAreaThumb, ScrollAreaViewport } from 'reka-ui';
 	import { useAttrs, useTemplateRef } from 'vue';
 	import type { UiScrollAreaProps } from '../ui-component-types.js';
@@ -12,6 +13,7 @@
 		scrollbar: 'auto',
 	});
 	const attrs = useAttrs();
+	const native = useTemplateRef<InstanceType<typeof Primitive>>('native');
 	const frame = useTemplateRef<InstanceType<typeof ScrollAreaRoot>>('frame');
 	const axes = ['vertical', 'horizontal'] as const;
 
@@ -29,15 +31,20 @@
 		);
 	}
 
-	defineExpose({
-		focus: () => frame.value?.viewport?.focus(),
+	function viewport() {
+		return frame.value?.viewport ?? unrefElement(native);
+	}
 
-		scrollTop: () => frame.value?.scrollTop(),
+	defineExpose({
+		focus: (options?: FocusOptions) => viewport()?.focus(options),
+
+		scrollTop: () => viewport()?.scrollTo({ top: 0 }),
 	});
 </script>
 
 <template>
 	<Primitive
+		ref="native"
 		v-if="props.asChild || props.overflow === 'hidden' || props.scrollbar === 'hidden'"
 		v-bind="$attrs"
 		:as-child="props.asChild"
@@ -60,7 +67,7 @@
 		:data-scrollbar="props.scrollbar"
 	>
 		<ScrollAreaViewport v-bind="attributes(true)" class="ui-scroll-viewport" data-ui-scroll-viewport as-child>
-			<div class="ui-scroll-content" data-ui-scroll-content><slot /></div>
+			<div class="ui-scroll-content" :class="props.contentClass" data-ui-scroll-content><slot /></div>
 		</ScrollAreaViewport>
 		<ScrollAreaScrollbar
 			v-for="axis in axes"

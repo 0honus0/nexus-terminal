@@ -1,5 +1,5 @@
 import { useEventListener, useSwipe, useTimeoutFn } from '@vueuse/core';
-import type { Ref } from 'vue';
+import { watch, type Ref } from 'vue';
 
 function reservesNavigation(target: EventTarget | null): boolean {
 	return (
@@ -16,16 +16,10 @@ export function useDesktopNavigation(
 	blocked: () => boolean,
 	step: (direction: number) => void,
 ): void {
-	const available = () =>
-		!blocked() &&
-		!document.querySelector(
-			'[role=dialog][data-state=open], [role=menu][data-state=open], [data-ui=select-content]',
-		);
-
 	let swipe = false;
 	let amount = 0;
 	let locked = false;
-	const { start } = useTimeoutFn(
+	const { start, stop } = useTimeoutFn(
 		() => {
 			amount = 0;
 			locked = false;
@@ -34,10 +28,23 @@ export function useDesktopNavigation(
 		{ immediate: false },
 	);
 
+	// 在触摸结束或滚轮阈值达到前打开浮层，本次操作作废，收起后从新手势开始。
+	watch(
+		blocked,
+		(value) => {
+			if (!value) return;
+			stop();
+			swipe = false;
+			amount = 0;
+			locked = false;
+		},
+		{ flush: 'sync' },
+	);
+
 	useEventListener(document, 'keydown', (event) => {
 		if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
 		if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-		if (!available() || reservesNavigation(event.target)) return;
+		if (blocked() || reservesNavigation(event.target)) return;
 		event.preventDefault();
 		step(event.key === 'ArrowLeft' ? -1 : 1);
 	});
@@ -51,7 +58,7 @@ export function useDesktopNavigation(
 				event.ctrlKey ||
 				event.metaKey ||
 				event.altKey ||
-				!available() ||
+				blocked() ||
 				reservesNavigation(event.target)
 			)
 				return;
@@ -85,11 +92,11 @@ export function useDesktopNavigation(
 		passive: true,
 
 		onSwipeStart(event) {
-			swipe = event.touches.length === 1 && !reservesNavigation(event.target);
+			swipe = !blocked() && event.touches.length === 1 && !reservesNavigation(event.target);
 		},
 
 		onSwipeEnd(event, direction) {
-			if (!swipe || event.type === 'touchcancel' || !available()) return;
+			if (!swipe || event.type === 'touchcancel' || blocked()) return;
 			if (direction === 'left' || direction === 'right') step(direction === 'left' ? 1 : -1);
 		},
 	});

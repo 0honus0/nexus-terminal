@@ -41,9 +41,9 @@
 	const state = preferences.value;
 	const { t, n } = useI18n({ useScope: 'global' });
 	const modules = [
-		{ id: 'interface', title: 'desktop.interfaceTitle', icon: Monitor },
-		{ id: 'window', title: 'desktop.windowActions', icon: PanelTop },
-		{ id: 'account', title: 'desktop.account', icon: LockKeyhole },
+		{ id: 'interface', title: 'settings.interfaceTitle', icon: Monitor },
+		{ id: 'window', title: 'settings.windowActions', icon: PanelTop },
+		{ id: 'account', title: 'settings.account', icon: LockKeyhole },
 	] as const;
 	const openModule = ref<(typeof modules)[number]['id'] | null>('interface');
 	const id = useId();
@@ -55,14 +55,14 @@
 	const trial = useTemplateRef<HTMLElement[]>('trial');
 	const colorInputs = useTemplateRef<HTMLInputElement[]>('colorInput');
 	const titlebarControls = [
-		{ field: 'windowTitlebarSize', label: 'desktop.windowTitlebarLabel', icon: Monitor },
-		{ field: 'dialogTitlebarSize', label: 'desktop.dialogTitlebarLabel', icon: PanelTop },
+		{ field: 'windowTitlebarSize', label: 'settings.windowTitlebarLabel', icon: Monitor },
+		{ field: 'dialogTitlebarSize', label: 'settings.dialogTitlebarLabel', icon: PanelTop },
 	] as const;
 	const titlebarSizes = computed(() =>
-		TitlebarSizeSchema.options.map((value) => ({ value, label: t('desktop.titlebarSizes.' + value) })),
+		TitlebarSizeSchema.options.map((value) => ({ value, label: t('settings.titlebarSizes.' + value) })),
 	);
 	const languages = computed(() =>
-		['en', 'zh'].map((value) => ({ value, label: t('desktop.languageNames.' + value) })),
+		['en', 'zh'].map((value) => ({ value, label: t('settings.languageNames.' + value) })),
 	);
 	const themes = [
 		{ value: 'light', icon: Sun },
@@ -70,17 +70,17 @@
 		{ value: 'system', icon: Monitor },
 	] as const;
 	const wallpaperOptions = computed(() =>
-		DesktopWallpaperSchema.options.map((value) => ({ value, label: t('desktop.appearance.wallpapers.' + value) })),
+		DesktopWallpaperSchema.options.map((value) => ({ value, label: t('settings.appearance.wallpapers.' + value) })),
 	);
 	const windowColor = computed(() => state.value.windowThemeColor ?? DefaultWindowThemeColor);
 	const themeApi = useUiThemes();
 	const themeOptions = computed(() => {
 		const options = [
-			{ value: 'builtin', label: t('desktop.builtinTheme') },
+			{ value: 'builtin', label: t('settings.builtinTheme') },
 			...themeApi.themes.value.map(({ id, label }) => ({ value: id, label })),
 		];
 		if (state.value.themeId && !options.some(({ value }) => value === state.value.themeId))
-			options.push({ value: state.value.themeId, label: t('desktop.unavailableTheme') });
+			options.push({ value: state.value.themeId, label: t('settings.unavailableTheme') });
 		return options;
 	});
 	watch(previewEnabled, (enabled) => {
@@ -142,7 +142,7 @@
 </script>
 
 <template>
-	<UiScrollArea class="settings-scroll" role="region" :aria-label="t('settings')" tabindex="0">
+	<UiScrollArea class="settings-scroll" role="region" :aria-label="t('settings.title')" tabindex="0">
 		<div class="settings-app" :data-custom-theme="themeApi.state.value.activeThemeId || undefined">
 			<div v-for="section in modules" :key="section.id" class="settings-module">
 				<h2>
@@ -188,13 +188,13 @@
 								/>
 							</div>
 							<span v-if="themeOptions.length === 1" class="settings-theme-source">{{
-								t('desktop.builtinTheme')
+								t('settings.builtinTheme')
 							}}</span>
 							<div v-else class="settings-theme-picker">
 								<UiSelect
 									:model-value="state.themeId || 'builtin'"
 									:options="themeOptions"
-									:aria-label="t('desktop.themeSource')"
+									:aria-label="t('settings.themeSource')"
 									block
 									@update:model-value="selectTheme"
 								/>
@@ -205,15 +205,15 @@
 								<Terminal :size="16" /><Monitor :size="16" /><PanelTop :size="16" />
 							</div>
 							<div class="preview-terminal">
-								<span>{{ t('desktop.previewTerminal') }}</span>
+								<span>{{ t('settings.previewTerminal') }}</span>
 								<bdi>{{ auth.state.value?.account?.username }} ~</bdi>
 								<div><Terminal :size="12" /><i /></div>
 								<i /><i />
 							</div>
 						</div>
 						<div class="mode-field">
-							<span>{{ t('desktop.mode') }}</span>
-							<div class="theme-options" role="group" :aria-label="t('desktop.mode')">
+							<span>{{ t('settings.mode') }}</span>
+							<div class="theme-options" role="group" :aria-label="t('settings.mode')">
 								<button
 									v-for="{ value, icon } in themes"
 									:key="value"
@@ -221,11 +221,11 @@
 									type="button"
 									:aria-pressed="state.theme === value"
 									:data-theme-option="value"
-									:data-ui-tooltip="t('desktop.appearance.' + value)"
+									:data-ui-tooltip="t('settings.appearance.' + value)"
 									@click="preferences.update({ theme: value })"
 								>
 									<component :is="icon" :size="17" aria-hidden="true" />
-									{{ t('desktop.appearance.' + value) }}
+									{{ t('settings.appearance.' + value) }}
 									<Check
 										v-if="state.theme === value"
 										class="settings-choice-check"
@@ -237,14 +237,14 @@
 						</div>
 						<div class="surface-options">
 							<div>
-								<label :for="id + '-wallpaper'">{{ t('desktop.appearance.wallpaper') }}</label>
+								<label :for="id + '-wallpaper'">{{ t('settings.appearance.wallpaper') }}</label>
 								<div class="wallpaper-picker">
 									<span :data-wallpaper="state.wallpaper" aria-hidden="true" />
 									<UiSelect
 										:id="id + '-wallpaper'"
 										:model-value="state.wallpaper"
 										:options="wallpaperOptions"
-										:aria-label="t('desktop.appearance.wallpaper')"
+										:aria-label="t('settings.appearance.wallpaper')"
 										appearance="filled"
 										block
 										@update:model-value="selectWallpaper"
@@ -252,7 +252,7 @@
 								</div>
 							</div>
 							<div>
-								<label :for="id + '-color'">{{ t('desktop.windowThemeColor') }}</label>
+								<label :for="id + '-color'">{{ t('settings.windowThemeColor') }}</label>
 								<div class="window-theme-color">
 									<label class="color-picker">
 										<span :style="{ backgroundColor: windowColor }" aria-hidden="true" />
@@ -262,7 +262,7 @@
 											ref="colorInput"
 											type="color"
 											:value="windowColor"
-											:aria-label="t('desktop.windowThemeColor')"
+											:aria-label="t('settings.windowThemeColor')"
 											@change="
 												preferences.update({
 													windowThemeColor: ($event.target as HTMLInputElement).value,
@@ -274,7 +274,7 @@
 										v-if="state.windowThemeColor"
 										appearance="ghost"
 										icon-only
-										:aria-label="t('desktop.resetWindowThemeColor')"
+										:aria-label="t('settings.resetWindowThemeColor')"
 										@click="resetWindowColor"
 									>
 										<RotateCcw :size="14" aria-hidden="true" />
@@ -288,20 +288,22 @@
 						<div class="settings-rows">
 							<UiFormRow
 								class="settings-row"
-								:label="t('desktop.motionEffects')"
-								:description="reducedMotion === 'reduce' ? t('desktop.systemReducedMotion') : undefined"
+								:label="t('settings.motionEffects')"
+								:description="
+									reducedMotion === 'reduce' ? t('settings.systemReducedMotion') : undefined
+								"
 								v-slot="field"
 							>
 								<UiSwitch
 									:id="field.id"
 									:aria-describedby="field.describedby"
-									:aria-label="t('desktop.motionEffects')"
+									:aria-label="t('settings.motionEffects')"
 									:model-value="state.motionEffects"
 									@update:model-value="(motionEffects) => preferences.update({ motionEffects })"
 								/>
 							</UiFormRow>
 							<div class="animation-speed" :class="{ 'is-disabled': !motionEnabled }">
-								<span :id="speedLabel">{{ t('desktop.animationSpeed') }}</span>
+								<span :id="speedLabel">{{ t('settings.animationSpeed') }}</span>
 								<UiSlider
 									:model-value="previewSpeed ?? state.animationSpeed"
 									:min="AnimationSpeedSchema.minValue!"
@@ -310,7 +312,7 @@
 									:disabled="!motionEnabled"
 									:aria-labelledby="speedLabel"
 									:aria-valuetext="
-										t('desktop.animationSpeedValue', {
+										t('settings.animationSpeedValue', {
 											speed: n(previewSpeed ?? state.animationSpeed),
 										})
 									"
@@ -321,14 +323,14 @@
 								<output>{{ n(previewSpeed ?? state.animationSpeed) }}×</output>
 							</div>
 							<div class="animation-preview">
-								<span>{{ t('desktop.animationPreview') }}</span>
+								<span>{{ t('settings.animationPreview') }}</span>
 								<span ref="trial" class="trial-window" aria-hidden="true"><Terminal :size="13" /></span>
 								<UiButton
-									:title="t('desktop.playPreview')"
+									:title="t('settings.playPreview')"
 									:disabled="!previewEnabled"
 									@click="playPreview"
 								>
-									{{ t('desktop.playPreview') }}
+									{{ t('settings.playPreview') }}
 								</UiButton>
 							</div>
 						</div>
@@ -343,7 +345,7 @@
 							>
 								<UiSelect
 									:id="field.id"
-									:aria-label="t('desktop.' + control.field)"
+									:aria-label="t('settings.' + control.field)"
 									text-align="center"
 									appearance="filled"
 									:model-value="state[control.field]"
@@ -358,19 +360,19 @@
 							</UiFormRow>
 							<UiFormRow
 								class="settings-row"
-								:label="t('desktop.escapeActionLabel')"
+								:label="t('settings.escapeActionLabel')"
 								:icon="Keyboard"
 								v-slot="field"
 							>
 								<UiSelect
 									:id="field.id"
 									:model-value="state.escapeAction"
-									:aria-label="t('desktop.escapeAction')"
+									:aria-label="t('settings.escapeAction')"
 									text-align="center"
 									appearance="filled"
 									:options="[
 										{ value: 'minimize', label: t('desktop.minimize') },
-										{ value: 'close', label: t('desktop.escapeClose') },
+										{ value: 'close', label: t('settings.escapeClose') },
 									]"
 									@update:model-value="
 										(escapeAction) =>
@@ -768,12 +770,12 @@
 		font-size: 13px;
 		font-weight: 570;
 	}
-	.settings-row :deep(label) {
+	.settings-row :deep([data-ui-part='form-row-label']) {
 		gap: 7px;
 		font-size: 13px;
 		font-weight: 570;
 	}
-	.settings-row :deep(label > svg) {
+	.settings-row :deep([data-ui-part='form-row-icon']) {
 		flex: none;
 		color: var(--ui-muted);
 	}

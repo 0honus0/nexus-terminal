@@ -3,7 +3,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { h, ref, nextTick, type Plugin } from 'vue';
 import { createI18n } from 'vue-i18n';
 import UiDropdownMenu from '../../../frontend/ui/components/UiDropdownMenu.vue';
-import { provideDismissLayers } from '../../../frontend/ui/ui-dismiss-layer-api.js';
+import { provideDismissLayers, useOverlayVisibility } from '../../../frontend/ui/ui-dismiss-layer-api.js';
 import UiDialog from '../../../frontend/ui/components/UiDialog.vue';
 
 const wrappers: VueWrapper[] = [];
@@ -102,8 +102,8 @@ it('distinguishes the resize handle from a destructive action and localizes its 
 		legacy: false,
 		locale: 'en',
 		messages: {
-			en: { desktop: { resize: 'Resize {title}' } },
-			zh: { desktop: { resize: '调整{title}大小' } },
+			en: { ui: { resize: 'Resize {title}' } },
+			zh: { ui: { resize: '调整{title}大小' } },
 		},
 	});
 	const wrapper = await render({ title: 'Delete' }, i18n);
@@ -255,11 +255,13 @@ it('dismisses only the uppermost menu on Back and then restores the dialog opene
 	document.body.append(opener);
 	opener.focus();
 	const open = ref(true);
+	let overlays!: ReturnType<typeof useOverlayVisibility>;
 	let layers!: ReturnType<typeof provideDismissLayers>;
 	const wrapper = mount(
 		{
 			setup() {
 				layers = provideDismissLayers();
+				overlays = useOverlayVisibility();
 				return () =>
 					h(
 						UiDialog,
@@ -290,6 +292,7 @@ it('dismisses only the uppermost menu on Back and then restores the dialog opene
 	trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
 	await flushPromises();
 	expect(layers.value).toHaveLength(2);
+	expect(overlays.value).toBe(true);
 	expect(document.querySelector('[role="menu"]')).not.toBeNull();
 	expect(layers.value.at(-1)!()).toBe(true);
 	await flushPromises();
@@ -297,9 +300,11 @@ it('dismisses only the uppermost menu on Back and then restores the dialog opene
 	expect(document.querySelector('[role="menu"]')).toBeNull();
 	await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
 	expect(layers.value).toHaveLength(1);
+	expect(overlays.value).toBe(true);
 	expect(layers.value.at(-1)!()).toBe(true);
 	await flushPromises();
 	expect(open.value).toBe(false);
 	expect(layers.value).toHaveLength(0);
+	expect(overlays.value).toBe(false);
 	expect(document.activeElement).toBe(opener);
 });

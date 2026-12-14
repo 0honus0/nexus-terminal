@@ -97,6 +97,13 @@ test('应用配置状态合并同版本后端与前端就绪信息，停用和�
 		status: 'disabled',
 	});
 	assert.deepEqual(marketplaceInstalledPresentation(item, live, entries, true), { status: 'blocked' });
+	const setup = { code: 'PLUGIN_DEPENDENCY_SETUP_FAILED', pluginId: 'theme' } as const;
+	assert.equal(marketplaceInstalledPresentation(item, { ...live, issues: [setup] }, entries).status, 'blocked');
+	const start = { code: 'PLUGIN_START_FAILED', pluginId } as const;
+	assert.equal(
+		marketplaceInstalledPresentation(item, { ...live, runtime: 'failed', issues: [start] }, entries).status,
+		'failed',
+	);
 	const blocked = MarketplacePluginSchema.parse({
 		...item,
 		dependsOn: { theme: '^1.0.0' },

@@ -73,12 +73,12 @@ type Distribution struct {
 	Platform  *Platform `json:"platform,omitempty"`
 }
 
-type plugin struct {
+type Plugin struct {
 	ID       string    `json:"id"`
-	Versions []release `json:"versions"`
+	Versions []Release `json:"versions"`
 }
 
-type release struct {
+type Release struct {
 	Package       Manifest       `json:"package"`
 	Distributions []Distribution `json:"distributions"`
 	RepositoryID  string         `json:"repositoryId"`
@@ -128,7 +128,7 @@ var (
 	packageName = regexp.MustCompile(`^(@[a-z0-9._-]+/[a-z0-9_-]|[a-z0-9])[a-z0-9._-]*$`)
 	iconName    = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 	abiName     = regexp.MustCompile(`^[0-9]+$`)
-	errInvalid  = errors.New("MARKETPLACE_REPOSITORY_CATALOG_INVALID")
+	errInvalid  = errors.New("invalid plugin catalog")
 )
 
 func ValidName(name string) bool {
@@ -145,14 +145,15 @@ func ValidName(name string) bool {
 }
 
 func ValidSource(s Source) bool {
-	return s.Kind == "repository" && validID(s.RepositoryID) && ValidName(s.PluginID) && validVersion(s.Version)
+	return s.Kind == "repository" && ValidRepositoryID(s.RepositoryID) && ValidName(s.PluginID) && ValidVersion(s.Version)
 }
 
-func validID(s string) bool {
+func ValidRepositoryID(s string) bool {
 	return len(s) == 36 && uuid.Validate(s) == nil
 }
 
-func validVersion(v string) bool {
+// ValidVersion checks a plugin release version against the browser contract.
+func ValidVersion(v string) bool {
 	if len(v) > 256 {
 		return false
 	}
@@ -201,7 +202,7 @@ func validRange(constraint string) bool {
 
 func validRangeVersion(value string) bool {
 	if suffix := strings.IndexAny(value, "-+"); suffix >= 0 {
-		if !validVersion(value) {
+		if !ValidVersion(value) {
 			return false
 		}
 		value = value[:suffix]
@@ -223,7 +224,7 @@ func validRangeVersion(value string) bool {
 
 func (m Manifest) Validate() error {
 	n := m.Nexus
-	if !ValidName(m.Name) || !validVersion(m.Version) || m.Type != "module" || !validLabel(m.DisplayName) ||
+	if !ValidName(m.Name) || !ValidVersion(m.Version) || m.Type != "module" || !validLabel(m.DisplayName) ||
 		(n.Kind != "application" && n.Kind != "extension") || (n.Entry.Backend == "" && n.Entry.Frontend == "") ||
 		(n.Icon != "" && (len(n.Icon) > 64 || !iconName.MatchString(n.Icon))) ||
 		!validRange(m.PeerDependencies["nexus-terminal"]) {
@@ -247,7 +248,7 @@ func (m Manifest) Validate() error {
 	return nil
 }
 
-func repositoryURL(raw string) (*url.URL, bool) {
+func RepositoryURL(raw string) (*url.URL, bool) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil, false
@@ -259,7 +260,7 @@ func repositoryURL(raw string) (*url.URL, bool) {
 	return u, true
 }
 
-func validate(items []plugin) error {
+func Validate(items []Plugin) error {
 	if items == nil {
 		return errInvalid
 	}
@@ -272,32 +273,29 @@ func validate(items []plugin) error {
 		versions := make(map[string]bool)
 		for _, r := range p.Versions {
 			key, _, _ := strings.Cut(r.Package.Version, "+")
-			if r.Package.Name != p.ID || r.Package.Validate() != nil || versions[key] || r.Distributions == nil {
+			if versions[key] || !r.ValidFor(p.ID) {
 				return errInvalid
 			}
 			versions[key] = true
-			for _, d := range r.Distributions {
-				if _, ok := repositoryURL(d.Tarball); !ok {
-					return errInvalid
-				}
-				if t := d.Platform; t != nil && (t.OS == "" || t.Arch == "" ||
-					(t.Libc != "" && t.Libc != "musl" && t.Libc != "glibc") ||
-					(t.ABI != "" && !abiName.MatchString(t.ABI))) {
-					return errInvalid
-				}
-			}
 		}
 	}
 	return nil
 }
 
-func (m Manifest) external() bool {
-	switch m.Name {
-	case "@nexus-terminal/marketplace", "@nexus-terminal/settings", "@nexus-terminal/backup":
+// ValidFor also validates a single cached release independently of its siblings.
+func (r Release) ValidFor(id string) bool {
+	if r.Package.Name != id || r.Package.Validate() != nil || r.Distributions == nil {
 		return false
 	}
-	if !m.Nexus.AuthMethods {
-		return true
+	for _, d := range r.Distributions {
+		if _, ok := RepositoryURL(d.Tarball); !ok {
+			return false
+		}
+		if t := d.Platform; t != nil && (t.OS == "" || t.Arch == "" ||
+			(t.Libc != "" && t.Libc != "musl" && t.Libc != "glibc") ||
+			(t.ABI != "" && !abiName.MatchString(t.ABI))) {
+			return false
+		}
 	}
-	return m.Nexus.Entry.Backend == "native/backend.so" && m.Nexus.Entry.Frontend != ""
+	return true
 }

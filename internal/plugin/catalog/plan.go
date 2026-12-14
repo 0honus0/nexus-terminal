@@ -53,25 +53,27 @@ type resolver struct {
 	attempts    int
 }
 
-// Confirm binds the final plan to the repository snapshot during commit.
-// The callback must only validate the plan and commit local data.
-func (s *Service) Confirm(ctx context.Context, target Source, installed map[string]Installed, apply func(Plan) error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	plan, err := s.Plan(ctx, target, installed)
-	if err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return apply(plan)
+// Index is a snapshot of validated releases and their authoritative sources.
+type Index struct {
+	Repositories map[string]Repository
+	Plugins      map[string][]Release
 }
 
-func (s *Service) Plan(ctx context.Context, target Source, installed map[string]Installed) (Plan, error) {
+const (
+	SourceNotFound       = "PLUGIN_SOURCE_NOT_FOUND"
+	InstalledUnavailable = "PLUGIN_INSTALLED_PACKAGE_UNAVAILABLE"
+)
+
+// Selectable uses the same host constraints as install planning, without resolving dependencies.
+func (r Release) Selectable() bool {
+	c := candidate{Step: Step{Package: r.Package}}
+	c.selectDistribution(r.Distributions)
+	return c.blocker == nil
+}
+
+func (all Index) Plan(ctx context.Context, target Source, installed map[string]Installed) (Plan, error) {
 	out := Plan{Target: target, Steps: []Step{}, Blockers: []Issue{}}
-	all, err := s.snapshot(ctx)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return out, err
 	}
 	p := resolver{ctx: ctx, target: target, installed: installed, available: map[string][]candidate{},
@@ -79,10 +81,16 @@ func (s *Service) Plan(ctx context.Context, target Source, installed map[string]
 	for _, item := range installed {
 		p.indexCompanions(item.Package)
 	}
-	for id, versions := range all.plugins {
+	for id, versions := range all.Plugins {
 		for _, v := range versions {
+			if err := ctx.Err(); err != nil {
+				return out, err
+			}
+			repo, ok := all.Repositories[v.RepositoryID]
+			if !ok || repo.ID != v.RepositoryID || id != v.Package.Name {
+				return out, errInvalid
+			}
 			p.indexCompanions(v.Package)
-			repo := all.sources[v.RepositoryID]
 			source := Source{Kind: "repository", PluginID: id, RepositoryID: repo.ID, Version: v.Package.Version}
 			step := Step{Package: v.Package, Source: source, Repository: &repo, Action: "install"}
 			if prev, ok := installed[id]; ok {
@@ -125,7 +133,7 @@ func (s *Service) Plan(ctx context.Context, target Source, installed map[string]
 		}
 		return out, nil
 	}
-	out.Blockers = append(out.Blockers, Issue{Code: "MARKETPLACE_PLUGIN_SOURCE_NOT_FOUND", PluginID: id})
+	out.Blockers = append(out.Blockers, Issue{Code: SourceNotFound, PluginID: id})
 	return out, nil
 }
 
@@ -194,7 +202,9 @@ func (p *resolver) indexCompanions(m Manifest) {
 	}
 }
 
-func compatibleSDK(required string) bool {
+// CompatibleSDK applies the same SDK requirement at selection and activation.
+func (m Manifest) CompatibleSDK() bool {
+	required := m.PeerDependencies["nexus-terminal"]
 	// SDK 声明的是宿主最低版本，单版本及 ^/~ 同样按最低版本判定。
 	host, err := semver.StrictNewVersion(version.Host)
 	if err != nil {
@@ -212,8 +222,8 @@ func compatibleSDK(required string) bool {
 
 func (c *candidate) selectDistribution(distributions []Distribution) {
 	m := c.Package
-	if required := m.PeerDependencies["nexus-terminal"]; !compatibleSDK(required) {
-		c.blocker = &Issue{Code: "PLUGIN_SDK_INCOMPATIBLE", PluginID: m.Name, Required: required}
+	if !m.CompatibleSDK() {
+		c.blocker = &Issue{Code: "PLUGIN_SDK_INCOMPATIBLE", PluginID: m.Name, Required: m.PeerDependencies["nexus-terminal"]}
 		return
 	}
 	for _, dist := range distributions {
@@ -349,13 +359,13 @@ func (p *resolver) options(id string, reqs []requirement) ([]candidate, *Issue) 
 		var err error
 		current, err = semver.StrictNewVersion(existing.Package.Version)
 		if err != nil || existing.Package.Name != id {
-			return nil, &Issue{Code: "MARKETPLACE_INSTALLED_PACKAGE_UNAVAILABLE", PluginID: id}
+			return nil, &Issue{Code: InstalledUnavailable, PluginID: id}
 		}
 		if len(reqs) > 0 {
 			local := candidate{Step: Step{Package: existing.Package, Source: Source{Kind: "local"}, Previous: &existing.Previous, Action: "reuse"}, version: current}
 			if !existing.Package.Supported() {
 				failure = &Issue{Code: "PLUGIN_ARTIFACT_UNAVAILABLE", PluginID: id}
-			} else if !compatibleSDK(existing.Package.PeerDependencies["nexus-terminal"]) {
+			} else if !existing.Package.CompatibleSDK() {
 				failure = &Issue{Code: "PLUGIN_SDK_INCOMPATIBLE", PluginID: id, Required: existing.Package.PeerDependencies["nexus-terminal"]}
 			} else if r := mismatch(local); r != nil {
 				failure = r.mismatch(local)

@@ -1,17 +1,11 @@
 /// <reference lib="esnext.temporal" preserve="true" />
 /// <reference types="web-bluetooth" preserve="true" />
 
-export {
-	LogLevelSchema,
-	LogParamsSchema,
-	PluginLogInputSchema,
-	type LogLevel,
-	type LogParams,
-	type PluginLogApi,
-	type PluginLogInput,
-} from '../../platform/log/log-plugin-api.js';
+export { LogLevelSchema, LogParamsSchema, type LogLevel, type LogParams } from '../../platform/log/log-types.js';
 
-export type { PluginBrowserLogApi, PluginBrowserLogInput, PluginLogMessages } from '../../platform/log/log-api.js';
+export { PluginLogInputSchema, type PluginLogApi, type PluginLogInput } from '../runtime/plugin-log-api.js';
+
+export type { PluginBrowserLogApi, PluginBrowserLogInput, PluginLogMessages } from '../runtime/plugin-log-api.js';
 
 export type { PluginScopeApi } from '../runtime/plugin-api.js';
 
@@ -21,6 +15,8 @@ export type { PluginViewApi, PluginViewCloseEvent } from '../runtime/plugin-view
 
 export type {
 	PluginAppApi,
+	PluginTasksApi,
+	PluginTaskOptions,
 	PluginBackendState,
 	PluginContextApi,
 	PluginDependencyScopeApi,
@@ -63,14 +59,14 @@ export type {
 	WindowTabsOptions,
 } from '../../shell/window/window-plugin-api.js';
 
-export { PluginHttpError, type PluginHttpClientApi } from '../../platform/http/http-plugin-client-api.js';
+export { PluginHttpError, type PluginHttpClientApi } from '../runtime/plugin-http-client-api.js';
 
 export type {
 	PluginStateClientApi,
 	PluginStateObserver,
 	PluginStateUnconfirmed,
-} from '../../platform/state/state-plugin-client-api.js';
+} from '../runtime/plugin-state-client-api.js';
 
-export type { PluginTasksApi, PluginTaskOptions, PluginTaskEvent } from '../../platform/task/task-plugin-api.js';
+export type { TaskEvent as PluginTaskEvent } from '../../platform/task/task-api.js';
 
-export type { PluginWsClientApi, PluginWsClientOptions } from '../../platform/ws/ws-plugin-client-api.js';
+export type { PluginWsClientApi, PluginWsClientOptions } from '../runtime/plugin-ws-client-api.js';

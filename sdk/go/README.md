@@ -5,7 +5,7 @@
 插件使用 `package main`、空的 `main()` 和 `//go:embed package.json`。在 `init()` 中调用一次 `nexus.RegisterHTTP(manifest, handle)`，再以 `CGO_ENABLED=1 go build -buildmode=c-shared` 生成动态库。注册响应从清单读取插件标识和版本，声明 `http.handle`。
 
 - `handle(nexus.Storage, nexus.Request) nexus.Response` 同步处理一次请求。路径已去掉插件前缀。请求体为 JSON 对象或空值，数字按 `float64` 解码。响应使用 HTTP 状态和可序列化的正文，错误通过 `nexus.Problem(status, code)` 返回稳定标识。二进制响应使用 `Response.Data`，非 nil 的空切片表示零字节正文。
-- `Storage.Get(key)` 读取当前插件的 JSON 数据，缺失返回 `nil`。`Storage.Set(key, value)` 覆盖写入。键限 1 至 128 个 ASCII 字母、数字、点、下划线和连字符。单次存储请求包含键和值的 JSON 总计最多 1 MiB。
+- `Storage.Get(key)` 读取当前插件的 JSON 数据，缺失时宿主返回显式的 `null`，SDK 将其解码为 `nil`。回执中缺少 `value` 字段时返回错误。`Storage.Set(key, value)` 覆盖写入。键限 1 至 128 个 ASCII 字母、数字、点、下划线和连字符。单次存储请求包含键和值的 JSON 总计最多 1 MiB。`storage.set`、`storage.commit` 和 `references.set` 超过此上限时，SDK 在调用宿主前返回错误。
 - 同一实例串行处理调用。存储能力只在当前处理函数运行期间有效，禁止留给后台协程继续使用。SDK 在请求结束时收回存储能力，并按 ABI 约定向分配方归还缓冲区。
 
 共享库含独立 Go 运行时，与宿主共享进程权限。只安装可信来源的代码。停用后宿主撤销调用能力，已映射的共享库需在进程重启后才能彻底释放。

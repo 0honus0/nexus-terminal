@@ -14,11 +14,11 @@ import {
 	type StateValue,
 } from './state-ws-types.js';
 
-type Unconfirmed = 'disconnected' | 'unavailable' | 'resync';
+export type StateUnconfirmed = 'disconnected' | 'unavailable' | 'resync';
 
 interface StateObserver<Value> {
 	updated(value: Value): void;
-	unconfirmed(reason: Unconfirmed): void;
+	unconfirmed(reason: StateUnconfirmed): void;
 }
 
 interface Cursor {
@@ -60,8 +60,9 @@ export class StateClient {
 				for (const { topic } of this.#subscriptions.values()) this.#send('subscribe', topic);
 			},
 
-			onDisconnected: (_socket, event) => {
-				if (this.#closed) return;
+			onDisconnected: (socket, event) => {
+				// A close from an earlier connection must not invalidate the replacement session.
+				if (this.#closed || this.#transport.ws.value !== socket) return;
 				if (event.code === 4001) {
 					this.close();
 					onSessionExpired();
@@ -72,7 +73,9 @@ export class StateClient {
 				}
 			},
 
-			onError: () => this.#report('STATE_CONNECTION_FAILED'),
+			onError: (socket) => {
+				if (this.#transport.ws.value === socket) this.#report('STATE_CONNECTION_FAILED');
+			},
 
 			onMessage: (_socket, event) => this.#message(event.data),
 		});
@@ -98,7 +101,12 @@ export class StateClient {
 			unconfirmed: (reason) => observer.unconfirmed(reason),
 		};
 		this.#subscriptions.set(key, subscription);
-		this.#send('subscribe', parsed);
+		try {
+			this.#send('subscribe', parsed);
+		} catch (cause) {
+			this.#subscriptions.delete(key);
+			throw cause;
+		}
 		return () => {
 			if (this.#subscriptions.get(key) !== subscription) return;
 			clearTimeout(subscription.retry);
@@ -203,7 +211,7 @@ export class StateClient {
 		}, 1000);
 	}
 
-	#invalidate(subscription: Subscription, reason: Unconfirmed): void {
+	#invalidate(subscription: Subscription, reason: StateUnconfirmed): void {
 		clearTimeout(subscription.retry);
 		subscription.retry = undefined;
 		subscription.cursor = undefined;

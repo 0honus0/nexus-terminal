@@ -1,10 +1,11 @@
 import type { PluginWindowLauncherApi } from '../../shell/window/window-plugin-api.js';
 import type { PluginLifecycleApi } from '../../shell/startup/app-lifecycle-api.js';
-import type { PluginHttpClientApi } from '../../platform/http/http-plugin-client-api.js';
-import type { PluginStateClientApi } from '../../platform/state/state-plugin-client-api.js';
-import type { PluginTasksApi } from '../../platform/task/task-plugin-api.js';
-import type { PluginWsClientApi } from '../../platform/ws/ws-plugin-client-api.js';
-import type { PluginBrowserLogApi } from '../../platform/log/log-api.js';
+import type { PluginHttpClientApi } from './plugin-http-client-api.js';
+import type { PluginStateClientApi } from './plugin-state-client-api.js';
+import type { TaskOptions, TasksApi } from '../../platform/task/task-api.js';
+import type { PluginViewApi } from './plugin-view-api.js';
+import type { PluginWsClientApi } from './plugin-ws-client-api.js';
+import type { PluginBrowserLogApi } from './plugin-log-api.js';
 import type { PluginContributions } from './plugin-contribution-api.js';
 import type { PluginScopeApi } from './plugin-api.js';
 import type { DeclaredServiceReference, SelectedServices, ServiceRegistration } from './plugin-service-types.js';
@@ -28,6 +29,10 @@ export type {
 	PluginLoginEntry,
 	PluginThemeEntry,
 } from './plugin-contributions.js';
+
+export type PluginTasksApi = TasksApi<PluginViewApi>;
+
+export type PluginTaskOptions = TaskOptions<PluginViewApi>;
 
 /** 浏览器宿主为插件实例装配的能力。 */
 export interface PluginAppApi {

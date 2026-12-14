@@ -5,7 +5,7 @@ import {
 	LayoutProfileSchema,
 	resolveLayoutProfile,
 	useVisibleViewport,
-} from '../../../frontend/shell/layout/layout-api.js';
+} from '../../../frontend/platform/viewport/viewport-api.js';
 import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
 import type { PluginContextApi } from '../../../frontend/plugin/runtime/plugin-browser-api.js';
 import { createI18n } from 'vue-i18n';
@@ -149,6 +149,24 @@ it('waits for the old view to drain before reattaching a window whose dependency
 			expect(current?.state.value.compact).toBe(false);
 		}
 		expect(windows.items.value).toEqual([item]);
+		// 依赖重连后由新视图协商关闭，旧视图命令失效。宿主和插件同时请求只检查一次。
+		old.minimize();
+		expect(windows.active.value).toBe(item);
+		const veto = vi.fn();
+		const removeVeto = current!.onBeforeClose((event) => {
+			veto();
+			event.preventDefault();
+		});
+		windows.requestClose(item);
+		expect(await current!.requestClose()).toBe(false);
+		expect(veto).toHaveBeenCalledOnce();
+		expect(current!.signal.aborted).toBe(false);
+		expect(windows.active.value).toBe(item);
+		removeVeto();
+		expect(await current!.requestClose()).toBe(true);
+		expect(current!.signal.aborted).toBe(true);
+		windows.finishExit(item);
+		expect(windows.items.value).toHaveLength(0);
 	} finally {
 		released.resolve();
 		windows.close();
@@ -281,9 +299,12 @@ it('紧凑窗口保留最小化和关闭，返回先退出前台详情和已有�
 	const background = windows.open(settings)!;
 	const front = windows.open(logs)!;
 	const dismissed = vi.fn();
+	const overlay = shallowRef(true);
+	const closeOverlay = vi.fn(() => true);
 	const Detail = defineComponent({
 		setup() {
 			const open = shallowRef(true);
+			useDismissLayer(() => overlay.value, closeOverlay, 'overlay');
 			useDismissLayer(
 				() => open.value,
 				() => {
@@ -308,6 +329,10 @@ it('紧凑窗口保留最小化和关闭，返回先退出前台详情和已有�
 		expect(second.findAll('.application-window__controls button')).toHaveLength(2);
 		front.maximized = true;
 		expect(front.maximized).toBe(true);
+		await second.trigger('keydown', { key: 'Escape' });
+		expect(closeOverlay).not.toHaveBeenCalled();
+		expect(dismissed).not.toHaveBeenCalled();
+		overlay.value = false;
 		await second.trigger('keydown', { key: 'Escape' });
 		expect(dismissed).toHaveBeenCalledTimes(1);
 		expect(front.maximized).toBe(true);

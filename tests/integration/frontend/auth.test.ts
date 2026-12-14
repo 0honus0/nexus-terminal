@@ -521,3 +521,153 @@ describe('Unconfirmed initial account receipt', () => {
 		}
 	});
 });
+
+describe('插件登录入口和回跳', () => {
+	const method = {
+		id: 'example',
+		pluginId: '@fixture/auth',
+		label: 'Example',
+		baseURL: '/api/auth/plugins/example/',
+	};
+
+	function loginEntry(pluginId = method.pluginId) {
+		const lifetime = new AbortController();
+		const resume = vi.fn(async (_action: AuthLoginActionApi, _query: string) => {});
+		const entry = {
+			kind: 'login',
+			id: method.id,
+			label: method.label,
+			context: { self: { id: pluginId } },
+			lifetime,
+			start: vi.fn(),
+			resume,
+		} as unknown as PluginLoginEntry;
+		return { entry, lifetime, resume };
+	}
+
+	it('仅为当前可用插件显示入口，回跳使用同一实例和服务端地址', async () => {
+		const { auth, signal } = fixture();
+		const active = loginEntry();
+		const foreign = loginEntry('@fixture/other');
+		const stopped = loginEntry();
+		stopped.lifetime.abort();
+		const contributions = shallowRef([foreign.entry, stopped.entry]);
+		const fetch = vi.fn().mockResolvedValueOnce(Response.json({ ...signedOut, methods: [method] }));
+		vi.stubGlobal('fetch', fetch);
+		await auth.refresh();
+		const wrapper = mount(AuthPage, {
+			props: { auth: markRaw(auth), contributions, preloginPending: false },
+			global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: authMessages })] },
+		});
+		try {
+			expect(wrapper.find('.auth-method').exists()).toBe(false);
+			await expect(auth.resumePluginLogin(method.id, '?opaque', contributions)).rejects.toMatchObject({
+				code: 'AUTH_METHOD_UNAVAILABLE',
+			});
+			contributions.value = [...contributions.value, active.entry];
+			await flushPromises();
+			expect(wrapper.findAll('.auth-method')).toHaveLength(1);
+			await auth.resumePluginLogin(method.id, '?opaque', contributions);
+			expect(active.resume).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ baseURL: method.baseURL }),
+				'?opaque',
+			);
+			expect(foreign.resume).not.toHaveBeenCalled();
+			expect(stopped.resume).not.toHaveBeenCalled();
+			await expect(active.resume.mock.calls[0][0].onComplete()).rejects.toMatchObject({ name: 'AbortError' });
+			expect(fetch).toHaveBeenCalledTimes(1);
+			contributions.value = [active.entry, loginEntry().entry];
+			await flushPromises();
+			expect(wrapper.find('.auth-method').exists()).toBe(false);
+			await expect(auth.resumePluginLogin(method.id, '?opaque', contributions)).rejects.toMatchObject({
+				code: 'AUTH_METHOD_UNAVAILABLE',
+			});
+		} finally {
+			wrapper.unmount();
+			signal.abort();
+		}
+	});
+
+	it.each(['plugin', 'deadline'] as const)('回跳等待因 %s 失效时中止，忽略迟到结果', async (source) => {
+		const { auth, signal } = fixture();
+		const { entry, lifetime, resume } = loginEntry();
+		const fetch = vi.fn().mockResolvedValueOnce(Response.json({ ...signedOut, methods: [method] }));
+		vi.stubGlobal('fetch', fetch);
+		await auth.refresh();
+		const deadline = new AbortController();
+		vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal);
+		const wait = Promise.withResolvers<void>();
+		resume.mockReturnValueOnce(wait.promise);
+		try {
+			const task = auth.resumePluginLogin(method.id, '?opaque', shallowRef([entry]));
+			const action = resume.mock.calls[0][0];
+			if (source === 'plugin') lifetime.abort();
+			else deadline.abort(new DOMException('Expired', 'TimeoutError'));
+			await expect(task).rejects.toMatchObject({ name: source === 'plugin' ? 'AbortError' : 'TimeoutError' });
+			expect(action.signal.aborted).toBe(true);
+			await expect(action.onComplete()).rejects.toBeDefined();
+			expect(fetch).toHaveBeenCalledTimes(1);
+		} finally {
+			wait.resolve();
+			signal.abort();
+		}
+	});
+
+	it('已登录回跳保留参数至首次插件同步完成，同一会话复用清单，注销取消读取', async () => {
+		const { App } = await import('../../../frontend/shell/startup/app.js');
+		const { StateClient } = await import('../../../frontend/platform/state/state-api.js');
+		vi.spyOn(StateClient.prototype, 'open').mockImplementation(() => {});
+		const { MarketplaceFrontendSource } =
+			await import('../../../frontend/app/marketplace/marketplace-frontend-api.js');
+		let activated!: () => void;
+		vi.spyOn(MarketplaceFrontendSource.prototype, 'connect').mockImplementation((_, synced) => {
+			activated = synced;
+		});
+		const prior = location.href;
+		history.replaceState(history.state, '', '/login/example/callback?opaque');
+		const app = new App();
+		const reads: AbortSignal[] = [];
+		const pending = Promise.withResolvers<Response>();
+		let session = signedIn;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (path: string, options: RequestInit) => {
+				if (path === '/api/auth/state') return Response.json(session);
+				if (path === '/api/auth/logout') {
+					session = signedOut;
+					return new Response(null, { status: 204 });
+				}
+				if (path.endsWith('/manager/plugins')) {
+					reads.push(options.signal!);
+					return pending.promise;
+				}
+				return Response.json({ items: [] });
+			}),
+		);
+		const resume = vi.spyOn(app.auth, 'resumePluginLogin');
+		try {
+			await app.start();
+			expect(app.resumingLogin).toBe(true);
+			expect(location.pathname + location.search).toBe('/login/example/callback?opaque');
+			activated();
+			expect(app.resumingLogin).toBe(false);
+			expect(location.pathname + location.search).toBe('/');
+			expect(resume).not.toHaveBeenCalled();
+			const inventory = app.inventory;
+			expect(inventory?.loading.value).toBe(true);
+			await app.auth.refresh();
+			expect(app.inventory).toBe(inventory);
+			expect(reads).toHaveLength(1);
+			await app.auth.logout();
+			expect(reads[0].aborted).toBe(true);
+			expect(app.inventory).toBeUndefined();
+			pending.resolve(Response.json({ items: [] }));
+			await flushPromises();
+			expect(inventory?.installed.value).toBeUndefined();
+		} finally {
+			pending.resolve(Response.json({ items: [] }));
+			await app.close();
+			history.replaceState(history.state, '', prior);
+		}
+	});
+});

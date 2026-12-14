@@ -97,6 +97,16 @@ func distribution(t *testing.T, data []byte) catalog.Distribution {
 	return catalog.Distribution{Tarball: server.URL, Integrity: "sha512-" + base64.StdEncoding.EncodeToString(sum[:])}
 }
 
+const frontendBase = "/assets/"
+
+func registerFrontend(mux *http.ServeMux, store *Store) {
+	mux.HandleFunc("GET "+frontendBase+"{pluginID}/{revision}/{asset...}", func(w http.ResponseWriter, r *http.Request) {
+		if !store.ServeFrontend(w, r) {
+			http.NotFound(w, r)
+		}
+	})
+}
+
 func TestBundleLifecycle(t *testing.T) {
 	store := Store{Directory: t.TempDir()}
 	if err := store.Init(t.Context()); err != nil {
@@ -104,7 +114,7 @@ func TestBundleLifecycle(t *testing.T) {
 	}
 	defer store.Close()
 	mux := http.NewServeMux()
-	store.Register(mux)
+	registerFrontend(mux, &store)
 	pkg := manifest()
 	key, err := store.Prepare(t.Context(), pkg, distribution(t, bundle(t, pkg)))
 	if err != nil {
@@ -120,7 +130,7 @@ func TestBundleLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.Activate(pkg.Name, first)
-	entry := first.URL()
+	entry := frontendBase + first.Path()
 	if !strings.HasPrefix(entry, frontendBase+"%40test%2Ftheme/") {
 		t.Fatalf("entry=%s err=%v", entry, err)
 	}
@@ -163,14 +173,14 @@ func TestBundleLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fetch("GET", rollback.URL(), "", 404)
+	fetch("GET", frontendBase+rollback.Path(), "", 404)
 	rollback.Close()
 	fetch("GET", entry, "", 200)
 	second, err := store.Stage(key, pkg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	next := second.URL()
+	next := frontendBase + second.Path()
 	store.Activate(pkg.Name, second)
 	if next == entry {
 		t.Fatalf("reload=%s err=%v", next, err)
@@ -220,9 +230,9 @@ func TestRootLevelEntryAndCollection(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.Activate(pkg.Name, item)
-	url := item.URL()
+	url := frontendBase + item.Path()
 	mux := http.NewServeMux()
-	store.Register(mux)
+	registerFrontend(mux, &store)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest("GET", path.Dir(url)+"/package.json", nil))
 	if rec.Code != 404 {
@@ -246,14 +256,14 @@ func TestInvalidBundlesLeaveNoFiles(t *testing.T) {
 		data []byte
 		want error
 	}{
-		{"integrity", bundle(t, pkg), errPackage},
-		{"empty-entry", bundleEntry(t, pkg, ""), errFrontend},
-		{"archive", []byte("not a package"), errPackage},
-		{"manifest", bundle(t, other), errIdentity},
-		{"backend", bundle(t, backend), errPackage},
-		{"path", bundle(t, pkg, tar.Header{Name: "package/../outside"}), errPackage},
-		{"link", bundle(t, pkg, tar.Header{Name: "package/dist/link.js", Typeflag: tar.TypeSymlink, Linkname: "main.mjs"}), errPackage},
-		{"duplicate", bundle(t, pkg, tar.Header{Name: "package/dist/main.mjs"}), errPackage},
+		{"integrity", bundle(t, pkg), ErrPackage},
+		{"empty-entry", bundleEntry(t, pkg, ""), ErrFrontend},
+		{"archive", []byte("not a package"), ErrPackage},
+		{"manifest", bundle(t, other), ErrIdentity},
+		{"backend", bundle(t, backend), ErrPackage},
+		{"path", bundle(t, pkg, tar.Header{Name: "package/../outside"}), ErrPackage},
+		{"link", bundle(t, pkg, tar.Header{Name: "package/dist/link.js", Typeflag: tar.TypeSymlink, Linkname: "main.mjs"}), ErrPackage},
+		{"duplicate", bundle(t, pkg, tar.Header{Name: "package/dist/main.mjs"}), ErrPackage},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -313,7 +323,7 @@ func TestPackageLimits(t *testing.T) {
 		headers[i] = tar.Header{Name: "package/unused/", Typeflag: tar.TypeDir}
 	}
 	archive := distribution(t, bundle(t, pkg, headers...))
-	if _, err := store.Prepare(t.Context(), pkg, archive); !errors.Is(err, errPackage) {
+	if _, err := store.Prepare(t.Context(), pkg, archive); !errors.Is(err, ErrPackage) {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -322,7 +332,7 @@ func TestPackageLimits(t *testing.T) {
 	}))
 	defer server.Close()
 	archive.Tarball = server.URL
-	if _, err := store.Prepare(t.Context(), pkg, archive); !errors.Is(err, errPackage) {
+	if _, err := store.Prepare(t.Context(), pkg, archive); !errors.Is(err, ErrPackage) {
 		t.Fatal(err)
 	}
 }
@@ -338,13 +348,13 @@ func TestNativeInstall(t *testing.T) {
 			}
 			defer store.Close()
 			dist := distribution(t, bundle(t, pkg))
-			if _, err := store.Prepare(t.Context(), pkg, dist); !errors.Is(err, errPackage) {
+			if _, err := store.Prepare(t.Context(), pkg, dist); !errors.Is(err, ErrPackage) {
 				t.Fatalf("missing platform: %v", err)
 			}
 			dist.Platform = &catalog.Platform{OS: "linux", Arch: runtime.GOARCH, Libc: "glibc", ABI: "1"}
 			key, err := store.Prepare(t.Context(), pkg, dist)
 			if !pkg.Supported() {
-				if !errors.Is(err, errPackage) {
+				if !errors.Is(err, ErrPackage) {
 					t.Fatalf("unsupported host accepted %v", err)
 				}
 				return
@@ -371,7 +381,7 @@ func TestNativeInstall(t *testing.T) {
 			}
 			item, err := store.Stage(key, pkg)
 			if frontend == "" {
-				if !errors.Is(err, errFrontend) {
+				if !errors.Is(err, ErrFrontend) {
 					t.Fatal(err)
 				}
 				if _, err := os.Stat(filepath.Join(store.Directory, key, "dist")); !os.IsNotExist(err) {
@@ -383,10 +393,10 @@ func TestNativeInstall(t *testing.T) {
 				}
 				store.Activate(pkg.Name, item)
 				mux := http.NewServeMux()
-				store.Register(mux)
+				registerFrontend(mux, &store)
 				for name, code := range map[string]int{"main.mjs": 200, "native/backend.so": 404, "backend.so": 404, "other.so": 404, "private.js": 404, "%2E%2E/native/backend.so": 404} {
 					rec := httptest.NewRecorder()
-					mux.ServeHTTP(rec, httptest.NewRequest("GET", path.Dir(item.URL())+"/"+name, nil))
+					mux.ServeHTTP(rec, httptest.NewRequest("GET", path.Dir(frontendBase+item.Path())+"/"+name, nil))
 					if rec.Code != code {
 						t.Errorf("%s: got %d want %d", name, rec.Code, code)
 					}
@@ -401,7 +411,7 @@ func TestNativeInstall(t *testing.T) {
 			if err := os.WriteFile(library, []byte("modified-lib"), 0400); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := store.BackendSource(key, pkg); !errors.Is(err, errPackage) {
+			if _, err := store.BackendSource(key, pkg); !errors.Is(err, ErrPackage) {
 				t.Fatalf("modified library: %v", err)
 			}
 			if err := store.Remove(key); err != nil {
@@ -474,10 +484,10 @@ func TestCompressedBrowserAssets(t *testing.T) {
 	}
 	store.Activate(pkg.Name, item)
 	mux := http.NewServeMux()
-	store.Register(mux)
+	registerFrontend(mux, &store)
 	request := func(method string, status int, headers ...string) *httptest.ResponseRecorder {
 		t.Helper()
-		r := httptest.NewRequest(method, item.URL(), nil)
+		r := httptest.NewRequest(method, frontendBase+item.Path(), nil)
 		for i := 0; i < len(headers); i += 2 {
 			r.Header.Add(headers[i], headers[i+1])
 		}
@@ -547,7 +557,7 @@ func TestCompressedBrowserAssets(t *testing.T) {
 		}
 	}
 	hidden := httptest.NewRecorder()
-	mux.ServeHTTP(hidden, httptest.NewRequest("GET", path.Dir(item.URL())+"/.gz/main.mjs", nil))
+	mux.ServeHTTP(hidden, httptest.NewRequest("GET", path.Dir(frontendBase+item.Path())+"/.gz/main.mjs", nil))
 	if hidden.Code != 404 {
 		t.Fatal("public compressed path", hidden.Code)
 	}
@@ -555,20 +565,8 @@ func TestCompressedBrowserAssets(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	w := httptest.NewRecorder()
-	mux.ServeHTTP(cancelOnWrite{w, cancel}, httptest.NewRequestWithContext(ctx, "GET", item.URL(), nil))
+	mux.ServeHTTP(cancelOnWrite{w, cancel}, httptest.NewRequestWithContext(ctx, "GET", frontendBase+item.Path(), nil))
 	if w.Body.Len() == 0 || w.Body.Len() >= len(source) {
 		t.Fatal("expected cancellation during streaming", w.Body.Len())
-	}
-}
-
-func TestIssueClassifiesWrappedAssetErrors(t *testing.T) {
-	const fallback = "MARKETPLACE_BACKEND_INVALID"
-	for _, err := range []error{errPackage, errMissing, errIdentity, errFrontend, errFetch} {
-		if got := Issue(fmt.Errorf("stage: %w", err), fallback); got != err.Error() {
-			t.Fatalf("issue %s for %v", got, err)
-		}
-	}
-	if got := Issue(errors.New(errMissing.Error()), fallback); got != fallback {
-		t.Fatal("unrelated error classified by text")
 	}
 }

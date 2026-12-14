@@ -29,10 +29,10 @@ func TestFrontendEntrySelection(t *testing.T) {
 }
 
 func TestInvalidBrowserEntryBlocksPlan(t *testing.T) {
-	s, _ := openCatalog(t)
+	s := &Index{}
 	app := example("app", "1.0.0", nil)
 	app.Package.Nexus.Entry.Frontend = "web/app.css"
-	id := insertCatalog(t, s, []plugin{{"app", []release{app}}})
+	id := insertCatalog(t, s, []Plugin{{"app", []Release{app}}})
 	plan, err := s.Plan(t.Context(), Source{"repository", id, "app", "1.0.0"}, nil)
 	if err != nil || len(plan.Steps) != 0 || len(plan.Blockers) != 1 || plan.Blockers[0].Code != "PLUGIN_ARTIFACT_UNAVAILABLE" {
 		t.Fatal(plan, err)
@@ -68,11 +68,6 @@ func TestNativeManifestShape(t *testing.T) {
 	pkg.Nexus.AuthMethods = true
 	if pkg.Native() {
 		t.Fatal("accepted unsupported authentication provider")
-	}
-	pkg.Nexus.AuthMethods = false
-	pkg.Name = "@nexus-terminal/settings"
-	if pkg.Native() {
-		t.Fatal("accepted built-in identifier")
 	}
 }
 
@@ -119,7 +114,7 @@ func TestIntegrityDigest(t *testing.T) {
 }
 
 func TestNativeInstallPlan(t *testing.T) {
-	s, _ := openCatalog(t)
+	s := &Index{}
 	core := example("core", "1.0.0", nil)
 	core.Package.Nexus.Entry = Entry{Backend: "native/backend.so"}
 	match := core.Distributions[0]
@@ -136,7 +131,7 @@ func TestNativeInstallPlan(t *testing.T) {
 	ambiguous := example("ambiguous", "1.0.0", nil)
 	ambiguous.Package.Nexus.Entry.Backend = "native/backend.so"
 	ambiguous.Distributions = []Distribution{match, match}
-	repo := insertCatalog(t, s, []plugin{{"app", []release{browser}}, {"core", []release{core}}, {"mixed", []release{mixed}}, {"ambiguous", []release{ambiguous}}})
+	repo := insertCatalog(t, s, []Plugin{{"app", []Release{browser}}, {"core", []Release{core}}, {"mixed", []Release{mixed}}, {"ambiguous", []Release{ambiguous}}})
 	target := Source{"repository", repo, "app", "1.0.0"}
 	plan, err := s.Plan(t.Context(), target, nil)
 	if err != nil {
@@ -187,11 +182,11 @@ func TestNativeInstallPlan(t *testing.T) {
 func TestAuthMethodRequiresDedicatedLoginPluginAndDualEntry(t *testing.T) {
 	m := example("sample", "1.0.0", nil).Package
 	m.Nexus.AuthMethods = true
-	for _, id := range []string{"@nexus-terminal/passkey", "@nexus-terminal/oidc", "@nexus-terminal/settings", "@other/passkey", "unrelated"} {
+	for _, id := range []string{"@nexus-terminal/passkey", "@nexus-terminal/oidc", "@other/passkey", "unrelated"} {
 		m.Name = id
 		m.Nexus.Entry = Entry{Frontend: "web/index.js", Backend: "native/backend.so"}
 		want := id == "@nexus-terminal/passkey" || id == "@nexus-terminal/oidc"
-		if m.Native() != want || m.Supported() != (want && native.Supported()) || m.ValidInstalledEntry() != (id != "@nexus-terminal/settings") {
+		if m.Native() != want || m.Supported() != (want && native.Supported()) || !m.ValidInstalledEntry() {
 			t.Errorf("%s native=%v, supported=%v, installed entry=%v", id, m.Native(), m.Supported(), m.ValidInstalledEntry())
 		}
 		m.Nexus.Entry = Entry{Frontend: "web/index.js"}

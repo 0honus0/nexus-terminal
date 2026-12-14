@@ -1,3 +1,5 @@
+import { watch } from 'vue';
+import { PluginBrowserLog } from '../../../frontend/plugin/runtime/plugin-log-api.js';
 import { describe, expect, it, vi } from 'vitest';
 import { LogApi } from '../../../frontend/platform/log/log-api.js';
 import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
@@ -30,7 +32,7 @@ describe('浏览器日志', () => {
 	it('绑定插件来源，脱敏并保存快照，拒绝伪造和已卸载输入', async () => {
 		const log = new LogApi({ write: vi.fn() });
 		const scope = new PluginScope(() => {});
-		const plugin = log.bind('@test/log', scope);
+		const plugin = new PluginBrowserLog(log, '@test/log', scope.signal);
 		const { report } = plugin;
 		const params = { password: 'secret', rows: 3 };
 		report({ level: 'info', code: 'VALID', params });
@@ -51,6 +53,7 @@ describe('浏览器日志', () => {
 		expect(log.history.entries.value).toHaveLength(1);
 		expect(log.history.entries.value[0]).toMatchObject({
 			code: 'VALID',
+			useHostMessages: false,
 			source: '@test/log',
 			pluginId: '@test/log',
 			params: { password: '[Redacted]', rows: 3 },
@@ -62,8 +65,8 @@ describe('浏览器日志', () => {
 		const log = new LogApi({ write: vi.fn() });
 		const old = new PluginScope(() => {});
 		const current = new PluginScope(() => {});
-		const first = log.bind('@test/log', old);
-		const second = log.bind('@test/log', current);
+		const first = new PluginBrowserLog(log, '@test/log', old.signal);
+		const second = new PluginBrowserLog(log, '@test/log', current.signal);
 
 		first.registerMessages({ en: { SAVED: 'Old {count}' } });
 		const unregister = second.registerMessages({ en: { SAVED: 'Initial' } });
@@ -86,7 +89,7 @@ describe('浏览器日志', () => {
 		const write = vi.fn();
 		const log = new LogApi({ write });
 		const scope = new PluginScope(() => {});
-		const plugin = log.bind('@test/log', scope);
+		const plugin = new PluginBrowserLog(log, '@test/log', scope.signal);
 		const run = vi.fn().mockRejectedValueOnce(new Error('failed again')).mockResolvedValue(undefined);
 		plugin.report({
 			level: 'error',
@@ -105,13 +108,14 @@ describe('浏览器日志', () => {
 		expect(log.history.entries.value.map(({ code }) => code)).toEqual(['READ_FAILED', 'READ_FAILED']);
 		expect(log.history.entries.value[0]).not.toHaveProperty('retry');
 		expect(write.mock.calls[0]?.[1]).not.toHaveProperty('retry');
+		expect(write.mock.calls[0]?.[1]).not.toHaveProperty('useHostMessages');
 		await scope.close();
 	});
 
 	it('随视图关闭撤下重试，并忽略关闭后到达的读取失败', async () => {
 		const log = new LogApi({ write: vi.fn() });
 		const scope = new PluginScope(() => {});
-		const plugin = log.bind('@test/log', scope);
+		const plugin = new PluginBrowserLog(log, '@test/log', scope.signal);
 		const view = new AbortController();
 		const result = Promise.withResolvers<void>();
 		const run = vi.fn(() => result.promise);
@@ -134,7 +138,7 @@ describe('浏览器日志', () => {
 		const owner = new PluginScope(() => {});
 		const view = new AbortController();
 		const run = vi.fn();
-		const plugin = log.bind('@test/log', owner);
+		const plugin = new PluginBrowserLog(log, '@test/log', owner.signal);
 		try {
 			plugin.report({
 				level: 'error',
@@ -157,4 +161,19 @@ describe('浏览器日志', () => {
 			await owner.close();
 		}
 	});
+});
+
+it('同步日志观察器停用插件时保留脱敏记录，不再补发该实例提示', async () => {
+	const log = new LogApi({ write: vi.fn() });
+	const owner = new PluginScope(() => {});
+	const plugin = new PluginBrowserLog(log, '@test/owner', owner.signal);
+	const stop = watch(log.history.entries, () => owner.abort(), { flush: 'sync' });
+	try {
+		plugin.report({ level: 'info', code: 'DONE', params: { token: 'synthetic' }, userVisible: true });
+		expect(log.history.entries.value[0]?.params).toEqual({ token: '[Redacted]' });
+		expect(log.notices.value).toEqual([]);
+	} finally {
+		stop();
+		await owner.close();
+	}
 });

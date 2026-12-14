@@ -45,3 +45,24 @@ func TestDependencyOrderAndDiagnostics(t *testing.T) {
 		}
 	}
 }
+
+func TestRestartBlocksIncompatibleSDKWithoutLosingInstallIntent(t *testing.T) {
+	app := example(appID, "1.0.0", map[string]string{themeID: "^1.0.0"})
+	theme := example(themeID, "1.0.0", nil)
+	theme.Package.PeerDependencies["nexus-terminal"] = ">=9.0.0"
+	items := registry{
+		appID:   {pkg: app.Package, enabled: true},
+		themeID: {pkg: theme.Package, enabled: true},
+	}
+	var batch activations
+	defer batch.discard()
+	if code := (&Service{}).prepare(t.Context(), nil, items, []string{themeID}, &batch); code != "" {
+		t.Fatal(code)
+	}
+	if p := items[themeID]; !p.enabled || p.running() || p.issue != "MARKETPLACE_PACKAGE_INVALID" {
+		t.Fatal(p)
+	}
+	if p := items[appID]; !p.enabled || p.running() || p.blocked == nil || p.blocked.PluginID != themeID {
+		t.Fatal(p)
+	}
+}

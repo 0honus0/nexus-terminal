@@ -20,10 +20,10 @@ import (
 	"github.com/0honus0/nexus-terminal/internal/app/settings"
 	"github.com/0honus0/nexus-terminal/internal/platform/auth"
 	"github.com/0honus0/nexus-terminal/internal/platform/state"
+	"github.com/0honus0/nexus-terminal/internal/platform/storage"
 	"github.com/0honus0/nexus-terminal/internal/platform/web"
 	"github.com/0honus0/nexus-terminal/internal/plugin/assets"
-	"github.com/0honus0/nexus-terminal/internal/plugin/backend"
-	"github.com/0honus0/nexus-terminal/internal/plugin/catalog"
+	"github.com/0honus0/nexus-terminal/internal/plugin/runtime"
 	_ "modernc.org/sqlite"
 )
 
@@ -79,18 +79,18 @@ func (h Host) Serve(ctx context.Context, listener net.Listener) (err error) {
 	accounts := &auth.Service{DB: db, SecureCookies: origin.Scheme == "https"}
 	hub := &state.Hub{SessionDone: accounts.SessionDone}
 	prefs := &settings.Service{DB: db, Publish: hub.Publish}
-	repos := &catalog.Service{DB: db}
+	records := &storage.Service{DB: db, KeyPath: filepath.Join(dir, "backend.key")}
 	files := &assets.Store{Directory: filepath.Join(dir, "packages")}
-	backends := &backend.Service{DB: db, Directory: filepath.Join(dir, ".shadow"), Publish: hub.Publish,
-		KeyPath: filepath.Join(dir, "backend.key"), SessionDone: accounts.SessionDone, SessionID: accounts.SessionID,
+	backends := &runtime.Service{Storage: records, Directory: filepath.Join(dir, ".shadow"), Publish: hub.Publish,
+		SessionDone: accounts.SessionDone, SessionID: accounts.SessionID,
 		Username: accounts.Username, PublicOrigin: h.PublicOrigin, Revoke: hub.Revoke}
-	plugins := &marketplace.Service{DB: db, Publish: hub.Publish, Catalog: repos, Assets: files, Backends: backends}
-	backups := &backup.Service{DB: db, Settings: prefs, Publish: hub.Publish, Market: plugins, Backends: backends}
+	plugins := &marketplace.Service{DB: db, Publish: hub.Publish, Builtins: []string{marketplace.PluginID, settings.PluginID, backup.PluginID}, Assets: files, Backends: backends}
+	backups := &backup.Service{DB: db, Settings: prefs, Publish: hub.Publish, Market: plugins, Storage: records}
 	accounts.AuthActive = plugins.AuthActive
 	accounts.AuthReady = backends.AuthReadyAt
 	accounts.AuthLastReady = backends.AuthLastReady
 	accounts.AuthCall = backends.AuthCall
-	accounts.Origin = backends.Origin
+	accounts.Origin = func(r *http.Request) string { return web.RequestOrigin(r, h.PublicOrigin) }
 	plugins.AuthReady = backends.AuthReady
 	backends.RefreshAuth = plugins.RefreshAuth
 	backends.CleanupChanged = plugins.PublishCleanup
@@ -99,17 +99,17 @@ func (h Host) Serve(ctx context.Context, listener net.Listener) (err error) {
 	}
 	defer accounts.Close()
 	defer hub.Close()
+	if err = prefs.Init(ctx); err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
 	for _, m := range []interface {
 		Init(context.Context) error
 		Close()
-	}{repos, files, backends, plugins} {
+	}{files, backends, plugins} {
 		if err = m.Init(ctx); err != nil {
 			return fmt.Errorf("%T: %w", m, err)
 		}
 		defer m.Close()
-	}
-	if err = prefs.Init(ctx); err != nil {
-		return fmt.Errorf("settings: %w", err)
 	}
 	defer backups.Close()
 	if err = ctx.Err(); err != nil {
@@ -119,8 +119,7 @@ func (h Host) Serve(ctx context.Context, listener net.Listener) (err error) {
 	hub.Register(protected)
 	prefs.Register(protected)
 	backups.Register(protected)
-	repos.Register(protected)
-	files.Register(protected)
+
 	plugins.Register(protected)
 	backends.Register(protected)
 

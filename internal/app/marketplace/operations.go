@@ -8,9 +8,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/0honus0/nexus-terminal/internal/plugin/assets"
-	"github.com/0honus0/nexus-terminal/internal/plugin/backend"
 	"github.com/0honus0/nexus-terminal/internal/plugin/catalog"
+	"github.com/0honus0/nexus-terminal/internal/plugin/runtime"
 	"github.com/google/uuid"
 )
 
@@ -146,7 +145,7 @@ func (s *Service) apply(ctx context.Context, op *operation) string {
 			return "MARKETPLACE_RUNTIME_CONFLICT"
 		}
 		if err := s.clearData(ctx, id); err != nil {
-			if errors.Is(err, backend.ErrStorageReferenced) {
+			if errors.Is(err, runtime.ErrStorageReferenced) {
 				return referenced
 			}
 			return "MARKETPLACE_PLUGIN_DATA_CLEAR_FAILED"
@@ -198,7 +197,7 @@ func (s *Service) apply(ctx context.Context, op *operation) string {
 		}
 	case "uninstall":
 		if err := s.uninstall(ctx, p, c.Data == "keep"); err != nil {
-			if errors.Is(err, backend.ErrStorageReferenced) {
+			if errors.Is(err, runtime.ErrStorageReferenced) {
 				return referenced
 			}
 			return failed
@@ -221,7 +220,7 @@ func (s *Service) install(ctx context.Context, op *operation, current registry) 
 	target := *op.Change.Target
 	s.progress(op, "validate", target.PluginID)
 	baseline := current.baseline()
-	plan, err := s.Catalog.Plan(ctx, target, baseline)
+	plan, err := s.resolve(ctx, target, baseline)
 	if err != nil {
 		return failed
 	}
@@ -269,7 +268,7 @@ func (s *Service) install(ctx context.Context, op *operation, current registry) 
 		s.progress(op, "download", id)
 		key, err := s.Assets.Prepare(ctx, st.Package, *st.Distribution)
 		if err != nil {
-			return assets.Issue(err, "MARKETPLACE_PLUGIN_FETCH_FAILED")
+			return assetIssue(err, "MARKETPLACE_PLUGIN_FETCH_FAILED")
 		}
 		prepared = append(prepared, key)
 		next[id] = plugin{pkg: st.Package, source: st.Source, key: key, enabled: st.Enabled}
@@ -284,7 +283,7 @@ func (s *Service) install(ctx context.Context, op *operation, current registry) 
 	s.progress(op, "register", target.PluginID)
 	s.pause(current, &batch)
 	errChanged := errors.New(changed)
-	err = s.Catalog.Confirm(ctx, target, baseline, func(latest catalog.Plan) error {
+	err = s.confirmPlan(ctx, target, baseline, func(latest catalog.Plan) error {
 		if revision(latest) != op.Change.Revision {
 			return errChanged
 		}
