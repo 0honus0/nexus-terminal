@@ -180,12 +180,12 @@ func (s *Service) release(inst *Instance) {
 
 		// Bound execution after admission, not the wait behind another call.
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		if event.method == "rpc.handle" {
+		if event.method == "rpc.handle" || event.method == "request.resume" {
 			ctx = context.WithValue(ctx, stopKey{}, true)
 		}
 		data, err := inst.dispatch(ctx, event.method, event.input)
 		cancel()
-		if event.method == "rpc.handle" {
+		if event.method == "rpc.handle" || event.method == "request.resume" {
 			inst.reportLifecycle("PLUGIN_DISCARD_FAILED", data, err)
 		} else if code := transportCloseIssue(event.method, data, err); code != "" {
 			slog.Warn("PLUGIN_CLOSE_FAILED", "pluginId", inst.id, "method", event.method, "code", code)

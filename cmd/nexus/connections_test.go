@@ -228,6 +228,10 @@ func TestNativeWorkspaceConnection(t *testing.T) {
 	peer, err := slow.Accept()
 	must(t, err)
 	defer peer.Close()
+	// A different connection can be written before the handshake returns.
+	// Use the original deadline rather than hiding serialization with a retry.
+	extra := map[string]any{"name": "Independent", "type": "ssh", "host": "127.0.0.1", "port": 22}
+	must(t, c.request(ctx, "POST", connectionsPath+"/connections", encode(t, map[string]any{"connection": extra}), 201, nil))
 	const text = "你好，Nexus"
 	must(t, wsjson.Write(ctx, ws, map[string]any{"type": "input", "generation": initial.Generation, "data": text}))
 	got := []byte(initial.Data)
@@ -256,5 +260,55 @@ func TestNativeWorkspaceConnection(t *testing.T) {
 	c.call(t, "GET", endpoint, "", 200, &list)
 	if len(list.Items) != 0 {
 		t.Fatal("session not released")
+	}
+}
+
+// Hold a draft before its server banner. A completed catalog write and a
+// real disable/reset must both be independent of the outstanding request.
+func TestNativeConnectionHandshakeLifecycle(t *testing.T) {
+	var f localConnection
+	f.start(t, "@nexus-terminal/connections")
+	c := &f.owner
+	slow, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	must(t, err)
+	defer slow.Close()
+	draft := map[string]any{"name": "Pending", "type": "ssh", "host": "127.0.0.1", "port": slow.Addr().(*net.TCPAddr).Port, "credentialId": f.credentialID}
+	input := encode(t, map[string]any{"connection": draft})
+	done := make(chan error, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	go func() { done <- c.request(ctx, "POST", connectionsPath+"/connections/test", input, 200, nil) }()
+	must(t, slow.SetDeadline(time.Now().Add(4*time.Second)))
+	peer, err := slow.Accept()
+	must(t, err)
+	defer peer.Close()
+	f.profile["name"] = "Saved during draft"
+	path := connectionsPath + "/connections/" + f.id
+	must(t, c.request(ctx, "PUT", path, encode(t, map[string]any{"connection": f.profile}), 200, nil))
+	select {
+	case <-done:
+		t.Fatal("draft exited before disable")
+	default:
+	}
+	const record = manager + "/plugins/%40nexus-terminal%2Fconnections"
+	var impact struct{ Revision string }
+	c.call(t, "GET", record+"/runtime-impact", "", 200, &impact)
+	nativeOperation(t, c, "PATCH", record, map[string]any{"enabled": false, "impactRevision": impact.Revision}, "")
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("disabled draft completed")
+		}
+	case <-ctx.Done():
+		t.Fatal("disable did not retire the draft")
+	}
+	must(t, peer.SetReadDeadline(time.Now().Add(3*time.Second)))
+	_, err = io.Copy(io.Discard, peer)
+	must(t, err)
+	nativeOperation(t, c, "PATCH", record, map[string]bool{"enabled": true}, "")
+	var got struct{ Name string }
+	c.call(t, "GET", path, "", 200, &got)
+	if got.Name != f.profile["name"] {
+		t.Fatal("catalog edit lost across disable")
 	}
 }

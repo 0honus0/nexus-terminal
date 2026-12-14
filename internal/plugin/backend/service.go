@@ -146,7 +146,7 @@ func (s *Service) Prepare(ctx context.Context, source native.Source, m catalog.M
 	}
 	for _, method := range registration.Methods {
 		switch method {
-		case "http.handle", "http.resume", "rpc.handle", "ws.handle", "stream.handle", "plugin.tick", "plugin.stop":
+		case "http.handle", "http.resume", "request.resume", "rpc.handle", "ws.handle", "stream.handle", "plugin.tick", "plugin.stop":
 			if !inst.methods[method] {
 				inst.methods[method] = true
 				continue
@@ -156,6 +156,7 @@ func (s *Service) Prepare(ctx context.Context, source native.Source, m catalog.M
 		return nil, errInvalid
 	}
 	if inst.methods["http.resume"] && !inst.methods["http.handle"] ||
+		inst.methods["request.resume"] && (inst.authMethods || !inst.methods["plugin.stop"] || (!inst.methods["http.handle"] && !inst.methods["rpc.handle"])) ||
 		!inst.methods["http.handle"] && !inst.methods["rpc.handle"] && !inst.methods["ws.handle"] ||
 		inst.authMethods && !(inst.methods["http.handle"] && inst.methods["rpc.handle"]) {
 		inst.Close()
@@ -288,6 +289,9 @@ func (s *Service) acquire(ctx context.Context, inst *Instance, method string) er
 }
 
 func (s *Service) invoke(ctx context.Context, inst *Instance, method string, input []byte) ([]byte, error) {
+	if inst != nil && inst.methods["request.resume"] && (method == "http.handle" || method == "rpc.handle") && ctx.Value(stopKey{}) == nil {
+		return s.resumable(ctx, inst, method, input)
+	}
 	if err := s.acquire(ctx, inst, method); err != nil {
 		return nil, err
 	}
