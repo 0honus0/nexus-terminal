@@ -73,6 +73,8 @@ export const MarketplacePluginSchema = z.strictObject({
 	icon: PluginIconSchema.optional(),
 	displayName: PluginDisplayNameSchema.optional(),
 	localizedNames: z.record(z.string(), PluginDisplayNameSchema).optional(),
+	description: z.string().optional(),
+	localizedDescriptions: z.record(z.string(), z.string()).optional(),
 	source: MarketplacePluginSourceSchema,
 	enabled: z.boolean(),
 	runtime: PluginRuntimeInfoSchema.nullable(),

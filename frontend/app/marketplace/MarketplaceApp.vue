@@ -72,7 +72,7 @@
 	import type { MarketplaceInstallDialogState } from './marketplace-install-dialog-types.js';
 	import {
 		isMarketplaceUpdate,
-		marketplaceDescription,
+		marketplaceInstalledDescription,
 		marketplaceInstalledPresentation,
 		marketplaceInstalledName,
 		marketplaceLabel,
@@ -361,15 +361,6 @@
 	const pendingRepository = ref<string>();
 	const scope = new AbortController();
 	let catalogRead: AbortController | undefined;
-	const catalogDescriptions = computed(() => {
-		const map = new Map<string, string>();
-		for (const plugin of catalog.value ?? []) {
-			const pack = plugin.versions[0]?.package;
-			const desc = pack ? marketplaceDescription(pack, locale.value) : undefined;
-			if (desc) map.set(plugin.id, desc);
-		}
-		return map;
-	});
 	const results = computed(() => {
 		const filter = query.value.trim().toLowerCase();
 		return installed?.flatMap((item) => {
@@ -1141,7 +1132,7 @@
 									:key="item.pluginId"
 									:data-marketplace-plugin="item.pluginId"
 									:name="name"
-									:description="catalogDescriptions.get(item.pluginId)"
+									:description="marketplaceInstalledDescription(item, locale)"
 									:icon="icon"
 									:kind="item.kind"
 									:version="item.version"

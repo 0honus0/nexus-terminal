@@ -914,6 +914,7 @@ test('插件市场安装、并发升级、停用、启用和卸载浏览器插�
 				name,
 				version,
 				displayName: name === id ? 'Lifecycle Fixture' : 'Lifecycle Support',
+				description: 'Installed package description for ' + version,
 				type: 'module',
 				peerDependencies: { 'nexus-terminal': '^' + hostVersion },
 				nexus: { kind: 'extension', entry: { frontend: 'index.mjs' }, dependsOn },
@@ -938,9 +939,10 @@ test('插件市场安装、并发升级、停用、启用和卸载浏览器插�
 	const support = await pack(dependency, '1.0.0', code);
 	const first = await pack(id, '1.0.0', code, { [dependency]: '^1.0.0' });
 	const second = await pack(id, '2.0.0', code, { [dependency]: '^1.0.0' });
+	const prerelease = await pack(id, '3.0.0-beta.1', code, { [dependency]: '^1.0.0' });
 	catalog = [
 		{ id: dependency, versions: [support] },
-		{ id, versions: [first] },
+		{ id, versions: [first, prerelease] },
 	];
 	const frontend = await serveFrontend(app);
 	resources.defer(() => frontend.close());
@@ -970,6 +972,7 @@ test('插件市场安装、并发升级、停用、启用和卸载浏览器插�
 	await plan.getByRole('button', { name: 'Done', exact: true }).click({ timeout: 15000 });
 	const card = page.locator(`[data-marketplace-plugin="${id}"] > article`);
 	await expect(card).toContainText('1.0.0');
+	await expect(card.locator('.installed-card__description')).toHaveText('Installed package description for 1.0.0');
 	await expect(card).toHaveAttribute('data-status', 'available');
 	await expect(card.getByRole('status')).toHaveCount(0);
 	await discover.click();
@@ -987,7 +990,7 @@ test('插件市场安装、并发升级、停用、启用和卸载浏览器插�
 	expect(downloads).toHaveLength(2);
 	catalog = [
 		{ id: dependency, versions: [support] },
-		{ id, versions: [first, second] },
+		{ id, versions: [first, second, prerelease] },
 	];
 	await repositories.getByRole('button', { name: 'Refresh 127.0.0.1', exact: true }).click();
 	const update = card.getByRole('button', { name: 'Update Lifecycle Fixture to 2.0.0', exact: true });
@@ -1086,6 +1089,7 @@ test('插件市场安装、并发升级、停用、启用和卸载浏览器插�
 	}
 
 	await expect(card).toContainText('2.0.0');
+	await expect(card.locator('.installed-card__description')).toHaveText('Installed package description for 2.0.0');
 	expect(downloads).toHaveLength(3);
 
 	await market.getByRole('button', { name: 'Manage Lifecycle Support', exact: true }).click();

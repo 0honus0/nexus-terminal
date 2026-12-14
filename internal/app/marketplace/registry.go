@@ -50,6 +50,9 @@ type pluginView struct {
 	Runtime        *runtimeInfo      `json:"runtime"`
 	Issue          *string           `json:"issue"`
 	Blocked        *runtimeIssue     `json:"blocked,omitempty"`
+
+	Description           string            `json:"description,omitempty"`
+	LocalizedDescriptions map[string]string `json:"localizedDescriptions,omitempty"`
 }
 
 func (p plugin) view() pluginView {
@@ -66,10 +69,16 @@ func (p plugin) view() pluginView {
 		DependsOn:      p.dependencies(),
 		Source:         p.source,
 		Enabled:        p.enabled,
+
+		Description:           p.pkg.Description,
+		LocalizedDescriptions: map[string]string{},
 	}
 	for language, translation := range p.pkg.Nexus.I18n {
 		if translation.DisplayName != "" {
 			v.LocalizedNames[language] = translation.DisplayName
+		}
+		if translation.Description != "" {
+			v.LocalizedDescriptions[language] = translation.Description
 		}
 	}
 	if p.issue != "" {
