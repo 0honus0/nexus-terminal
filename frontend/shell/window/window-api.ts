@@ -19,7 +19,9 @@ const BoundsSchema = z.strictObject({
 	height: z.number().positive(),
 });
 
+const windowBoundsKey = 'nexus.windows.bounds';
 const PlacementsSchema = z.partialRecord(LayoutProfileSchema, z.record(z.string(), BoundsSchema));
+type Placements = z.infer<typeof PlacementsSchema>;
 
 export type WindowBounds = z.infer<typeof BoundsSchema>;
 
@@ -79,7 +81,8 @@ export class WindowApi {
 	constructor(log: Pick<LogApi, 'report'>, isPluginBlocked: (pluginId: string) => boolean) {
 		this.#log = log;
 		this.#isPluginBlocked = isPluginBlocked;
-		this.#positions = useStorage<z.infer<typeof PlacementsSchema>>('nexus.windows.bounds', {}, undefined, {
+		this.#positions = useStorage<Placements>(windowBoundsKey, {}, undefined, {
+			flush: 'sync',
 			writeDefaults: false,
 			listenToStorageChanges: false,
 			serializer: {
@@ -199,10 +202,24 @@ export class WindowApi {
 	saveBounds(item: DesktopWindow): void {
 		if (item.closing || item.maximized || this.profile.value === 'compact') return;
 		const profile = this.profile.value;
+		const current = this.#readBoundsForSave();
 		this.#positions.value = {
-			...this.#positions.value,
-			[profile]: { ...this.#positions.value[profile], [item.application.key]: { ...item.bounds } },
+			...current,
+			[profile]: { ...current[profile], [item.application.key]: { ...item.bounds } },
 		};
+	}
+
+	#readBoundsForSave(): Placements {
+		// Another tab may have saved since this window was opened. Merge at the
+		// explicit save boundary, without moving any already open windows.
+		try {
+			const raw = globalThis.localStorage?.getItem(windowBoundsKey);
+			if (raw === null) return {};
+			if (raw !== undefined) return PlacementsSchema.parse(JSON.parse(raw));
+		} catch {
+			// An unreadable or invalid snapshot cannot replace known local positions.
+		}
+		return this.#positions.value;
 	}
 
 	close(): void {

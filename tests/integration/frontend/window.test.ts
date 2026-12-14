@@ -381,3 +381,92 @@ it('重新分档时未保存的同尺寸窗口保持错开，显式保存的位�
 		scope.stop();
 	}
 });
+
+it('顺序保存窗口边界只替换本次的分档和应用，不覆盖另一会话已经提交的位置', async () => {
+	const key = 'nexus.windows.bounds';
+	const medium = { x: 24, y: 30, width: 550, height: 400 };
+	localStorage.setItem(key, JSON.stringify({ medium: { logs: medium } }));
+	const scopeA = effectScope();
+	const scopeB = effectScope();
+	const a = scopeA.run(() => new WindowApi({ report: vi.fn() }, () => false))!;
+	const b = scopeB.run(() => new WindowApi({ report: vi.fn() }, () => false))!;
+	try {
+		a.resize(1440, 900);
+		b.resize(1440, 900);
+		const settingsA = a.open(settings)!;
+		const logsB = b.open(logs)!;
+		const settingsB = b.open(settings)!;
+		const originalSettingsB = settingsB.bounds;
+		// Both views finished initial storage hydration before the user edits them.
+		await nextTick();
+		a.resizeFromCorner(settingsA, 16, 0);
+		await nextTick();
+		expect(JSON.parse(localStorage.getItem(key)!).wide.settings).toEqual(settingsA.bounds);
+		b.resizeFromCorner(logsB, 0, 32);
+		await nextTick();
+		expect(JSON.parse(localStorage.getItem(key) ?? 'null')).toEqual({
+			medium: { logs: medium },
+			wide: { settings: settingsA.bounds, logs: logsB.bounds },
+		});
+		expect(settingsB.bounds).toEqual(originalSettingsB);
+
+		// The latest explicit edit of the same window kind wins without losing another kind.
+		b.resizeFromCorner(settingsB, 48, 0);
+		await nextTick();
+		expect(JSON.parse(localStorage.getItem(key) ?? 'null')).toEqual({
+			medium: { logs: medium },
+			wide: { settings: settingsB.bounds, logs: logsB.bounds },
+		});
+		expect(settingsA.bounds).not.toEqual(settingsB.bounds);
+
+		const reopened = scopeA.run(() => new WindowApi({ report: vi.fn() }, () => false))!;
+		try {
+			reopened.resize(1440, 900);
+			expect(reopened.open(settings)?.bounds).toEqual(settingsB.bounds);
+			reopened.resize(1000, 900);
+			expect(reopened.open(logs)?.bounds).toEqual(medium);
+		} finally {
+			reopened.close();
+		}
+	} finally {
+		a.close();
+		b.close();
+		scopeA.stop();
+		scopeB.stop();
+	}
+});
+
+it('无效或暂不可读的窗口快照不阻止当前窗口调整，并保留已知分档', async () => {
+	const key = 'nexus.windows.bounds';
+	const medium = { x: 24, y: 30, width: 550, height: 400 };
+	localStorage.setItem(key, JSON.stringify({ medium: { logs: medium } }));
+	const scope = effectScope();
+	const windows = scope.run(() => new WindowApi({ report: vi.fn() }, () => false))!;
+	try {
+		windows.resize(1440, 900);
+		const item = windows.open(settings)!;
+		localStorage.setItem(key, 'invalid');
+		const initial = windows.visibleBounds(item);
+		windows.resizeFromCorner(item, 16, 0);
+		await nextTick();
+		expect(item.bounds.width).toBe(initial.width + 16);
+		expect(JSON.parse(localStorage.getItem(key) ?? 'null')).toEqual({
+			medium: { logs: medium },
+			wide: { settings: item.bounds },
+		});
+
+		const read = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+			throw new DOMException('Unavailable', 'SecurityError');
+		});
+		try {
+			windows.resizeFromCorner(item, 16, 0);
+			await nextTick();
+			expect(item.bounds.width).toBe(initial.width + 32);
+		} finally {
+			read.mockRestore();
+		}
+	} finally {
+		windows.close();
+		scope.stop();
+	}
+});
