@@ -213,6 +213,7 @@
 		backdrop-filter: none;
 	}
 	.ui-dialog {
+		--_dialog-visible-height: calc(100dvh - var(--_dialog-viewport-top) - var(--_dialog-viewport-bottom));
 		--_dialog-padding-inline: var(--ui-dialog-padding, 26px);
 		--_dialog-section-padding: clamp(10px, calc(var(--ui-dialog-padding, 26px) - 10px), 16px);
 		--_dialog-titlebar-height: var(--_dialog-wide-titlebar-height, 68px);
@@ -221,13 +222,13 @@
 		--_dialog-close-border: color-mix(in srgb, var(--ui-border) 76%, var(--_dialog-surface));
 
 		position: fixed;
-		top: 50%;
+		top: calc(var(--_dialog-viewport-top) + var(--_dialog-visible-height) / 2);
 		left: 50%;
 		z-index: var(--ui-dialog-z-index, 100);
 		display: flex;
 		flex-direction: column;
 		width: min(var(--ui-dialog-width, var(--_ui-dialog-width, 560px)), calc(100vw - 32px));
-		max-height: calc(100dvh - 48px);
+		max-height: calc(var(--_dialog-visible-height) - 48px);
 		padding: 0;
 		transform: translate(-50%, -50%);
 		border: 1px solid var(--ui-dialog-border, var(--_dialog-edge, var(--ui-border)));
@@ -268,9 +269,9 @@
 		--_ui-dialog-width: 960px;
 	}
 	.ui-dialog[data-size='fullscreen'] {
-		inset: 0;
+		inset: var(--_dialog-viewport-top) 0 var(--_dialog-viewport-bottom);
 		width: 100%;
-		height: 100dvh;
+		height: var(--_dialog-visible-height);
 		max-height: none;
 		border-radius: 0;
 		transform: none;
@@ -372,7 +373,7 @@
 	}
 	html[data-layout-profile='compact'] .ui-dialog {
 		--ui-dialog-padding: 20px;
-		max-height: calc(100dvh - 32px);
+		max-height: calc(var(--_dialog-visible-height) - 32px);
 	}
 	html[data-layout-profile='compact'] .ui-dialog[data-size='fullscreen'] {
 		max-height: none;

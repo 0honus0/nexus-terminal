@@ -380,7 +380,8 @@
 	.ui-toast-stack {
 		position: fixed;
 		z-index: 1000;
-		top: max(16px, env(safe-area-inset-top));
+		--_toast-clearance: 0px;
+		top: calc(var(--_toast-top) + max(16px, env(safe-area-inset-top) + var(--_toast-clearance)));
 		left: 50%;
 		transform: translateX(-50%);
 		isolation: isolate;
@@ -571,7 +572,7 @@
 		min-width: 26px;
 	}
 	.ui-toast-stack[data-compact] {
-		top: max(16px, calc(env(safe-area-inset-top) + var(--ui-toast-compact-offset, 0px)));
+		--_toast-clearance: var(--ui-toast-compact-offset, 0px);
 		left: max(8px, env(safe-area-inset-left));
 		right: max(8px, env(safe-area-inset-right));
 		width: auto;
