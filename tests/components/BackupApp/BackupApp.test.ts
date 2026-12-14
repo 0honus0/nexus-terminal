@@ -488,3 +488,76 @@ it.each(['succeeded', 'failed'] as const)(
 		}
 	},
 );
+
+it.each(['unrelated', 'restoring'] as const)(
+	'checks %s status when a restore receipt times out without replay',
+	async (state) => {
+		const deadline = new AbortController();
+		const actual = AbortSignal.timeout.bind(AbortSignal);
+		const timeout = vi
+			.spyOn(AbortSignal, 'timeout')
+			.mockImplementation((ms) => (ms === 300_000 ? deadline.signal : actual(ms)));
+		const restore = vi.fn(
+			(_file, _password, _token, signal: AbortSignal) =>
+				new Promise<Job>((_resolve, reject) => {
+					signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+				}),
+		);
+		const { wrapper, report, status, update } = render(null, true, {
+			preview: async () => restorePlan,
+
+			restore,
+		});
+		try {
+			await submitRestore(wrapper);
+			status.mockResolvedValue({
+				job: state === 'restoring' ? job : { ...job, id: previewToken, state: 'succeeded' },
+			});
+			deadline.abort(new DOMException('Receipt timed out', 'TimeoutError'));
+			await flushPromises();
+			expect(document.querySelector('.backup-dialog')).toBeNull();
+			const input = wrapper.get<HTMLInputElement>('input[autocomplete=off]').element;
+			expect(input.disabled).toBe(state === 'restoring');
+			expect(input.value).toBe('');
+			expect(status).toHaveBeenCalledTimes(2);
+			if (state === 'restoring') expect(report).not.toHaveBeenCalled();
+			else
+				expect(report).toHaveBeenCalledExactlyOnceWith(
+					expect.objectContaining({ code: 'BACKUP_RESTORE_UNCONFIRMED', level: 'warn' }),
+				);
+			update({ ...job, state: 'succeeded' });
+			await flushPromises();
+			expect(input.disabled).toBe(false);
+			expect(report).toHaveBeenCalledTimes(state === 'restoring' ? 1 : 2);
+			expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ code: 'BACKUP_RESTORED' }));
+			expect(restore).toHaveBeenCalledOnce();
+		} finally {
+			wrapper.unmount();
+			timeout.mockRestore();
+		}
+	},
+);
+
+it('ends only the outstanding receipt on unmount without warning or retry', async () => {
+	let receipt!: AbortSignal;
+	const restore = vi.fn(
+		(_file, _password, _token, signal: AbortSignal) =>
+			new Promise<Job>((_resolve, reject) => {
+				receipt = signal;
+				signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+			}),
+	);
+	const { wrapper, report, status } = render(null, true, {
+		preview: async () => restorePlan,
+
+		restore,
+	});
+	await submitRestore(wrapper);
+	expect(receipt.aborted).toBe(false);
+	wrapper.unmount();
+	await flushPromises();
+	expect(receipt.aborted).toBe(true);
+	expect(status).toHaveBeenCalledOnce();
+	expect(report).not.toHaveBeenCalled();
+	expect(restore).toHaveBeenCalledOnce();
+});

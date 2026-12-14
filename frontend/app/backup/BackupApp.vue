@@ -248,7 +248,9 @@
 			pendingReceipt = receipt;
 			let next: z.infer<typeof BackupStatusSchema>;
 			try {
-				const signal = AbortSignal.any([lifetime.signal, receipt.signal]);
+				// The host rechecks its five-minute preview lifetime after decoding
+				// the entire request. Bound this receipt, never the accepted job.
+				const signal = AbortSignal.any([lifetime.signal, receipt.signal, AbortSignal.timeout(300_000)]);
 				next = await api.restore(selection.archive, restorePassword.value, token, signal);
 				lifetime.signal.throwIfAborted();
 				if (next.id !== jobId) throw new CodedError('BACKUP_REQUEST_FAILED');
