@@ -134,7 +134,6 @@
 	const { catalog, repositories } = api;
 	const catalogById = computed(() => new Map(catalog.value?.map((plugin) => [plugin.id, plugin])));
 	const installedById = computed(() => new Map(installed?.map((plugin) => [plugin.pluginId, plugin])));
-	const installedGroupOpen = ref({ application: true, extension: true, unknown: true, builtin: true });
 	const selectedId = ref<string>();
 	const pluginDialogOpen = ref(false);
 	let pluginTrigger: HTMLButtonElement | undefined;
@@ -329,12 +328,20 @@
 	const managing = ref(false);
 	const discoverPage = ref({ query: '', scrollTop: 0 });
 	const installedPage = ref({ query: '', scrollTop: 0 });
+	// 搜索时临时展开命中组，不覆盖浏览时的折叠状态。
+	const expandedGroups = { application: true, extension: true, unknown: true, builtin: true };
+	const browseGroups = ref({ ...expandedGroups });
+	const searchGroups = ref({ ...expandedGroups });
+	const installedGroupOpen = computed(() =>
+		installedPage.value.query.trim() ? searchGroups.value : browseGroups.value,
+	);
 	const page = computed(() => (managing.value ? installedPage.value : discoverPage.value));
 	const query = computed({
 		get: () => page.value.query,
 
 		set(value: string) {
 			if (value === page.value.query) return;
+			if (managing.value) searchGroups.value = { ...expandedGroups };
 			page.value.query = value;
 			page.value.scrollTop = 0;
 			const viewport = scrollViewport();
