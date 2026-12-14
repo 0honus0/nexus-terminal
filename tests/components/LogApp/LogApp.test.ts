@@ -5,6 +5,7 @@ import { createI18n } from 'vue-i18n';
 import { LogApi } from '../../../frontend/platform/log/log-api.js';
 import { appMessages } from '../../../frontend/shell/startup/app-messages.js';
 import { UiSelect } from '../../../frontend/ui/ui-components-api.js';
+import { provideDismissLayers } from '../../../frontend/ui/ui-dismiss-layer-api.js';
 
 import LogApp from '../../../frontend/app/log/LogApp.vue';
 
@@ -88,6 +89,32 @@ it.each([
 	});
 	try {
 		expect(wrapper.get('.log-row__message').text()).toBe(message);
+	} finally {
+		wrapper.unmount();
+	}
+});
+
+it('registers the detail before an immediate Back, without waiting for the native toggle task', async () => {
+	const log = new LogApi({ write() {} });
+	log.report({ level: 'info', source: 'test', code: 'TEST_INFO' });
+	let layers!: ReturnType<typeof provideDismissLayers>;
+	const wrapper = mount(
+		{
+			setup() {
+				layers = provideDismissLayers();
+				return () => h(LogApp, { history: log.history, minimized: false });
+			},
+		},
+		{ global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: appMessages })] } },
+	);
+	try {
+		wrapper.get<HTMLElement>('.log-row summary').element.click();
+		await nextTick();
+		expect(wrapper.get<HTMLDetailsElement>('details').element.open).toBe(true);
+		expect(layers.value.at(-1)?.()).toBe(true);
+		await nextTick();
+		expect(wrapper.get<HTMLDetailsElement>('details').element.open).toBe(false);
+		expect(layers.value).toHaveLength(0);
 	} finally {
 		wrapper.unmount();
 	}

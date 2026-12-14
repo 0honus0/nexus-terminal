@@ -38,7 +38,12 @@
 <template>
 	<li class="log-row" :data-tone="tone">
 		<details :open="expanded" @toggle="expanded = ($event.currentTarget as HTMLDetailsElement).open">
-			<summary v-selectable-action :aria-label="`${labels.details}: ${message}`">
+			<!-- Register the dismiss layer on activation; native toggle runs in a later task. -->
+			<summary
+				v-selectable-action
+				:aria-label="`${labels.details}: ${message}`"
+				@click.prevent="expanded = !expanded"
+			>
 				<div class="log-row__meta">
 					<UiBadge :tone="tone" dot>{{ labels.levels[entry.level] }}</UiBadge><span
 						class="log-source"
