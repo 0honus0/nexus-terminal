@@ -298,7 +298,7 @@ test('窗口按钮的全局提示响应悬停和键盘，并随操作关闭', as
 	);
 	await page.clock.runFor(300);
 	await expect(tooltip).toBeVisible();
-	await tooltip.hover();
+	await page.mouse.move(tooltipBounds.x + tooltipBounds.width / 2, tooltipBounds.y + tooltipBounds.height / 2);
 	await page.clock.runFor(300);
 	await expect(tooltip).toBeVisible();
 	await page.mouse.move(1, 1);
@@ -335,6 +335,35 @@ test('窗口按钮的全局提示响应悬停和键盘，并随操作关闭', as
 	await expect(settings.getByRole('button', { name: 'Restore window', exact: true })).toBeVisible();
 });
 
+test('全局提示跨到相邻控件时保持可见且不拦截第一次点击', async ({ page, host: _host }) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	const settings = settingsWindow(page);
+	const windowOptions = settings.locator('[data-settings-module="window"]');
+	const account = settings.locator('[data-settings-module="account"]');
+	await expect(windowOptions).toHaveAttribute('aria-expanded', 'false');
+	await expect(account).toHaveAttribute('aria-expanded', 'false');
+	await windowOptions.hover();
+	const tooltip = page.getByRole('tooltip');
+	await expect(tooltip).toBeVisible();
+
+	const bounds = (await account.boundingBox())!;
+	const tip = (await tooltip.boundingBox())!;
+	const point = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+	// Keep the fixture honest: the first click targets a point inside the actual tooltip.
+	expect(point.x).toBeGreaterThan(tip.x);
+	expect(point.x).toBeLessThan(tip.x + tip.width);
+	expect(point.y).toBeGreaterThan(tip.y);
+	expect(point.y).toBeLessThan(tip.y + tip.height);
+	await page.mouse.move(point.x, point.y, { steps: 6 });
+	await expect(tooltip).toBeVisible();
+	await page.mouse.click(point.x, point.y);
+	await expect(account).toHaveAttribute('aria-expanded', 'true');
+	await expect(tooltip).toHaveCount(0);
+});
+
 test('桌面侧栏在鼠标移入按钮提示时保持展开', async ({ page, host: _host }) => {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await page.goto('/');
@@ -348,7 +377,7 @@ test('桌面侧栏在鼠标移入按钮提示时保持展开', async ({ page, ho
 	await expect(tooltip).toBeVisible();
 	const bounds = (await tooltip.boundingBox())!;
 	expect(bounds.y + 3).toBeLessThan((await dock.boundingBox())!.y);
-	await tooltip.hover({ position: { x: bounds.width / 2, y: 3 } });
+	await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 3);
 	await expect(dock).toHaveClass(/\bis-expanded\b/u);
 	await expect(tooltip).toBeVisible();
 	await page.mouse.move(200, 80);

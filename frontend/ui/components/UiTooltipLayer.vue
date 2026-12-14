@@ -25,7 +25,7 @@
 	let target: HTMLElement | undefined;
 	let clicked: HTMLElement | undefined;
 	const openTimer = useTimeoutFn(show, 340, { immediate: false });
-	let hoverGap: { upper: DOMRect; lower: DOMRect } | undefined;
+	let pointer: Pick<PointerEvent, 'clientX' | 'clientY'> | undefined;
 	const closeTimer = useTimeoutFn(dismiss, 180, { immediate: false });
 
 	function candidate(node: EventTarget | null): HTMLElement | undefined {
@@ -40,12 +40,18 @@
 		return element.dataset.uiTooltip?.trim() || undefined;
 	}
 
-	function insideTooltip(node: EventTarget | null): boolean {
-		return node instanceof Node && !!content.value?.contains(node);
+	function overTooltip(point = pointer): boolean {
+		if (!point || !visible.value || !content.value) return false;
+		const bounds = content.value.getBoundingClientRect();
+		return (
+			point.clientX >= bounds.left &&
+			point.clientX <= bounds.right &&
+			point.clientY >= bounds.top &&
+			point.clientY <= bounds.bottom
+		);
 	}
 
 	function keepOpen(): void {
-		hoverGap = undefined;
 		closeTimer.stop();
 	}
 
@@ -72,39 +78,40 @@
 		else show(element);
 	}
 
-	function trackHoverGap({ clientX, clientY, pointerType }: PointerEvent): void {
-		if (!hoverGap || pointerType === 'touch') return;
-		const { upper, lower } = hoverGap;
-		const progress = (clientY - upper.bottom) / (lower.top - upper.bottom);
-		// The tooltip may be shifted sideways near a viewport edge.
-		const left = upper.left + (lower.left - upper.left) * progress;
-		const right = upper.right + (lower.right - upper.right) * progress;
-		if (progress >= 0 && progress <= 1 && clientX >= left - 2 && clientX <= right + 2) closeTimer.stop();
-		else if (!closeTimer.isPending.value) closeTimer.start();
-	}
-
-	useEventListener(document, 'pointerover', (event) => {
-		if (event.pointerType === 'touch') return;
-		if (insideTooltip(event.target)) return keepOpen();
-		if (event.buttons) return;
-		const element = candidate(event.target);
-		if (element && candidate(event.relatedTarget) !== element) enter(element, true);
-	});
-	useEventListener(document, 'pointerout', (event) => {
-		if (!target || event.pointerType === 'touch') return;
-		if (event.relatedTarget && candidate(event.target) !== target && !insideTooltip(event.target)) return;
-		if (candidate(event.relatedTarget) === target || insideTooltip(event.relatedTarget)) return;
-		if (target.matches(':focus-visible')) return;
-		if (!active.value || !visible.value || !content.value) return dismiss();
-
+	function inHoverGap({ clientX, clientY }: Pick<PointerEvent, 'clientX' | 'clientY'>): boolean {
+		if (!target || !content.value || !visible.value) return false;
 		const trigger = target.getBoundingClientRect();
 		const tooltip = content.value.getBoundingClientRect();
 		const [upper, lower] = trigger.top <= tooltip.top ? [trigger, tooltip] : [tooltip, trigger];
-		hoverGap = event.relatedTarget && upper.bottom < lower.top ? { upper, lower } : undefined;
-		closeTimer.start();
-		trackHoverGap(event);
+		if (upper.bottom >= lower.top) return false;
+
+		const progress = (clientY - upper.bottom) / (lower.top - upper.bottom);
+		if (progress < 0 || progress > 1) return false;
+		// The tooltip may be shifted sideways near a viewport edge.
+		const left = upper.left + (lower.left - upper.left) * progress;
+		const right = upper.right + (lower.right - upper.right) * progress;
+		return clientX >= left - 2 && clientX <= right + 2;
+	}
+
+	function followPointer(event: PointerEvent, destination: EventTarget | null = event.target): void {
+		if (event.pointerType === 'touch') return;
+		pointer = destination ? { clientX: event.clientX, clientY: event.clientY } : undefined;
+		if (!target) return;
+		if (candidate(destination) === target || target.matches(':focus-visible')) return keepOpen();
+		if (!active.value || !visible.value || !pointer) return dismiss();
+		// Non-interactive help is hoverable by position, never by intercepting a click.
+		if (overTooltip() || inHoverGap(pointer)) return keepOpen();
+		if (!closeTimer.isPending.value) closeTimer.start();
+	}
+
+	useEventListener(document, 'pointerover', (event) => {
+		if (event.pointerType === 'touch' || event.buttons) return;
+		if (overTooltip(event)) return keepOpen();
+		const element = candidate(event.target);
+		if (element && candidate(event.relatedTarget) !== element) enter(element, true);
 	});
-	useEventListener(document, 'pointermove', trackHoverGap);
+	useEventListener(document, 'pointerout', (event) => followPointer(event, event.relatedTarget));
+	useEventListener(document, 'pointermove', (event) => followPointer(event));
 	useEventListener(document, 'focusin', (event) => {
 		const element = candidate(event.target);
 		if (element?.matches(':focus-visible')) enter(element, false);
@@ -114,8 +121,8 @@
 			target &&
 			candidate(event.target) === target &&
 			!target.matches(':hover') &&
-			!content.value?.matches(':hover') &&
-			!hoverGap
+			!overTooltip() &&
+			!(pointer && inHoverGap(pointer))
 		)
 			dismiss();
 	});
@@ -123,7 +130,6 @@
 		document,
 		'pointerdown',
 		(event) => {
-			if (insideTooltip(event.target)) return;
 			const element = candidate(event.target);
 			if (element !== target || !element?.hasAttribute('data-ui-tooltip-toggle')) dismiss();
 		},
@@ -221,15 +227,7 @@
 
 <template>
 	<Teleport v-if="active" :to="portal">
-		<div
-			v-show="visible"
-			:id="id"
-			ref="content"
-			role="tooltip"
-			class="ui-tooltip"
-			:style="floatingStyles"
-			@pointerdown.stop
-		>
+		<div v-show="visible" :id="id" ref="content" role="tooltip" class="ui-tooltip" :style="floatingStyles">
 			{{ active.text }}
 		</div>
 	</Teleport>
@@ -250,7 +248,7 @@
 		line-height: 18px;
 		white-space: pre-line;
 		overflow-wrap: anywhere;
-		pointer-events: auto;
+		pointer-events: none;
 	}
 	:where([data-ui-mode='dark']:not([data-ui-theme-mode='light']), [data-ui-theme-mode='dark']) .ui-tooltip {
 		background: var(--ui-tooltip-background, #42394e);
