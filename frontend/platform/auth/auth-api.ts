@@ -153,7 +153,14 @@ export class AuthApi {
 				if (this.#state.value?.account?.username === input.username) return;
 				throw new CodedError('AUTH_LOGIN_UNCONFIRMED', { cause });
 			}
-			await this.refresh(lifetime).catch(() => undefined);
+			const reconciled = await this.refresh(lifetime).then(
+				() => true,
+				() => false,
+			);
+			// A missing receipt is not a failed sign-out once this browser's
+			// session has been explicitly confirmed signed out.
+			if (path === authLogoutPath && reconciled && !lifetime.aborted && this.#state.value?.account === null)
+				return;
 			throw cause;
 		}
 		lifetime.throwIfAborted();

@@ -380,3 +380,63 @@ describe('浏览器认证会话', () => {
 		expect(auth.state.value).toEqual(signedIn);
 	});
 });
+
+describe('Unconfirmed sign-out receipt', () => {
+	it('accepts only the latest signed-out state and does not replay sign-out', async () => {
+		const { auth, signal } = fixture();
+		const previous = Promise.withResolvers<Response>();
+		const network = new TypeError('connection interrupted');
+		const fetch = vi
+			.fn<typeof globalThis.fetch>()
+			.mockResolvedValueOnce(Response.json(signedIn))
+			.mockReturnValueOnce(previous.promise)
+			.mockRejectedValueOnce(network)
+			.mockResolvedValueOnce(Response.json(signedOut));
+		vi.stubGlobal('fetch', fetch);
+		try {
+			await auth.refresh();
+			const older = auth.refresh();
+			await expect(auth.logout()).resolves.toBeUndefined();
+			previous.resolve(Response.json(signedIn));
+			await older;
+			expect(auth.state.value).toEqual(signedOut);
+			expect(fetch.mock.calls.map(([, options]) => options?.method ?? 'GET')).toEqual([
+				'GET',
+				'GET',
+				'POST',
+				'GET',
+			]);
+		} finally {
+			signal.abort();
+		}
+	});
+
+	it.each(['signed-in', 'unknown', 'explicit-error'] as const)('does not infer sign-out from %s', async (result) => {
+		const { auth, signal } = fixture();
+		const network = new TypeError('connection interrupted');
+		const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json(signedIn));
+		if (result === 'explicit-error') {
+			fetch.mockResolvedValueOnce(
+				Response.json({ type: 'about:blank', status: 500, code: 'HTTP_INTERNAL_ERROR' }, { status: 500 }),
+			);
+		} else {
+			fetch.mockRejectedValueOnce(network);
+			if (result === 'signed-in') fetch.mockResolvedValueOnce(Response.json(signedIn));
+			else fetch.mockRejectedValueOnce(new TypeError('offline'));
+		}
+		vi.stubGlobal('fetch', fetch);
+		try {
+			await auth.refresh();
+			const resultPromise = auth.logout();
+			if (result === 'explicit-error')
+				await expect(resultPromise).rejects.toMatchObject({ code: 'HTTP_INTERNAL_ERROR' });
+			else await expect(resultPromise).rejects.toBe(network);
+			expect(auth.state.value).toEqual(signedIn);
+			expect(fetch.mock.calls.map(([, options]) => options?.method ?? 'GET')).toEqual(
+				result === 'explicit-error' ? ['GET', 'POST'] : ['GET', 'POST', 'GET'],
+			);
+		} finally {
+			signal.abort();
+		}
+	});
+});
