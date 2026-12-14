@@ -26,3 +26,18 @@ test('同尺寸窗口切换桌面分档后仍错开，回到宽屏时恢复默�
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await expect.poll(positions).toEqual(original);
 });
+
+test('键盘进入桌面工具栏后焦点转移到可见操作，退出后回到入口', async ({ page, host: _host }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.goto('/');
+	const reveal = page.locator('.dock-reveal');
+	await expect(reveal).toBeVisible();
+	await reveal.focus();
+	const edit = page.getByRole('button', { name: 'Edit desktop', exact: true });
+	await expect(edit).toBeVisible();
+	await expect(edit).toBeFocused();
+	if (await page.getByRole('tooltip').count()) await page.keyboard.press('Escape');
+	await page.keyboard.press('Escape');
+	await expect(reveal).toBeFocused();
+	await expect(reveal).toHaveAttribute('aria-expanded', 'false');
+});

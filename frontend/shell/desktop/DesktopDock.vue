@@ -1,7 +1,7 @@
 <script setup lang="ts">
 	import { Check, ChevronRight, Package, PanelsTopLeft, Pencil, Plus } from '@lucide/vue';
 	import { useEventListener } from '@vueuse/core';
-	import { computed, ref } from 'vue';
+	import { computed, nextTick, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { UiButton } from '../../ui/ui-base-api.js';
 	import type { WindowApi } from '../window/window-api.js';
@@ -17,6 +17,7 @@
 	const { t } = useI18n({ useScope: 'global' });
 	const root = ref<HTMLElement>();
 	const reveal = ref<InstanceType<typeof UiButton>>();
+	const action = ref<InstanceType<typeof UiButton>>();
 	const openMode = ref<'automatic' | 'press'>();
 	const expanded = computed(() => openMode.value !== undefined);
 	const active = computed(() => windows.active.value);
@@ -39,6 +40,16 @@
 
 	function openAutomatically(): void {
 		openMode.value ??= 'automatic';
+	}
+
+	async function enter(event: FocusEvent): Promise<void> {
+		const target = event.target;
+		if (!(target instanceof HTMLElement) || !target.matches(':focus-visible') || expanded.value) return;
+		openAutomatically();
+		// 等待 nav 解除 inert，且不要抢走已移至其它控件的焦点。
+		await nextTick();
+		if (expanded.value && target === reveal.value?.$el && document.activeElement === target)
+			action.value?.$el.focus({ preventScroll: true });
 	}
 
 	function close(): void {
@@ -79,7 +90,7 @@
 		data-ui-tooltip-region
 		@pointerenter="(event) => event.pointerType !== 'touch' && event.buttons === 0 && openAutomatically()"
 		@pointerleave="leave"
-		@focusin="(event) => (event.target as HTMLElement).matches(':focus-visible') && openAutomatically()"
+		@focusin="enter"
 		@focusout="blur"
 		@ui-tooltip-open-change="closeIfIdle()"
 		@keydown.esc.stop="close"
@@ -106,6 +117,7 @@
 			data-ui-tooltip-side="top"
 		>
 			<UiButton
+				ref="action"
 				class="dock-action"
 				icon-only
 				:aria-pressed="!active ? editing : undefined"
