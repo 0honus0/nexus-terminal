@@ -39,14 +39,15 @@ type Manifest struct {
 }
 
 type Nexus struct {
-	Kind        string                 `json:"kind"`
-	Icon        string                 `json:"icon,omitempty"`
-	Entry       Entry                  `json:"entry"`
-	DependsOn   map[string]string      `json:"dependsOn,omitempty"`
-	I18n        map[string]Translation `json:"i18n,omitempty"`
-	Mandatory   bool                   `json:"mandatory,omitempty"`
-	RequiredFor []string               `json:"requiredFor,omitempty"`
-	AuthMethods bool                   `json:"authMethods,omitempty"`
+	Kind             string                 `json:"kind"`
+	Icon             string                 `json:"icon,omitempty"`
+	Entry            Entry                  `json:"entry"`
+	DependsOn        map[string]string      `json:"dependsOn,omitempty"`
+	OptionalServices map[string]string      `json:"optionalServices,omitempty"`
+	I18n             map[string]Translation `json:"i18n,omitempty"`
+	Mandatory        bool                   `json:"mandatory,omitempty"`
+	RequiredFor      []string               `json:"requiredFor,omitempty"`
+	AuthMethods      bool                   `json:"authMethods,omitempty"`
 }
 
 type Entry struct {
@@ -85,10 +86,11 @@ type Release struct {
 }
 
 type Plan struct {
-	Target   Source   `json:"target"`
-	Steps    []Step   `json:"steps"`
-	Blockers []Issue  `json:"blockers"`
-	Affected []string `json:"affected,omitempty"`
+	OptionalServices []string `json:"optionalServices,omitempty"`
+	Target           Source   `json:"target"`
+	Steps            []Step   `json:"steps"`
+	Blockers         []Issue  `json:"blockers"`
+	Affected         []string `json:"affected,omitempty"`
 }
 
 type Step struct {
@@ -237,6 +239,12 @@ func (m Manifest) Validate() error {
 	}
 	for id, constraint := range n.DependsOn {
 		if !ValidName(id) || id == m.Name || !validRange(constraint) {
+			return errInvalid
+		}
+	}
+	// Browser services do not add installation edges or grant backend access.
+	for id, constraint := range n.OptionalServices {
+		if _, required := n.DependsOn[id]; required || n.Entry.Frontend == "" || !ValidName(id) || id == m.Name || !validRange(constraint) {
 			return errInvalid
 		}
 	}

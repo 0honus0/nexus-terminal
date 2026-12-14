@@ -10,7 +10,21 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+	"github.com/google/uuid"
 )
+
+func readAttachment(t *testing.T, ctx context.Context, ws *websocket.Conn) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var ack struct{ Type, AttachmentID string }
+	must(t, wsjson.Read(ctx, ws, &ack))
+	if ack.Type != "attached" || len(ack.AttachmentID) != 36 || uuid.Validate(ack.AttachmentID) != nil {
+		t.Fatal("invalid file session attachment")
+	}
+	return ack.AttachmentID
+}
 
 // The fixture has no shell or host filesystem access. Every operation traverses
 // the real Rust file manager, Go dependency graph and encrypted credential store.
@@ -48,6 +62,7 @@ func TestNativeSFTP(t *testing.T) {
 	ws, _, err := websocket.Dial(ctx, "ws://"+origin.Host+fileManagerPath+"/file-session?sessionId="+id, &websocket.DialOptions{HTTPHeader: headers.Header})
 	must(t, err)
 	defer ws.CloseNow()
+	readAttachment(t, ctx, ws)
 	base := sessions + "/" + id
 	var listing struct{ Entries []struct{ Name string } }
 	c.call(t, "GET", base+"/directory?path=/", "", 200, &listing)

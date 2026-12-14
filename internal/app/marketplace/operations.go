@@ -20,13 +20,14 @@ const (
 )
 
 type change struct {
-	Action         string          `json:"action"`
-	PluginID       string          `json:"pluginId"`
-	Enabled        *bool           `json:"enabled,omitempty"`
-	Data           string          `json:"data,omitempty"`
-	Target         *catalog.Source `json:"target,omitempty"`
-	Revision       string          `json:"revision,omitempty"`
-	ImpactRevision string          `json:"impactRevision,omitempty"`
+	OptionalServices []string        `json:"optionalServices,omitempty"`
+	Action           string          `json:"action"`
+	PluginID         string          `json:"pluginId"`
+	Enabled          *bool           `json:"enabled,omitempty"`
+	Data             string          `json:"data,omitempty"`
+	Target           *catalog.Source `json:"target,omitempty"`
+	Revision         string          `json:"revision,omitempty"`
+	ImpactRevision   string          `json:"impactRevision,omitempty"`
 }
 
 type operation struct {
@@ -220,7 +221,7 @@ func (s *Service) install(ctx context.Context, op *operation, current registry) 
 	target := *op.Change.Target
 	s.progress(op, "validate", target.PluginID)
 	baseline := current.baseline()
-	plan, err := s.resolve(ctx, target, baseline)
+	plan, err := s.resolve(ctx, target, baseline, op.Change.OptionalServices...)
 	if err != nil {
 		return failed
 	}
@@ -288,7 +289,7 @@ func (s *Service) install(ctx context.Context, op *operation, current registry) 
 			return errChanged
 		}
 		return s.commitInstall(ctx, latest, next)
-	})
+	}, op.Change.OptionalServices...)
 	if errors.Is(err, errChanged) {
 		return changed
 	}

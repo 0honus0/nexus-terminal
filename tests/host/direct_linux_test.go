@@ -284,7 +284,7 @@ func TestNativeDirect(t *testing.T) {
 	from := src.open(t, owner, "source")
 	to := dst.open(t, owner, "target")
 	for _, id := range []string{from, to} {
-		transferSocket(t, ctx, owner, "/file-session?sessionId="+id)
+		readAttachment(t, ctx, transferSocket(t, ctx, owner, "/file-session?sessionId="+id))
 	}
 	data := bytes.Repeat([]byte{0, 1, 2, 3, 255}, 120001)
 	transfer := func(target, dir, name, method string, moving bool) transferResult {

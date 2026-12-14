@@ -48,8 +48,8 @@ func TestRepositoryLifecycle(t *testing.T) {
 		t.Fatal(first.Body)
 	}
 	original := repos.Items[0]
-	if original.URL != "https://raw.githubusercontent.com/0honus0/nexus-plugin/dev/catalog-dev.json" {
-		t.Fatalf("fresh Go dev install used the wrong official catalog: %q", original.URL)
+	if original.URL != officialURL {
+		t.Fatalf("fresh install used the wrong official catalog: %q", original.URL)
 	}
 	const name = "@test/colors"
 	v := example(name, "1.0.0", nil)

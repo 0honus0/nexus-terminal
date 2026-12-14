@@ -79,7 +79,7 @@ async function buildPlugin(directory: string): Promise<{ archive: Buffer; manife
 		version: fixture.version,
 		type: 'module',
 		files: ['dist'],
-		peerDependencies: { 'nexus-terminal': '>=' + pkg.version },
+		peerDependencies: { 'nexus-terminal': '~' + pkg.version },
 		devDependencies: {
 			'nexus-terminal': 'file:./sdk.tgz',
 			'@lucide/vue': pkg.devDependencies['@lucide/vue'],

@@ -2,8 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import ranges from '../../../internal/plugin/catalog/testdata/ranges.json' with { type: 'json' };
 import { PluginManifestSchema } from '../../../frontend/plugin/runtime/plugin-manifest-types.js';
+import { marketplaceDependencyBlocks } from '../../../frontend/app/marketplace/marketplace-dependencies.js';
 import { marketplaceInstalledPresentation } from '../../../frontend/app/marketplace/marketplace-presentation.js';
-import { MarketplaceConfirmInstallSchema } from '../../../frontend/app/marketplace/marketplace-http-types.js';
+import {
+	MarketplaceConfirmInstallSchema,
+	MarketplacePlanInstallSchema,
+} from '../../../frontend/app/marketplace/marketplace-http-types.js';
 import { MarketplaceInstallPlanSchema } from '../../../frontend/app/marketplace/marketplace-install-types.js';
 import {
 	MarketplaceFrontendsSchema,
@@ -40,10 +44,43 @@ test('市场清单的宿主和插件依赖范围与 Go 目录契约一致', () =
 			for (const item of [
 				{ ...manifest, peerDependencies },
 				{ ...manifest, nexus },
+				{
+					...manifest,
+					nexus: { ...manifest.nexus, entry: { frontend: 'app.js' }, optionalServices: { provider: range } },
+				},
 			])
 				assert.equal(PluginManifestSchema.safeParse(item).success, group === 'accepted', range);
 		}
 	}
+});
+
+test('可选服务仅允许前端按包名声明，市场不将缺席的提供者列为阻塞项', () => {
+	const optionalServices = { '@test/panel': '^1.0.0' };
+	const nexus = { ...manifest.nexus, entry: { frontend: 'app.js' }, optionalServices };
+	assert.ok(accepted({ ...install, package: { ...manifest, nexus }, distribution: undefined }));
+	for (const change of [
+		{ entry },
+		{ dependsOn: optionalServices },
+		{ optionalServices: { [manifest.name]: '*' } },
+		{ optionalServices: { 'invalid name': '*' } },
+		{ optionalServices: { provider: 'invalid' } },
+	]) {
+		assert.equal(PluginManifestSchema.safeParse({ ...manifest, nexus: { ...nexus, ...change } }).success, false);
+	}
+	const item = MarketplacePluginSchema.parse({
+		pluginId: source.pluginId,
+		version: source.version,
+		dependsOn: {},
+		optionalServices,
+		hasBackend: false,
+		source,
+		enabled: true,
+		kind: 'application',
+		issue: null,
+		runtime: null,
+	});
+	assert.deepEqual(item.optionalServices, optionalServices);
+	assert.equal(marketplaceDependencyBlocks(new Map([[item.pluginId, item]])).size, 0);
 });
 
 test('浏览器拒绝宿主不接受的清单字段，并保留合法版本的构建信息', () => {
@@ -113,6 +150,29 @@ test('应用配置状态合并同版本后端与前端就绪信息，停用和�
 });
 
 const revision = 'a'.repeat(64);
+
+test('预览的推荐和手选互斥，确认只允许提交已选 ID', () => {
+	const optionalServices = ['@test/panel'];
+	assert.ok(MarketplacePlanInstallSchema.safeParse({ ...source, recommendOptional: true }).success);
+	assert.ok(MarketplacePlanInstallSchema.safeParse({ ...source, retry: true, optionalServices }).success);
+	assert.ok(MarketplacePlanInstallSchema.safeParse({ ...source, optionalServices: [] }).success);
+	for (const change of [{ retry: true }, { optionalServices }, { optionalServices: [] }]) {
+		assert.equal(
+			MarketplacePlanInstallSchema.safeParse({ ...source, recommendOptional: true, ...change }).success,
+			false,
+		);
+	}
+	const confirmation = { target: source, revision, optionalServices };
+	assert.deepEqual(MarketplaceConfirmInstallSchema.parse(confirmation), confirmation);
+	for (const change of [
+		{ recommendOptional: true },
+		{ options: [] },
+		{ optionalServices: ['invalid name'] },
+		{ optionalServices: [...optionalServices, ...optionalServices] },
+	]) {
+		assert.equal(MarketplaceConfirmInstallSchema.safeParse({ ...confirmation, ...change }).success, false);
+	}
+});
 
 test('安装只提交目标和预览摘要', () => {
 	const confirmation = { target: source, revision };

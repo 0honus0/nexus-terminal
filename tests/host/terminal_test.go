@@ -48,8 +48,13 @@ func TestNativeWorkspaceSuspend(t *testing.T) {
 	terminal := "/terminal?sessionId=" + id
 	ws := dial(terminal)
 	type snapshotFrame struct {
-		Type, Data string
-		Generation int
+		Type, Data, AttachmentID       string
+		Generation, Offset, Cols, Rows int
+		Incomplete                     bool
+		Tail                           []struct {
+			Data       string
+			Cols, Rows int
+		}
 	}
 	var initial snapshotFrame
 	must(t, wsjson.Read(ctx, ws, &initial))
@@ -137,6 +142,46 @@ func TestNativeWorkspaceSuspend(t *testing.T) {
 	}
 	// A late release by the previous attachment must leave the new one intact.
 	c.call(t, "POST", base+"/release", ticket, 409, nil)
+	if restored.AttachmentID == "" || restored.AttachmentID == attachment || restored.Offset != len(want) {
+		t.Fatal("unexpected replay owner or byte position")
+	}
+	// Transfer the rendered screen, then change grids and append live bytes.
+	// A checkpoint never enters SSH input or the retained log.
+	screen := "\x1b[H" + want
+	must(t, wsjson.Write(ctx, resumed, map[string]any{
+		"type": "checkpoint", "attachmentId": restored.AttachmentID, "generation": restored.Generation,
+		"offset": restored.Offset, "cols": restored.Cols, "rows": restored.Rows, "data": screen,
+	}))
+	must(t, wsjson.Write(ctx, resumed, map[string]any{"type": "resize", "cols": 55, "rows": 18, "generation": restored.Generation}))
+	const delta = "新设备"
+	must(t, wsjson.Write(ctx, resumed, map[string]any{"type": "input", "generation": restored.Generation, "data": delta}))
+	var echoed []byte
+	for len(echoed) < len(delta) {
+		kind, data, err := resumed.Read(ctx)
+		must(t, err)
+		if kind != websocket.MessageBinary {
+			t.Fatal("unexpected control message while waiting for live bytes")
+		}
+		echoed = append(echoed, data...)
+	}
+	if string(echoed) != delta {
+		t.Fatal("checkpoint leaked into shell input")
+	}
+	ticket = encode(t, map[string]string{"attachmentId": restored.AttachmentID})
+	c.call(t, "POST", base+"/suspend", ticket, 200, &suspended)
+	next := dial(terminal + "&resume=1")
+	var device snapshotFrame
+	must(t, wsjson.Read(ctx, next, &device))
+	if device.Type != "snapshot" || device.AttachmentID == restored.AttachmentID || device.Data != screen ||
+		device.Incomplete || device.Offset != len(want)+len(delta) || len(device.Tail) != 2 ||
+		device.Tail[0].Data != "" || device.Tail[0].Cols != restored.Cols || device.Tail[0].Rows != restored.Rows ||
+		device.Tail[1].Data != delta || device.Tail[1].Cols != 55 || device.Tail[1].Rows != 18 {
+		t.Fatal("resumed screen and incremental grid do not match")
+	}
+	c.call(t, "GET", base+"/history/export"+query, "", 200, &raw)
+	if raw != want+delta {
+		t.Fatal("checkpoint replaced or duplicated retained history")
+	}
 	c.call(t, "DELETE", base, "", 204, nil)
 	f.expectEvent(t, "released")
 }

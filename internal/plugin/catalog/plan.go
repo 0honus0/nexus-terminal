@@ -44,6 +44,7 @@ type candidate struct {
 
 type resolver struct {
 	ctx         context.Context
+	selected    []string
 	target      Source
 	installed   map[string]Installed
 	available   map[string][]candidate
@@ -71,7 +72,11 @@ func (r Release) Selectable() bool {
 	return c.blocker == nil
 }
 
-func (all Index) Plan(ctx context.Context, target Source, installed map[string]Installed) (Plan, error) {
+func (all Index) Plan(ctx context.Context, target Source, installed map[string]Installed, selected ...string) (Plan, error) {
+	return all.resolve(ctx, target, installed, selected, nil)
+}
+
+func (all Index) resolve(ctx context.Context, target Source, installed map[string]Installed, selected []string, preview *serviceOptions) (Plan, error) {
 	out := Plan{Target: target, Steps: []Step{}, Blockers: []Issue{}}
 	if err := ctx.Err(); err != nil {
 		return out, err
@@ -118,16 +123,10 @@ func (all Index) Plan(ctx context.Context, target Source, installed map[string]I
 			return out, nil
 		}
 		p.chosen[id] = root
-		steps, issue := p.solve()
-		if ctx.Err() != nil {
-			return out, ctx.Err()
+		if err := p.selectServices(&out, selected, preview); err != nil || len(out.Blockers) > 0 {
+			return out, err
 		}
-		if issue != nil {
-			out.Blockers = append(out.Blockers, *issue)
-			return out, nil
-		}
-		planEnabled(steps, id)
-		out.Steps = steps
+		planEnabled(out.Steps, id, out.OptionalServices...)
 		if affected := Affected(out.RuntimeChanges(installed), installed); len(affected) > 0 {
 			out.Affected = affected
 		}
@@ -153,7 +152,7 @@ func (p Plan) RuntimeChanges(installed map[string]Installed) []string {
 
 // 新装目标默认启用，替换目标保留原意图。计划内已启用的消费者均递归
 // 启用各自的必需项，是否需要下载新版本不影响该判断。
-func planEnabled(steps []Step, target string) {
+func planEnabled(steps []Step, target string, selected ...string) {
 	byID := make(map[string]*Step, len(steps))
 	companions := map[string][]string{}
 	for i := range steps {
@@ -183,6 +182,9 @@ func planEnabled(steps []Step, target string) {
 		}
 	}
 	enable(target)
+	for _, id := range selected {
+		enable(id)
+	}
 	for _, step := range steps {
 		if step.Enabled {
 			enable(step.Package.Name)
@@ -248,6 +250,7 @@ type requirement struct {
 	consumer  string
 	required  string
 	companion bool
+	browser   bool
 }
 
 // Multiple candidates and backtracking branches can share one parsed range.
@@ -261,7 +264,7 @@ func (p *resolver) accepts(r requirement, c candidate) bool {
 		}
 		p.constraints[r.required] = constraint
 	}
-	return constraint.Check(c.version) && (!r.companion || slices.Contains(c.Package.Nexus.RequiredFor, r.consumer))
+	return constraint.Check(c.version) && (!r.browser || c.Package.Nexus.Entry.Frontend != "") && (!r.companion || slices.Contains(c.Package.Nexus.RequiredFor, r.consumer))
 }
 
 func (r requirement) mismatch(c candidate) *Issue {
@@ -276,14 +279,20 @@ func (p *resolver) solve() ([]Step, *Issue) {
 		return nil, &Issue{Code: "PLUGIN_DEPENDENCY_MISSING", PluginID: p.target.PluginID}
 	}
 	needs := map[string][]requirement{}
+	// Only the requested root can opt into extra packages. Optional service
+	// registrations never become permanent edges in the dependency graph.
+	root := p.target.PluginID
+	for _, dep := range p.selected {
+		needs[dep] = []requirement{{consumer: root, required: p.chosen[root].Package.Nexus.OptionalServices[dep], browser: true}}
+	}
 	for _, id := range slices.Sorted(maps.Keys(p.chosen)) {
 		n := p.chosen[id].Package.Nexus
 		for dep, required := range n.DependsOn {
-			needs[dep] = append(needs[dep], requirement{id, required, false})
+			needs[dep] = append(needs[dep], requirement{consumer: id, required: required})
 		}
 		if n.Kind == "application" {
 			for dep := range p.companions[id] {
-				needs[dep] = append(needs[dep], requirement{id, "*", true})
+				needs[dep] = append(needs[dep], requirement{consumer: id, required: "*", companion: true})
 			}
 		}
 	}
@@ -312,7 +321,7 @@ func (p *resolver) solve() ([]Step, *Issue) {
 			if !ok || chosen.Action == "reuse" || chosen.Package.Version == p.installed[dep].Version {
 				continue
 			}
-			req := requirement{id, deps[dep], false}
+			req := requirement{consumer: id, required: deps[dep]}
 			if !p.accepts(req, chosen) {
 				candidates, _ := p.options(id, nil)
 				return p.try(id, candidates, req.mismatch(chosen))

@@ -30,7 +30,9 @@
 		manage: [id: string];
 		install: [source: MarketplaceRepositorySource];
 		confirmInstall: [];
+		selectOptional: [pluginId: string, checked: boolean];
 		retry: [];
+		clearOptional: [];
 		configure: [key: string];
 		finish: [];
 	}>();
@@ -117,7 +119,9 @@
 		:preview-package="displayPackage"
 		:preview-version="selected?.package.version"
 		@confirm-install="emit('confirmInstall')"
+		@select-optional="(id, checked) => emit('selectOptional', id, checked)"
 		@retry="emit('retry')"
+		@clear-optional="emit('clearOptional')"
 		@configure="emit('configure', $event)"
 		@finish="emit('finish')"
 	>

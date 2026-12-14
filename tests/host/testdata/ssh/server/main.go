@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -51,6 +52,16 @@ func must(err error) {
 	}
 }
 
+// Report whole-directory reads independently of the HTTP page count.
+type measuredLister struct{ sftp.FileLister }
+
+func (m measuredLister) Filelist(req *sftp.Request) (sftp.ListerAt, error) {
+	if req.Method == "List" && req.Filepath == "/bulk" {
+		event("listed")
+	}
+	return m.FileLister.Filelist(req)
+}
+
 func main() {
 	if os.Getenv("NEXUS_TEST_EVENTS") == "1" {
 		password = rand.Text()
@@ -70,6 +81,13 @@ func main() {
 	}}
 	config.AddHostKey(signer)
 	files := sftp.InMemHandler()
+	if os.Getenv("NEXUS_TEST_FILE_PEER") == "1" {
+		must(files.FileCmd.Filecmd(sftp.NewRequest("Mkdir", "/bulk")))
+		for i := range 4100 {
+			must(files.FileCmd.Filecmd(sftp.NewRequest("Mkdir", fmt.Sprintf("/bulk/d%04d", 4099-i))))
+		}
+		files.FileList = measuredLister{files.FileList}
+	}
 	must(files.FileCmd.Filecmd(sftp.NewRequest("Mkdir", "/目录")))
 	request := sftp.NewRequest("Put", "/readme.txt")
 	request.Flags = 2 | 8
@@ -94,7 +112,11 @@ func main() {
 
 func serve(wire net.Conn, config *ssh.ServerConfig, files sftp.Handlers) {
 	defer wire.Close()
-	wire.SetDeadline(time.Now().Add(2 * time.Minute))
+	lifetime := 2 * time.Minute
+	if os.Getenv("NEXUS_TEST_FILE_PEER") == "1" {
+		lifetime = 65 * time.Minute
+	}
+	wire.SetDeadline(time.Now().Add(lifetime))
 	conn, channels, requests, err := ssh.NewServerConn(wire, config)
 	if err != nil {
 		return

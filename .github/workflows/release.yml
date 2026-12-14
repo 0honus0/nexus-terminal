@@ -112,6 +112,7 @@ jobs:
         with:
           context: .
           platforms: ${{ needs.prepare.outputs.platforms }}
+          build-args: RELEASE_CHANNEL=${{ needs.prepare.outputs.channel }}
           push: true
           tags: ${{ steps.tags.outputs.values }}
           labels: |

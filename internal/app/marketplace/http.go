@@ -95,6 +95,7 @@ func (s *Service) operation(w http.ResponseWriter, r *http.Request) {
 }
 
 type installPreview struct {
+	Options []catalog.ServiceOption `json:"options,omitempty"`
 	catalog.Plan
 	Revision string `json:"revision"`
 }
@@ -102,13 +103,15 @@ type installPreview struct {
 func (s *Service) plan(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		catalog.Source
-		Retry bool `json:"retry"`
+		Retry             bool     `json:"retry"`
+		OptionalServices  []string `json:"optionalServices"`
+		RecommendOptional bool     `json:"recommendOptional"`
 	}
 	if !web.Decode(w, r, &input) {
 		return
 	}
 	target := input.Source
-	if !catalog.ValidSource(target) {
+	if !catalog.ValidSource(target) || input.RecommendOptional && (input.Retry || input.OptionalServices != nil) || !validSelection(input.OptionalServices) {
 		invalid(w)
 		return
 	}
@@ -124,13 +127,24 @@ func (s *Service) plan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	plan, err := s.resolve(r.Context(), target, current.baseline())
+	index, err := s.catalogIndex(r.Context())
+	if err != nil {
+		web.Fail(w, 500, "HTTP_INTERNAL_ERROR")
+		return
+	}
+	plan, options, err := index.Preview(r.Context(), target, current.baseline(), input.OptionalServices, input.RecommendOptional)
+	translateIssues(&plan)
+	for _, option := range options {
+		if option.Issue != nil {
+			translateIssue(option.Issue)
+		}
+	}
 	if err != nil {
 		web.Fail(w, 500, "HTTP_INTERNAL_ERROR")
 		return
 	}
 	// The worker verifies the preview digest before download and again before commit.
-	web.JSON(w, installPreview{Plan: plan, Revision: revision(plan)})
+	web.JSON(w, installPreview{Plan: plan, Options: options, Revision: revision(plan)})
 }
 
 func (s *Service) submit(w http.ResponseWriter, c change, observation string) {
@@ -146,21 +160,33 @@ func (s *Service) submit(w http.ResponseWriter, c change, observation string) {
 	web.JSONStatus(w, status, op)
 }
 
+func validSelection(ids []string) bool {
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !catalog.ValidName(id) || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
+}
+
 func (s *Service) confirm(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Target      catalog.Source `json:"target"`
-		Revision    string         `json:"revision"`
-		Observation string         `json:"observationId"`
+		Target           catalog.Source `json:"target"`
+		OptionalServices []string       `json:"optionalServices"`
+		Revision         string         `json:"revision"`
+		Observation      string         `json:"observationId"`
 	}
 	if !web.Decode(w, r, &in) {
 		return
 	}
 	target := in.Target
-	if !catalog.ValidSource(target) || !hashPattern.MatchString(in.Revision) {
+	if !catalog.ValidSource(target) || !validSelection(in.OptionalServices) || !hashPattern.MatchString(in.Revision) {
 		invalid(w)
 		return
 	}
-	s.submit(w, change{Action: "install", PluginID: target.PluginID, Target: &target, Revision: in.Revision}, in.Observation)
+	s.submit(w, change{Action: "install", PluginID: target.PluginID, Target: &target, Revision: in.Revision, OptionalServices: in.OptionalServices}, in.Observation)
 }
 
 func (s *Service) setEnabled(w http.ResponseWriter, r *http.Request) {

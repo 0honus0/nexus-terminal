@@ -10,7 +10,10 @@ import (
 )
 
 func (p plugin) frontend() frontend {
-	f := frontend{ID: p.pkg.Name, Version: p.pkg.Version, DependsOn: p.dependencies(), HasBackend: p.pkg.Native()}
+	f := frontend{
+		ID: p.pkg.Name, Version: p.pkg.Version, HasBackend: p.pkg.Native(),
+		DependsOn: p.dependencies(), OptionalServices: p.pkg.Nexus.OptionalServices,
+	}
 	if p.entryURL != "" {
 		f.EntryURL = &p.entryURL
 	}

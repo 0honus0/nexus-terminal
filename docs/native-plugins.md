@@ -6,7 +6,7 @@ Nexus 在 Linux glibc 上通过 CGO 加载原生动态库。接口参考了 [CLI
 
 ## 构建和安装
 
-本体可独立运行。市场按清单规划依赖，安装工作区会同时安装文件管理器、连接、凭据、SSH 和远程工具。官方插件在同级的 [plugin 仓库](../../plugin/README.md)。每个插件用一份清单声明前端、后端和依赖。以下命令从宿主仓库根目录执行。
+本体可独立运行。市场按清单规划依赖，工作区必需连接、凭据、SSH 和远程工具。市场首次安装默认勾选可用的文件管理器，取消后可单独加装。文件管理器的启停不打断终端连接。详见[四种安装组合的测量](plugin-footprint.md)。官方插件在同级的 [plugin 仓库](../../plugin/README.md)。每个插件用一份清单声明前端、后端和依赖。以下命令从宿主仓库根目录执行。
 
 | 插件                                                      | 后端 | 功能                                 |
 | --------------------------------------------------------- | ---- | ------------------------------------ |
@@ -32,7 +32,7 @@ python3 ../plugin/scripts/check-packages.py ../plugin/dist/native/catalog.json
 python3 -m http.server 8765 --bind 127.0.0.1 --directory ../plugin/dist/native
 ```
 
-单独构建工作区的六个后端可执行 `bash ../plugin/scripts/package-native.sh http://127.0.0.1:8765 ../plugin/dist/headless`。在命令末尾加上插件目录名可以只生成指定后端包。该模式用于开发测试，登录插件安装时需要完整的前端入口。
+单独构建工作区及必需依赖的五个后端可执行 `bash ../plugin/scripts/package-native.sh http://127.0.0.1:8765 ../plugin/dist/headless`。在命令末尾加上插件目录名可以只生成指定后端包。该模式用于开发测试，登录插件安装时需要完整的前端入口。
 
 同机原生宿主在市场添加 `http://127.0.0.1:8765/catalog.json`，核对来源、依赖和权限后安装。容器内的回环地址指向容器本身，需用容器可访问的仓库地址重新打包。项目镜像提供 glibc 加载器、libc、libm、libgcc_s 和证书。原生桌面模式下，浏览器会接收该连接的凭据，请使用 HTTPS 并禁用敏感请求日志。Guacamole 模式需要额外部署 guacd。
 
@@ -46,7 +46,7 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory ../plugin/dist/native
 {
 	"schemaVersion": 1,
 	"pluginId": "@nexus-terminal/file-manager",
-	"version": "0.0.2",
+	"version": "0.1.0",
 	"methods": ["http.handle", "ws.handle", "stream.handle", "plugin.tick", "plugin.stop"]
 }
 ```
@@ -118,7 +118,7 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory ../plugin/dist/native
 
 ## 验证范围和限制
 
-- 回环 SSH 使用隔离的回显终端和内存文件系统。终端保留最近 128 KiB 输出并跟踪常见控制序列，全屏编辑器未保证逐字符还原。自定义提示符无法可靠识别时，工作区拒绝自动切换目录。
+- 回环 SSH 使用隔离的回显终端和内存文件系统。终端保存浏览器提交的 xterm 画面及最近 128 KiB 输出。有效画面可结合后续输出与窗口变化恢复。画面过期时回放现有输出，必要时提示恢复不完整。自定义提示符无法可靠识别时，工作区拒绝自动切换目录。
 - 跨连接可选 SFTP 中转、SCP（OpenSSH `-O`）、rsync 或自动选择。直传需要源机已有访问目标的独立公钥授权，并核对目标会话的主机公钥。目标密码、私钥和 SSH agent 不转交源机。只有预检确认未派发且已清理时才允许回退。执行失败或结果未知时先核对两端文件。
 - ZIP、加密 ZIP、tar.gz、tar.bz2 由 SSH 服务器上的工具处理，缺少依赖时需手动安装。远端归档没有固定的整包容量或项数上限。解压检查路径、重名、覆盖和文件类型，仅接受普通文件和目录。取消时已发布的文件可能保留。工具要求与暂存空间见[远程工具](../../plugin/plugins/remote-tools/README.md)。插件市场安装包另有独立的[下载与解包规则](plugin-architecture.md)。
 - OIDC 使用回环 HTTPS 身份服务，通行密钥使用本地签名和注册流程测试。桌面测试覆盖 noVNC 画面、Guacamole 与 IronRDP 证书和 TLS 握手。真实 Windows 登录、外部 guacd、实体认证器和 arm64 运行仍需对应环境验证。

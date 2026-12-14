@@ -26,6 +26,7 @@
 		type Component,
 	} from 'vue';
 	import gt from 'semver/functions/gt.js';
+	import satisfies from 'semver/functions/satisfies.js';
 	import { useI18n } from 'vue-i18n';
 	import type { LogApi } from '../../platform/log/log-api.js';
 	import type { z } from 'zod';
@@ -43,6 +44,7 @@
 		MarketplaceOperation,
 		MarketplacePlugin,
 	} from './marketplace-types.js';
+	import type { PluginManifest } from '../../plugin/runtime/plugin-manifest-types.js';
 	import type { PluginReadiness, PluginRuntimeInfo } from '../../plugin/runtime/plugin-state-types.js';
 	import { resolvePluginIcon, resolvePluginIconAppearance } from '../../plugin/runtime/plugin-browser-api.js';
 	import type { MarketplaceInstallPlan, MarketplaceRepositorySource } from './marketplace-install-types.js';
@@ -141,9 +143,32 @@
 	let pluginTrigger: HTMLButtonElement | undefined;
 	const plan = shallowRef<MarketplaceInstallPlan>();
 	const installTarget = shallowRef<MarketplacePlanInstall>();
-	const previewUpgrade = ref(false);
+	const manualConfirmation = ref(false);
+	const targetPackage = computed(() => {
+		const target = installTarget.value;
+		if (!target) return;
+		return catalogById.value
+			.get(target.pluginId)
+			?.versions.find(
+				({ package: item, repositoryId }) =>
+					item.version === target.version && repositoryId === target.repositoryId,
+			)?.package;
+	});
+	const optionalPackages = computed(() => {
+		const packages = new Map<string, PluginManifest>();
+		for (const { pluginId } of plan.value?.options ?? []) {
+			const versions = catalogById.value.get(pluginId)?.versions;
+			const range = targetPackage.value?.nexus.optionalServices?.[pluginId];
+			const pack =
+				plan.value?.steps.find((step) => step.package.name === pluginId)?.package ??
+				versions?.find((entry) => range && satisfies(entry.package.version, range))?.package ??
+				versions?.[0]?.package;
+			if (pack) packages.set(pluginId, pack);
+		}
+		return packages;
+	});
 	const nativeSteps = computed(() => plan.value?.steps.filter((step) => !!step.package.nexus.entry.backend) ?? []);
-	const requireInstallConfirmation = computed(() => previewUpgrade.value || nativeSteps.value.length > 0);
+	const requireInstallConfirmation = computed(() => manualConfirmation.value || nativeSteps.value.length > 0);
 	const installOperation = shallowRef<MarketplaceOperation>();
 	const installSubmissionFailed = ref(false);
 	const planning = ref(false);
@@ -292,12 +317,9 @@
 		if (!target) return;
 		return {
 			target,
-			targetPackage: catalogById.value
-				.get(target.pluginId)
-				?.versions.find(
-					({ package: item, repositoryId }) =>
-						item.version === target.version && repositoryId === target.repositoryId,
-				)?.package,
+			targetPackage: targetPackage.value,
+			optionalPackages: optionalPackages.value,
+			selectedOptionalServices: target.optionalServices,
 			plan: plan.value,
 			operation: installOperation.value,
 			submissionFailed: installSubmissionFailed.value,
@@ -616,29 +638,81 @@
 
 	async function startInstallation(
 		source: MarketplacePlanInstall,
-		{ requireConfirmation = false, trigger }: { requireConfirmation?: boolean; trigger?: HTMLButtonElement } = {},
+		{
+			requireConfirmation = false,
+			trigger,
+			retry = false,
+		}: { requireConfirmation?: boolean; trigger?: HTMLButtonElement; retry?: boolean } = {},
 	): Promise<void> {
 		if (planning.value || activeIds.value.has(source.pluginId)) return;
 		if (!pluginDialogOpen.value) pluginTrigger = trigger;
 		resetInstallation();
+		selectedId.value = source.pluginId;
+		installTarget.value = source;
+		manualConfirmation.value = requireConfirmation;
+		managedOpen.value = false;
+		pluginDialogOpen.value = true;
+		const recommend =
+			!retry &&
+			!source.retry &&
+			!requireConfirmation &&
+			!installedById.value.has(source.pluginId) &&
+			Object.keys(targetPackage.value?.nexus.optionalServices ?? {}).length > 0;
+		await readInstallationPlan(recommend ? { ...source, recommendOptional: true } : source);
+	}
+
+	function selectOptional(pluginId: string, checked: boolean): void {
+		const target = installTarget.value;
+		const option = plan.value?.options?.find((item) => item.pluginId === pluginId);
+		if (
+			!target ||
+			!option ||
+			option.issue ||
+			!pluginDialogOpen.value ||
+			installOperation.value ||
+			installSubmissionFailed.value ||
+			activeIds.value.has(target.pluginId)
+		)
+			return;
+		const selected = new Set(target.optionalServices);
+		if (selected.has(pluginId) === checked) return;
+		if (checked) selected.add(pluginId);
+		else selected.delete(pluginId);
+		installTarget.value = { ...target, optionalServices: [...selected] };
+		void readInstallationPlan(installTarget.value);
+	}
+
+	async function readInstallationPlan(source: MarketplacePlanInstall): Promise<void> {
+		planRequest?.abort();
 		const request = new AbortController();
 		planRequest = request;
 		const signal = AbortSignal.any([request.signal, scope.signal]);
-		selectedId.value = source.pluginId;
-		installTarget.value = source;
-		previewUpgrade.value = requireConfirmation;
-		managedOpen.value = false;
-		pluginDialogOpen.value = true;
 		planning.value = true;
 		let result: MarketplaceInstallPlan;
 		try {
 			result = await api.previewInstall(source, signal);
+			if (signal.aborted) return;
+			if (
+				result.target.pluginId !== source.pluginId ||
+				result.target.repositoryId !== source.repositoryId ||
+				result.target.version !== source.version
+			)
+				throw new CodedError('MARKETPLACE_INSTALL_PLAN_CHANGED');
 			// 首次安装与重试都以本次预览为准，避免旧窗口将另一窗口已更新的插件降级。
 			const previous = result.steps.find((step) => step.package.name === source.pluginId)?.previous;
 			if (previous && !gt(source.version, previous.version))
 				throw new CodedError('MARKETPLACE_INSTALL_PLAN_CHANGED');
-			if (!result.steps.length && !result.blockers.length)
-				throw new CodedError('MARKETPLACE_INSTALL_PLAN_FAILED');
+			if (!result.blockers.length) {
+				const selected = new Set(result.optionalServices);
+				if (
+					!result.steps.length ||
+					(source.optionalServices &&
+						(selected.size !== source.optionalServices.length ||
+							source.optionalServices.some((id) => !selected.has(id)))) ||
+					(selected.size && !result.options?.length)
+				)
+					throw new CodedError('MARKETPLACE_INSTALL_PLAN_FAILED');
+			}
 		} catch (error) {
 			if (!signal.aborted && error instanceof CodedError && error.code === 'MARKETPLACE_INSTALL_PLAN_CHANGED') {
 				reportFailure(error);
@@ -647,13 +721,14 @@
 				void readManagement();
 				return;
 			}
-			if (!signal.aborted)
-				log.report({
-					source: 'marketplace',
-					code: 'MARKETPLACE_INSTALL_PLAN_FAILED',
-					level: 'error',
-					userVisible: true,
-				});
+			if (signal.aborted) return;
+			plan.value = undefined;
+			log.report({
+				source: 'marketplace',
+				code: 'MARKETPLACE_INSTALL_PLAN_FAILED',
+				level: 'error',
+				userVisible: true,
+			});
 			return;
 		} finally {
 			if (planRequest === request) {
@@ -662,18 +737,26 @@
 			}
 		}
 		if (signal.aborted || minimized || !pluginDialogOpen.value) return;
+		// 用户看过选择页后，即便重新预览时所有可选项已消失，也必须显式确认。
+		if (result.options?.length) {
+			manualConfirmation.value = true;
+			installTarget.value = { ...installTarget.value!, optionalServices: result.optionalServices ?? [] };
+		}
 		plan.value = result;
 		if (!requireInstallConfirmation.value && result.steps.length && !result.blockers.length)
 			await submit({ action: 'install', plan: result });
 	}
 
-	function retryInstallation(): void {
+	function retryInstallation(clearOptional = false): void {
 		const target = installTarget.value;
 		if (!target) return;
 		// 下载或注册失败已有持久化记录，重试前也须防止另一窗口已完成升级。
 		const phase = installOperation.value?.step?.phase;
 		const source = phase === 'download' || phase === 'register' ? { ...target, retry: true } : target;
-		void startInstallation(source, { requireConfirmation: previewUpgrade.value });
+		void startInstallation(clearOptional ? { ...source, optionalServices: [] } : source, {
+			requireConfirmation: manualConfirmation.value,
+			retry: true,
+		});
 	}
 
 	function confirmInstall(): void {
@@ -681,6 +764,8 @@
 		if (
 			!pluginDialogOpen.value ||
 			!requireInstallConfirmation.value ||
+			planning.value ||
+			installSubmissionFailed.value ||
 			!candidate?.steps.length ||
 			candidate.blockers.length ||
 			installOperation.value ||
@@ -717,7 +802,7 @@
 		installOperation.value = undefined;
 		installSubmissionFailed.value = false;
 		installTarget.value = undefined;
-		previewUpgrade.value = false;
+		manualConfirmation.value = false;
 		plan.value = undefined;
 	}
 
@@ -1280,7 +1365,9 @@
 			@manage="manage"
 			@install="startInstallation"
 			@confirm-install="confirmInstall"
-			@retry="retryInstallation"
+			@select-optional="selectOptional"
+			@retry="retryInstallation()"
+			@clear-optional="retryInstallation(true)"
 			@configure="openConfiguration"
 			@finish="finishInstallation"
 		/>

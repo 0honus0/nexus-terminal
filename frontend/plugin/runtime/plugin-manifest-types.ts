@@ -44,6 +44,16 @@ export const PluginIconSchema = z
 	.max(64)
 	.regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u);
 
+const PluginProvidersSchema = z.record(PluginPackageNameSchema, VersionRangeSchema);
+
+export function validOptionalServices(
+	id: string,
+	dependsOn: Readonly<Record<string, string>> = {},
+	optionalServices: Readonly<Record<string, string>> = {},
+): boolean {
+	return Object.keys(optionalServices).every((provider) => provider !== id && !Object.hasOwn(dependsOn, provider));
+}
+
 const PlatformListSchema = z.union([z.string(), z.array(z.string())]);
 
 /** 目录、安装和加载使用同一份清单校验。运行环境及入口文件由消费者另外检查。 */
@@ -66,7 +76,8 @@ export const PluginManifestSchema = z
 			kind: PluginKindSchema,
 			icon: PluginIconSchema.optional(),
 			entry: PluginEntrySchema,
-			dependsOn: z.record(PluginPackageNameSchema, VersionRangeSchema).optional(),
+			dependsOn: PluginProvidersSchema.optional(),
+			optionalServices: PluginProvidersSchema.optional(),
 			requiredFor: z.array(z.string().min(1)).optional(),
 			mandatory: z.boolean().optional(),
 			i18n: z
@@ -82,6 +93,12 @@ export const PluginManifestSchema = z
 	.refine(({ name, nexus }) => !Object.hasOwn(nexus.dependsOn ?? {}, name), {
 		path: ['nexus', 'dependsOn'],
 		message: 'PLUGIN_SELF_DEPENDENCY',
-	});
+	})
+	.refine(
+		({ name, nexus }) =>
+			(!Object.keys(nexus.optionalServices ?? {}).length || nexus.entry.frontend !== undefined) &&
+			validOptionalServices(name, nexus.dependsOn, nexus.optionalServices),
+		{ path: ['nexus', 'optionalServices'], message: 'PLUGIN_OPTIONAL_SERVICES_INVALID' },
+	);
 
 export type PluginManifest = z.infer<typeof PluginManifestSchema>;

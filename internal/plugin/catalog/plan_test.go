@@ -286,3 +286,33 @@ func TestPlanRejectsInconsistentIndexAndCancellation(t *testing.T) {
 		t.Fatal(plan, err)
 	}
 }
+
+func TestOptionalBrowserServices(t *testing.T) {
+	consumer := example("viewer", "1.0.0", nil)
+	consumer.Package.Nexus.OptionalServices = map[string]string{"extra": "~1.0.0"}
+	for _, available := range []string{"", "1.0.1", "2.0.0"} {
+		items := []Plugin{{"viewer", []Release{consumer}}}
+		if available != "" {
+			items = append(items, Plugin{"extra", []Release{example("extra", available, nil)}})
+		}
+		index := &Index{}
+		repo := insertCatalog(t, index, items)
+		plan, err := index.Plan(t.Context(), Source{"repository", repo, "viewer", "1.0.0"}, nil)
+		if err != nil || len(plan.Steps) != 1 || plan.Steps[0].Package.Name != "viewer" || len(plan.Blockers) != 0 {
+			t.Fatalf("optional service %q changed installation: %+v, %v", available, plan, err)
+		}
+	}
+	for name, mutate := range map[string]func(*Nexus){
+		"required twice": func(n *Nexus) { n.DependsOn = map[string]string{"extra": "*"} },
+		"self":           func(n *Nexus) { n.OptionalServices = map[string]string{"viewer": "*"} },
+		"invalid name":   func(n *Nexus) { n.OptionalServices = map[string]string{"invalid name": "*"} },
+		"invalid range":  func(n *Nexus) { n.OptionalServices = map[string]string{"extra": "invalid"} },
+		"backend only":   func(n *Nexus) { n.Entry = Entry{Backend: "native/backend.so"} },
+	} {
+		pkg := consumer.Package
+		mutate(&pkg.Nexus)
+		if pkg.Validate() == nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+}

@@ -77,6 +77,7 @@ export interface PluginContextApi extends PluginServiceScopeApi {
 	/** 激活期间声明贡献。入口执行成功后由宿主发布，停用时自动撤销。 */
 	contribute(contributions: PluginContributions): void;
 
+	/** 选取 dependsOn 或 optionalServices 声明的服务。整组可用时绑定，任一撤销时释放该作用域。 */
 	use<const Selection extends Readonly<Record<string, DeclaredServiceReference<PluginServicesApi>>>>(
 		services: Selection,
 		setup: (

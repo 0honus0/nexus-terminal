@@ -57,15 +57,20 @@ func encode(t *testing.T, v any) string {
 }
 
 type hostProcess struct {
-	origin string
-	cmd    *exec.Cmd
+	origin   string
+	cmd      *exec.Cmd
+	lifetime time.Duration
 }
 
 func (h *hostProcess) start(t *testing.T, dir string) {
 	t.Helper()
 	exe, err := os.Executable()
 	must(t, err)
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	lifetime := h.lifetime
+	if lifetime == 0 {
+		lifetime = time.Minute
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), lifetime)
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, exe)
 	cmd.Dir = dir

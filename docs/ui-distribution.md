@@ -60,7 +60,7 @@
 	"name": "@example/shared-ui",
 	"version": "1.1.0",
 	"type": "module",
-	"peerDependencies": { "nexus-terminal": ">=0.0.2" },
+	"peerDependencies": { "nexus-terminal": "~0.1.0" },
 	"nexus": { "kind": "extension", "entry": { "frontend": "dist/index.js" } }
 }
 ```

@@ -15,6 +15,7 @@ export const MarketplaceFrontendSchema = z.strictObject({
 	pluginId: PluginPackageNameSchema,
 	version: PluginManifestSchema.shape.version,
 	dependsOn: PluginManifestSchema.shape.nexus.shape.dependsOn.unwrap(),
+	optionalServices: PluginManifestSchema.shape.nexus.shape.optionalServices,
 	entryURL: z.string().startsWith('/').nullable(),
 	hasBackend: z.boolean(),
 });
@@ -70,6 +71,7 @@ export const MarketplacePluginSchema = z.strictObject({
 	kind: PluginKindSchema.nullable(),
 	hasBackend: z.boolean().nullable(),
 	dependsOn: PluginManifestSchema.shape.nexus.shape.dependsOn.unwrap(),
+	optionalServices: PluginManifestSchema.shape.nexus.shape.optionalServices,
 	icon: PluginIconSchema.optional(),
 	displayName: PluginDisplayNameSchema.optional(),
 	localizedNames: z.record(z.string(), PluginDisplayNameSchema).optional(),
@@ -106,10 +108,15 @@ const MarketplaceSetEnabledChangeSchema = MarketplaceSetEnabledInputSchema.exten
 	action: z.literal('set-enabled'),
 }).refine(validMarketplaceEnabledImpact, { path: ['impactRevision'] });
 
+export const MarketplaceOptionalServicesSchema = z
+	.array(PluginPackageNameSchema)
+	.refine((ids) => new Set(ids).size === ids.length);
+
 const MarketplaceInstallChangeSchema = z.strictObject({
 	action: z.literal('install'),
 	pluginId: PluginPackageNameSchema,
 	target: MarketplaceRepositorySourceSchema,
+	optionalServices: MarketplaceOptionalServicesSchema.optional(),
 	revision: z.hash('sha256'),
 });
 

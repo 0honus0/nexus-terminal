@@ -41,6 +41,7 @@ jobs:
       - run: go vet ./...
       - run: CGO_ENABLED=0 go test ./...
       - run: go test -race ./...
+      - run: go test -tags nexus_release ./internal/app/marketplace
       - run: cd sdk/go && go vet ./... && go test -race ./...
       - run: cd tests/host/testdata/ssh && go vet ./... && go build ./...
       - run: cargo test --manifest-path sdk/rust/Cargo.toml
@@ -87,6 +88,8 @@ jobs:
           retention-days: 7
 
   container:
+    env:
+      RELEASE_CHANNEL: ${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-dev') && 'latest' || 'dev' }}
     strategy:
       fail-fast: false
       matrix:
@@ -112,6 +115,7 @@ jobs:
           context: .
           load: true
           tags: nexus-terminal:ci
+          build-args: RELEASE_CHANNEL=${{ env.RELEASE_CHANNEL }}
           cache-from: type=gha,scope=nexus-terminal-${{ runner.arch }}
           cache-to: type=gha,scope=nexus-terminal-${{ runner.arch }},mode=max
       - run: bash scripts/docker/smoke.sh nexus-terminal:ci

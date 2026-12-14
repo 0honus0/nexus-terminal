@@ -79,33 +79,40 @@ class TestRepository {
 	#url = '';
 	#id?: string;
 
-	async open(directory: string): Promise<void> {
+	async open(
+		directory: string,
+		plugins = [{ id: pluginId, versions: ['1.0.0', '2.0.0'], build: buildPlugin }],
+	): Promise<void> {
 		this.#server.listen(0, '127.0.0.1');
 		await once(this.#server, 'listening');
 		this.#url = 'http://127.0.0.1:' + (this.#server.address() as AddressInfo).port;
-		const versions = [];
-		for (const version of ['1.0.0', '2.0.0']) {
-			const root = join(directory, version);
-			await buildPlugin(root, version);
-			const file = join(root, 'plugin.tgz');
-			await createArchive({ cwd: root, file, gzip: true, prefix: 'package/' }, ['package.json', 'dist']);
-			const archive = await readFile(file);
-			const path = '/' + version + '.tgz';
-			this.#packages.set(path, archive);
-			versions.push({
-				package: JSON.parse(await readFile(join(root, 'package.json'), 'utf8')),
-				distributions: [
-					{
-						tarball: this.#url + path,
-						integrity: 'sha512-' + createHash('sha512').update(archive).digest('base64'),
-					},
-				],
-			});
+		const catalog = [];
+		for (const plugin of plugins) {
+			const versions = [];
+			for (const version of plugin.versions) {
+				const root = join(directory, plugin.id, version);
+				await plugin.build(root, version);
+				const file = join(root, 'plugin.tgz');
+				await createArchive({ cwd: root, file, gzip: true, prefix: 'package/' }, ['package.json', 'dist']);
+				const archive = await readFile(file);
+				const path = '/' + encodeURIComponent(plugin.id) + '-' + version + '.tgz';
+				this.#packages.set(path, archive);
+				versions.push({
+					package: JSON.parse(await readFile(join(root, 'package.json'), 'utf8')),
+					distributions: [
+						{
+							tarball: this.#url + path,
+							integrity: 'sha512-' + createHash('sha512').update(archive).digest('base64'),
+						},
+					],
+				});
+			}
+			catalog.push({ id: plugin.id, versions });
 		}
-		this.#packages.set('/catalog.json', Buffer.from(JSON.stringify([{ id: pluginId, versions }])));
+		this.#packages.set('/catalog.json', Buffer.from(JSON.stringify(catalog)));
 	}
 
-	async install(request: APIRequestContext, origin: string, version: string): Promise<void> {
+	async register(request: APIRequestContext, origin: string): Promise<void> {
 		if (!this.#id) {
 			const source = await request.post(
 				origin + '/api/plugins/' + encodeURIComponent(MarketplacePluginId) + '/repositories',
@@ -115,6 +122,10 @@ class TestRepository {
 			);
 			this.#id = MarketplaceRepositorySchema.parse(await source.json()).id;
 		}
+	}
+
+	async install(request: APIRequestContext, origin: string, version: string): Promise<void> {
+		await this.register(request, origin);
 		const response = await request.post(origin + marketplace + '/install-plan', {
 			data: { kind: 'repository', repositoryId: this.#id, pluginId, version },
 		});
@@ -869,6 +880,152 @@ test('插件市场加载真实仓库，刷新失败保留目录，编辑和移�
 		await resources.disposeAsync();
 	}
 });
+
+function browserPackage(id: string, displayName: string, optionalServices?: Record<string, string>) {
+	return {
+		id,
+		versions: ['1.0.0'],
+
+		async build(root: string, version: string) {
+			await mkdir(join(root, 'dist'), { recursive: true });
+			await writeFile(
+				join(root, 'package.json'),
+				JSON.stringify({
+					name: id,
+					version,
+					displayName,
+					description: optionalServices ? undefined : 'Adds export actions to Fixture View.',
+					type: 'module',
+					peerDependencies: { 'nexus-terminal': '^' + hostVersion },
+					nexus: {
+						kind: optionalServices ? 'application' : 'extension',
+						entry: { frontend: 'dist/index.mjs' },
+						optionalServices,
+					},
+				}),
+			);
+			await writeFile(
+				join(root, 'dist/index.mjs'),
+				"export function activate(context) { context.self.readiness.set({state:'ready'}); }",
+			);
+		},
+	};
+}
+
+for (const single of [false, true]) {
+	test(`市场首次安装可选功能：${single ? '窄屏取消勾选，预览失败重试仍只装主插件' : '桌面默认勾选，一次合装可用插件'}`, async ({
+		page,
+	}) => {
+		await using resources = new AsyncDisposableStack();
+		const directory = await mkdtemp(join(tmpdir(), 'nexus-marketplace-optional-'));
+		resources.defer(() => rm(directory, { recursive: true, force: true }));
+		const repository = new TestRepository();
+		resources.defer(() => repository.close());
+		const id = '@test/view';
+		const provider = '@test/feature';
+		const missing = '@test/unavailable-feature';
+		await repository.open(directory, [
+			browserPackage(id, 'Fixture View', { [provider]: '^1.0.0', [missing]: '^1.0.0' }),
+			browserPackage(provider, 'Fixture Feature'),
+		]);
+		const app = new GoHost(join(directory, 'data'));
+		resources.defer(() => app.close());
+		const frontend = await serveFrontend(app);
+		resources.defer(() => frontend.close());
+		resources.defer(() => page.close());
+		const origin = frontendOrigin(frontend);
+		const setup = await page.request.post(origin + '/api/auth/initialize', {
+			data: { username: 'owner', password: 'test-password' },
+		});
+		expect(setup.status()).toBe(201);
+		await repository.register(page.request, origin);
+
+		const submissions: unknown[] = [];
+		page.on('request', (request) => {
+			if (request.url().endsWith(marketplace + '/install')) submissions.push(request.postDataJSON());
+		});
+		await page.setViewportSize({ width: single ? 320 : 1280, height: 740 });
+		await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+		await page.goto(origin);
+		await page.getByRole('button', { name: 'Plugin Marketplace', exact: true }).click();
+		await page.getByRole('button', { name: 'View Fixture View', exact: true }).click();
+		const previewURL = '**' + marketplace + '/install-plan';
+		const recommended = page.waitForResponse(previewURL);
+		const details = page.getByRole('dialog', { name: 'Plugin details' });
+		await details.getByRole('button', { name: 'Install', exact: true }).click();
+		const initial = await recommended;
+		expect(initial.request().postDataJSON()).toMatchObject({ pluginId: id, recommendOptional: true });
+		let plan = MarketplaceInstallPlanSchema.parse(await initial.json());
+		expect(plan.blockers).toEqual([]);
+		expect(plan.steps.map((step) => step.package.name).sort()).toEqual([provider, id]);
+
+		const dialog = page.getByRole('dialog', { name: 'Plugin installation' });
+		const feature = dialog.getByRole('checkbox', { name: 'Fixture Feature', exact: true });
+		const unavailable = dialog.getByRole('checkbox', { name: missing, exact: true });
+		const confirm = dialog.getByRole('button', { name: 'Confirm install', exact: true });
+		await expect(dialog.getByRole('heading', { name: 'Optional features', exact: true })).toBeVisible();
+		await expect(feature).toBeChecked();
+		await expect(feature).toHaveAccessibleDescription('Adds export actions to Fixture View.');
+		await expect(unavailable).toHaveAccessibleDescription('No matching plugin in your repositories');
+		await expect(unavailable).toBeDisabled();
+		await expect(unavailable).not.toBeChecked();
+		await expect(confirm).toBeEnabled();
+		for (const colorScheme of ['light', 'dark'] as const) {
+			await page.emulateMedia({ colorScheme });
+			await expect(dialog).toHaveCSS('color-scheme', colorScheme);
+			await expect(confirm).toBeInViewport({ ratio: 1 });
+			expect(await confirm.evaluate((button) => button.scrollWidth <= button.clientWidth)).toBe(true);
+			for (const checkbox of [feature, unavailable]) {
+				await checkbox.scrollIntoViewIfNeeded();
+				await expect(checkbox).toBeInViewport({ ratio: 1 });
+				expect(
+					await checkbox.evaluate((input: HTMLInputElement) => {
+						const label = input.labels?.[0];
+						if (!label) return false;
+						const { left, right } = label.getBoundingClientRect();
+						return left >= 0 && right <= window.innerWidth && label.scrollWidth <= label.clientWidth;
+					}),
+				).toBe(true);
+			}
+		}
+
+		if (single) {
+			// 只让改选后的首次预览失败，重试须保留显式空选择，并使用新计划确认。
+			await page.route(previewURL, (route) => route.fulfill({ status: 503 }), { times: 1 });
+			// 失败视图会卸载复选框，在请求和重试后的新视图中核验改选结果。
+			const changed = page.waitForRequest(previewURL);
+			await feature.click();
+			expect((await changed).postDataJSON()).toMatchObject({ optionalServices: [] });
+			const retry = dialog.getByRole('button', { name: 'Retry installation', exact: true });
+			await expect(retry).toBeEnabled();
+			const reloaded = page.waitForResponse(previewURL);
+			await retry.click();
+			const response = await reloaded;
+			expect(response.request().postDataJSON()).toMatchObject({ optionalServices: [] });
+			const updated = MarketplaceInstallPlanSchema.parse(await response.json());
+			expect(updated.revision).not.toBe(plan.revision);
+			expect(updated.steps.map((step) => step.package.name)).toEqual([id]);
+			plan = updated;
+			await expect(feature).not.toBeChecked();
+			await expect(confirm).toBeEnabled();
+		}
+
+		expect(submissions).toHaveLength(0);
+		await confirm.click();
+		await dialog.getByRole('button', { name: 'Done', exact: true }).click({ timeout: 15000 });
+		expect(submissions).toEqual([
+			{
+				target: plan.target,
+				revision: plan.revision,
+				observationId: expect.any(String),
+				...(single ? {} : { optionalServices: [provider] }),
+			},
+		]);
+		const installed = await page.request.get(origin + marketplace + '/plugins');
+		const { items } = MarketplacePluginListSchema.parse(await installed.json());
+		expect(items.map((plugin) => plugin.pluginId).sort()).toEqual(single ? [id] : [provider, id]);
+	});
+}
 
 test('插件市场安装、并发升级、停用、启用和卸载浏览器插件及依赖', async ({ page }) => {
 	test.setTimeout(90000);

@@ -275,6 +275,7 @@ export class MarketplaceDesktopApi {
 			case 'install':
 				return request('/manager/install', MarketplaceOperationSchema, this.#signal, 'POST', {
 					target: command.plan.target,
+					optionalServices: command.plan.optionalServices,
 					revision: command.plan.revision,
 					observationId,
 				});

@@ -32,7 +32,7 @@ func backupAcrossHosts(t *testing.T, disabled bool) {
 	const topic = "backup.status"
 	const workspace = "@nexus-terminal/workspace"
 	var source localConnection
-	source.start(t, workspace)
+	source.start(t, workspace, fileManagerID)
 	favorite := fileFavorites(t, &source.owner, "POST", "", `{"name":"source","path":"/source"}`, 1)
 	source.owner.call(t, "PATCH", workspacePath+"/appearance/settings", `{"version":0,"value":{"preset":"preset:matrix"}}`, 200, nil)
 	source.owner.call(t, "PATCH", settingsPath, `{"theme":"dark"}`, 200, nil)
@@ -72,6 +72,7 @@ func backupAcrossHosts(t *testing.T, disabled bool) {
 	var repo catalog.Repository
 	target.call(t, "POST", marketBase+"/repositories", encode(t, map[string]string{"url": packageRepository(t)}), 201, &repo)
 	installPackage(t, &target, repo.ID, workspace)
+	installPackage(t, &target, repo.ID, fileManagerID)
 	target.call(t, "POST", credentialsPath, `{"credential":{"type":"password","name":"target","username":"fixture","password":"replace-me"}}`, 201, nil)
 	key, err := os.ReadFile(filepath.Join(dir, "backend.key"))
 	must(t, err)

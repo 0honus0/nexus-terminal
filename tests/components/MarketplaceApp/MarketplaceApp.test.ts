@@ -105,6 +105,184 @@ it.each(['discover', 'closed', 'response-lost'] as const)('仓库提交完成时
 	}
 });
 
+it('新装推荐可选功能，连续改选、预览失败和重试后只确认最后一份计划', async () => {
+	const { wrapper, api, refresh, report } = render();
+	const target = {
+		kind: 'repository',
+		repositoryId: repository.id,
+		pluginId: '@test/plugin',
+		version: '1.0.0',
+	} as const;
+	const pluginId = '@test/panel';
+	const pack = {
+		name: target.pluginId,
+		version: target.version,
+		type: 'module',
+		peerDependencies: { 'nexus-terminal': '>=0.0.2' },
+		nexus: { kind: 'application', entry: { frontend: 'index.js' }, optionalServices: { [pluginId]: '^1' } },
+	};
+	const panel = {
+		...pack,
+		name: pluginId,
+		description: 'Edit files',
+		nexus: { kind: 'extension', entry: { frontend: 'panel.js' } },
+	};
+	const catalog = [pack, panel].map((item) => ({
+		id: item.name,
+		versions: [{ package: item, repositoryId: repository.id, distributions: [] }],
+	}));
+	const plan = MarketplaceInstallPlanSchema.parse({
+		target,
+		revision: 'a'.repeat(64),
+		options: [{ pluginId }],
+		optionalServices: [pluginId],
+		blockers: [],
+		steps: [panel, pack].map((item) => ({
+			package: item,
+			source: { ...target, pluginId: item.name },
+			action: 'install',
+			enabled: true,
+		})),
+	});
+	const withoutPanel = { ...plan, steps: plan.steps.slice(1), revision: 'b'.repeat(64), optionalServices: undefined };
+	const stale = Promise.withResolvers<typeof plan>();
+	const latest = Promise.withResolvers<typeof plan>();
+	const preview = vi
+		.spyOn(api, 'previewInstall')
+		.mockResolvedValueOnce(plan)
+		.mockReturnValueOnce(stale.promise)
+		.mockReturnValueOnce(latest.promise)
+		.mockRejectedValueOnce(new TypeError('offline'))
+		.mockResolvedValueOnce(withoutPanel)
+		.mockResolvedValueOnce({ ...plan, revision: 'c'.repeat(64) });
+	const submissions: unknown[] = [];
+	const submit = vi.spyOn(api, 'submit');
+	try {
+		refresh.mockRestore();
+		vi.stubGlobal(
+			'fetch',
+			vi.fn<typeof fetch>(async (path, options) => {
+				if (String(path).endsWith('/install')) {
+					const body = JSON.parse(String(options?.body));
+					submissions.push(body);
+					return Response.json({
+						id: '00000000-0000-4000-8000-000000000002',
+						observationId: body.observationId,
+						change: {
+							action: 'install',
+							pluginId: target.pluginId,
+							target,
+							revision: body.revision,
+							optionalServices: body.optionalServices,
+						},
+						state: 'queued',
+						createdAt: '2026-12-14T00:00:00Z',
+						committed: false,
+					});
+				}
+				return Response.json({ items: String(path).endsWith('/repositories') ? [repository] : catalog });
+			}),
+		);
+		await api.refreshCatalog(false, new AbortController().signal);
+		const dialog = wrapper.getComponent(MarketplacePluginDialog);
+		dialog.vm.$emit('install', target);
+		await flushPromises();
+		expect(preview.mock.calls[0][0]).toEqual({ ...target, recommendOptional: true });
+		expect(dialog.props('installation')?.requireConfirmation).toBe(true);
+		expect(dialog.props('installation')?.selectedOptionalServices).toEqual([pluginId]);
+		dialog.vm.$emit('selectOptional', pluginId, false);
+		dialog.vm.$emit('selectOptional', pluginId, true);
+		dialog.vm.$emit('confirmInstall');
+		expect(preview.mock.calls[1][0]).toEqual({ ...target, optionalServices: [] });
+		expect(preview.mock.calls[1][1].aborted).toBe(true);
+		expect(preview.mock.calls[2][0]).toEqual({ ...target, optionalServices: [pluginId] });
+		latest.resolve(plan);
+		await flushPromises();
+		stale.resolve(withoutPanel);
+		await flushPromises();
+		expect(dialog.props('installation')?.plan?.revision).toBe(plan.revision);
+		dialog.vm.$emit('selectOptional', pluginId, false);
+		await flushPromises();
+		dialog.vm.$emit('confirmInstall');
+		expect(dialog.props('installation')?.plan).toBeUndefined();
+		expect(report).toHaveBeenCalledWith(expect.objectContaining({ code: 'MARKETPLACE_INSTALL_PLAN_FAILED' }));
+		dialog.vm.$emit('retry');
+		await flushPromises();
+		expect(preview.mock.calls[4][0]).toEqual({ ...target, optionalServices: [] });
+		expect(dialog.props('installation')?.optionalPackages?.get(pluginId)?.description).toBe(panel.description);
+		expect(submit).not.toHaveBeenCalled();
+		dialog.vm.$emit('selectOptional', pluginId, true);
+		await flushPromises();
+		dialog.vm.$emit('confirmInstall');
+		dialog.vm.$emit('confirmInstall');
+		await flushPromises();
+		expect(submit).toHaveBeenCalledOnce();
+		expect(submissions).toEqual([
+			{ target, revision: 'c'.repeat(64), optionalServices: [pluginId], observationId: expect.any(String) },
+		]);
+		expect(dialog.props('installation')?.operation?.state).toBe('queued');
+	} finally {
+		wrapper.unmount();
+		vi.unstubAllGlobals();
+	}
+});
+
+it('清空失效的可选项后预览不再接受推荐，全部选项消失仍须用户确认', async () => {
+	const { wrapper, api } = render();
+	const target = {
+		kind: 'repository',
+		repositoryId: repository.id,
+		pluginId: '@test/viewer',
+		version: '1.0.0',
+	} as const;
+	const pluginId = '@test/panel';
+	const base = MarketplaceInstallPlanSchema.parse({
+		target,
+		revision: 'a'.repeat(64),
+		blockers: [],
+		steps: [
+			{
+				package: {
+					name: target.pluginId,
+					version: target.version,
+					type: 'module',
+					peerDependencies: { 'nexus-terminal': '*' },
+					nexus: {
+						kind: 'application',
+						entry: { frontend: 'app.js' },
+						optionalServices: { [pluginId]: '*' },
+					},
+				},
+				source: target,
+				action: 'install',
+				enabled: true,
+			},
+		],
+	});
+	const preview = vi
+		.spyOn(api, 'previewInstall')
+		.mockResolvedValueOnce({ ...base, options: [{ pluginId }] })
+		.mockResolvedValueOnce({ ...base, steps: [], blockers: [{ pluginId, code: 'PLUGIN_DEPENDENCY_MISSING' }] })
+		.mockResolvedValueOnce(base);
+	const submit = vi.spyOn(api, 'submit').mockRejectedValue(new Error('unexpected submission'));
+	try {
+		const dialog = wrapper.getComponent(MarketplacePluginDialog);
+		dialog.vm.$emit('install', target);
+		await flushPromises();
+		dialog.vm.$emit('selectOptional', pluginId, true);
+		await flushPromises();
+		expect(dialog.props('installation')?.selectedOptionalServices).toEqual([pluginId]);
+		dialog.vm.$emit('clearOptional');
+		await flushPromises();
+		expect(preview.mock.calls[2][0]).toEqual({ ...target, optionalServices: [] });
+		expect(dialog.props('installation')?.requireConfirmation).toBe(true);
+		expect(dialog.props('installation')?.plan).toEqual(base);
+		expect(submit).not.toHaveBeenCalled();
+	} finally {
+		wrapper.unmount();
+	}
+});
+
 it('首次安装预览发现另一个窗口已安装新版本时，更新列表且不提交降级', async () => {
 	const { wrapper, api, report } = render();
 	const target = { kind: 'repository', repositoryId: repository.id, pluginId: '@test/plugin', version: '1.0.0' };
@@ -263,7 +441,7 @@ it('更新图标标注目标版本，取消预览后恢复触发按钮且忽略�
 		version: '1.2.3',
 		type: 'module',
 		peerDependencies: { 'nexus-terminal': '>=0.0.2' },
-		nexus: { kind: 'application', entry: { frontend: 'index.js' } },
+		nexus: { kind: 'application', entry: { frontend: 'index.js' }, optionalServices: { panel: '*' } },
 	};
 	const preview = Promise.withResolvers<ReturnType<typeof MarketplaceInstallPlanSchema.parse>>();
 	const plan = vi.spyOn(api, 'previewInstall').mockReturnValue(preview.promise);

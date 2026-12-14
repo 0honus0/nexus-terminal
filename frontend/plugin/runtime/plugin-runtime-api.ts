@@ -12,6 +12,7 @@ import { PluginWsClient } from './plugin-ws-client-api.js';
 import type { PluginAppApi, PluginBackendState, PluginContextApi, PluginModuleApi } from './plugin-browser-api.js';
 import {
 	buildPluginDependencyGraph,
+	checkPluginDependencies,
 	PluginDependencies,
 	type PluginDependencyOwner,
 	type PluginIdentity,
@@ -68,14 +69,19 @@ const activationTimeout = 15_000;
 
 const emptyTargets = { byId: new Map(), order: [], cyclic: new Set() } satisfies TargetPlan;
 
+function sameProviders(left: PluginIdentity['dependsOn'] = {}, right: PluginIdentity['dependsOn'] = {}): boolean {
+	return (
+		Object.keys(left).length === Object.keys(right).length &&
+		Object.entries(left).every(([id, range]) => Object.hasOwn(right, id) && right[id] === range)
+	);
+}
+
 function sameEntry(left: BrowserPluginTarget, right: BrowserPluginTarget): boolean {
 	return (
 		left.version === right.version &&
 		left.load === right.load &&
-		Object.keys(left.dependsOn).length === Object.keys(right.dependsOn).length &&
-		Object.entries(left.dependsOn).every(
-			([id, range]) => Object.hasOwn(right.dependsOn, id) && right.dependsOn[id] === range,
-		)
+		sameProviders(left.dependsOn, right.dependsOn) &&
+		sameProviders(left.optionalServices, right.optionalServices)
 	);
 }
 
@@ -121,10 +127,12 @@ export class PluginRuntime {
 		const next = new Map<string, BrowserPluginTarget>();
 		for (const target of targets) {
 			if (next.has(target.id)) throw new CodedError('PLUGIN_DUPLICATE_ID');
+			checkPluginDependencies(target);
 			const { backend } = target;
 			next.set(target.id, {
 				...target,
 				dependsOn: Object.freeze({ ...target.dependsOn }),
+				optionalServices: target.optionalServices && Object.freeze({ ...target.optionalServices }),
 				backend:
 					backend &&
 					Object.freeze({

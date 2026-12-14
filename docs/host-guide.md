@@ -41,6 +41,25 @@ DATA_DIRECTORY=.data/local ./dist/nexus
 
 外部访问时使用 HTTPS 反向代理，配置 `PUBLIC_ORIGIN=https://nexus.example.com`，保留浏览器的 Host 和 Origin，并转发 `/api/state/ws` 及 `/api/plugins/` 下的 WebSocket 升级请求。启用 HTTPS 外部源时会话 Cookie 使用 Secure。宿主按直接连接的对端限流，共用反向代理的客户端也会共享限额。健康检查使用 `GET /healthz`，应用接受请求后返回 204。
 
+## 构建渠道与平台
+
+Go 宿主及其浏览器 SDK 的首发候选版本为 `0.1.0`。普通源码构建、本地 Docker 构建及开发镜像在首次启动时登记 `dev/catalog-dev.json`。正式镜像的发布任务传入 `RELEASE_CHANNEL=latest`，使用 Go 构建标签 `nexus_release`，首次启动登记 `main/catalog.json`。切换构建不会覆盖已保存的仓库配置，也不会重新添加已删除的源。开发目录尚无包时可使用[本地插件仓库](native-plugins.md#构建和安装)。
+
+| 运行方式                                          | 能力和限制                                                                                                                                                         |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Linux amd64 或 arm64，glibc、CGO                  | 使用同架构的 ABI 1 原生包和纯浏览器包。正式镜像覆盖两个架构，开发镜像发布任务仅构建 amd64。                                                                        |
+| Windows amd64 或 Android arm64 本机嵌入，关闭 CGO | 可交叉编译 Go 入口与嵌入程序，仅支持内置能力和纯浏览器包。不会加载 Linux 动态库。Windows 桌面集成和 Android APK、WebView、文件选择器及后台服务需要嵌入方另行适配。 |
+| Windows 或移动设备的浏览器访问 Linux 宿主         | 原生插件、会话和后台任务运行在 Linux 端。远端任务受服务和插件生命周期约束。选择本机文件由浏览器和操作系统授权。                                                    |
+
+嵌入方给 `Host` 传入专用的 `Directory` 及静态文件系统 `Frontend`，绑定随机回环端口后调用 `Host.Serve(ctx, listener)`。退出时取消上下文并等待返回。启动失败也由宿主关闭监听器。系统结束本机宿主进程会中断会话，不能据此保证移动端后台常驻。离线安装需让宿主能通过本机或局域网 HTTP 服务访问可信目录及其全部依赖包。目录内下载地址需指向可达位置。离线环境仍需满足平台和版本约束。
+
+以下命令只验证程序能在对应目标编译，使用外置前端资源。编译通过不代表已在目标设备上完成安装或实机验证。
+
+```sh
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o dist/nexus.exe ./cmd/nexus
+CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -o dist/nexus-android-arm64 ./cmd/nexus
+```
+
 ## 数据与功能范围
 
 - 修改密码会撤销旧会话。退出登录会断开对应的 WebSocket。设置写入后通过修订号发布到其他页面，重新连接先收取完整快照。
@@ -65,9 +84,21 @@ go test -shuffle=on -count=10 ./...
 
 第一条命令中，`cmd/nexus` 在子进程调用实际命令入口，检查启动参数、健康检查和停机。`tests/host` 在独立子进程运行 `Host.Serve`，通过 HTTP 和 WebSocket 验证以下恢复场景。第二条命令打乱测试顺序并重复执行全套 Go 测试，便于排查偶发失败。
 
-- 两个客户端并发写入不同设置，核对每次推送的修订号和内容。一个客户端退出后，另一个仍可写入，重启后能读到最后提交的设置。
+- 两个独立登录会话各打开 8 条状态连接，并发写入不同设置，核对每次推送的修订号和内容。一个会话退出后，所属连接全部关闭，另一个会话仍可写入和接收更新。重启后能读到最后提交的设置。
 - 浏览器插件升级包下载到一半时终止宿主。重启后旧版本资源仍可读取，市场记录中断状态，重试成功后清理旧包和中断记录。
 - 备份预览后重启宿主，确认旧预览失效且设置未变。重新预览并恢复后，再次重启核对持久化结果。
+
+单独复测并发订阅和文件传输时可使用以下命令。文件测试需要 Linux、CGO 和[已构建的原生插件包](native-plugins.md)。未指定 `NEXUS_TEST_CATALOG` 时跳过文件测试。
+
+```sh
+go test -count=1 -v -run '^TestConcurrentSubscribers$' ./internal/platform/state
+NEXUS_TEST_CATALOG="$PWD/../plugin/dist/native/catalog.json" NEXUS_TEST_FILE_LOAD=90s \
+  go test -count=1 -timeout=6m -v -run '^TestNativeFileLoad$' ./tests/host
+```
+
+订阅测试让 32 个客户端同时连接、接收更新、撤销订阅并重连。协程和堆内存统计包含回环客户端。文件测试将终端和文件面板绑定到同一目标，两者各自建立 SSH 连接。测试在内存对端分页读取 4,100 个条目，记录实际枚举次数，检查传输取消、并发上传和下载、终端回显、面板重连和独立关闭。RSS、文件描述符和 CPU 时钟滴答只统计宿主子进程。
+
+省略 `NEXUS_TEST_FILE_LOAD` 时只跑一轮并发传输。设置时按指定时长连续传输，并比较任务历史清空及积累后的快照大小、接收耗时和空闲轮询开销。指定时长达到 90 秒时还会单独测试一次超过 90 秒的持续上传，因此总用时更长。性能数值用于本机对照。
 
 完整检查还包括竞态检测、前端、SDK 和容器测试。
 

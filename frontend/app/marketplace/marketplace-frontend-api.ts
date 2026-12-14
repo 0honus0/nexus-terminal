@@ -126,7 +126,7 @@ export class MarketplaceFrontendSource {
 	#reconcile(retryFailedLoads = false): Promise<void> {
 		const loaders = new Map<string, EntryLoader>();
 		const targets: BrowserPluginTarget[] = [];
-		for (const { pluginId, version, dependsOn, entryURL, hasBackend } of this.#installed) {
+		for (const { pluginId, version, dependsOn, optionalServices, entryURL, hasBackend } of this.#installed) {
 			const backend = (this.#runtime.value ?? this.#preloginRuntime).get(pluginId);
 			if (entryURL) {
 				const url = URL.parse(entryURL, location.origin);
@@ -175,6 +175,7 @@ export class MarketplaceFrontendSource {
 				id: pluginId,
 				version,
 				dependsOn,
+				optionalServices,
 				enabled: true,
 				load: loaders.get(pluginId)?.load,
 				backend: hasBackend ? (backend?.version === version ? backend : pending) : null,

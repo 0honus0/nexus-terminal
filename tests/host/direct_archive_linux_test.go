@@ -19,7 +19,7 @@ func TestNativeDirectArchives(t *testing.T) {
 	defer cancel()
 	monitor := transferSocket(t, ctx, owner, "/transfers")
 	session := peer.open(t, owner, "archive")
-	transferSocket(t, ctx, owner, "/file-session?sessionId="+session)
+	readAttachment(t, ctx, transferSocket(t, ctx, owner, "/file-session?sessionId="+session))
 	base := fileManagerPath + "/sessions/" + session + "/files/"
 	root := filepath.Join(peer.root, "fixture")
 	data := bytes.Repeat([]byte{0, 1, 2, 3, 255}, 81001)

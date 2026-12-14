@@ -76,6 +76,13 @@ await samePeer.body.cancel();
 
 const settings = '/api/plugins/' + encodeURIComponent('@nexus-terminal/settings') + '/preferences';
 const marketplace = '/api/plugins/' + encodeURIComponent('@nexus-terminal/marketplace');
+const repositories = await fetch(origin + marketplace + '/repositories', { headers: { cookie }, signal });
+assert.equal(repositories.status, 200);
+const { items } = await repositories.json();
+assert.equal(items.length, 1);
+assert.equal(items[0].official, true);
+const catalog = process.env.RELEASE_CHANNEL === 'latest' ? 'main/catalog.json' : 'dev/catalog-dev.json';
+assert.equal(items[0].url, 'https://raw.githubusercontent.com/0honus0/nexus-plugin/' + catalog);
 for (const path of [marketplace + '/plugins', settings]) {
 	const response = await fetch(origin + path, { headers: { cookie }, signal });
 	assert.equal(response.status, 200, path);

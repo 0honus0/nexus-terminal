@@ -1,11 +1,15 @@
 import { z } from 'zod';
-import { PluginManifestSchema } from '../../plugin/runtime/plugin-manifest-types.js';
+import { PluginManifestSchema, PluginPackageNameSchema } from '../../plugin/runtime/plugin-manifest-types.js';
 import {
 	MarketplaceRepositorySchema,
 	NativePluginPlatformSchema,
 	PluginDistributionSchema,
 } from './marketplace-catalog-types.js';
-import { MarketplacePluginSourceSchema, MarketplaceRepositorySourceSchema } from './marketplace-types.js';
+import {
+	MarketplacePluginSourceSchema,
+	MarketplaceRepositorySourceSchema,
+	MarketplaceOptionalServicesSchema,
+} from './marketplace-types.js';
 
 export { MarketplaceRepositorySourceSchema, type MarketplaceRepositorySource } from './marketplace-types.js';
 
@@ -63,6 +67,10 @@ export type MarketplaceInstallStep = z.infer<typeof MarketplaceInstallStepSchema
 export const MarketplaceInstallPlanSchema = z.strictObject({
 	target: MarketplaceRepositorySourceSchema,
 	revision: z.hash('sha256'),
+	optionalServices: MarketplaceOptionalServicesSchema.optional(),
+	options: z
+		.array(z.strictObject({ pluginId: PluginPackageNameSchema, issue: MarketplaceInstallIssueSchema.optional() }))
+		.optional(),
 	steps: z.array(MarketplaceInstallStepSchema),
 	blockers: z.array(MarketplaceInstallIssueSchema),
 	affected: z.array(z.string()).optional(),

@@ -29,27 +29,29 @@ func (p plugin) dependencies() map[string]string {
 }
 
 type frontend struct {
-	ID         string            `json:"pluginId"`
-	Version    string            `json:"version"`
-	HasBackend bool              `json:"hasBackend"`
-	DependsOn  map[string]string `json:"dependsOn"`
-	EntryURL   *string           `json:"entryURL"`
+	ID               string            `json:"pluginId"`
+	Version          string            `json:"version"`
+	HasBackend       bool              `json:"hasBackend"`
+	DependsOn        map[string]string `json:"dependsOn"`
+	OptionalServices map[string]string `json:"optionalServices,omitempty"`
+	EntryURL         *string           `json:"entryURL"`
 }
 
 type pluginView struct {
-	ID             string            `json:"pluginId"`
-	Version        string            `json:"version"`
-	Kind           string            `json:"kind"`
-	Icon           string            `json:"icon,omitempty"`
-	DisplayName    string            `json:"displayName,omitempty"`
-	LocalizedNames map[string]string `json:"localizedNames,omitempty"`
-	HasBackend     bool              `json:"hasBackend"`
-	DependsOn      map[string]string `json:"dependsOn"`
-	Source         catalog.Source    `json:"source"`
-	Enabled        bool              `json:"enabled"`
-	Runtime        *runtimeInfo      `json:"runtime"`
-	Issue          *string           `json:"issue"`
-	Blocked        *runtimeIssue     `json:"blocked,omitempty"`
+	ID               string            `json:"pluginId"`
+	Version          string            `json:"version"`
+	Kind             string            `json:"kind"`
+	Icon             string            `json:"icon,omitempty"`
+	DisplayName      string            `json:"displayName,omitempty"`
+	LocalizedNames   map[string]string `json:"localizedNames,omitempty"`
+	HasBackend       bool              `json:"hasBackend"`
+	DependsOn        map[string]string `json:"dependsOn"`
+	OptionalServices map[string]string `json:"optionalServices,omitempty"`
+	Source           catalog.Source    `json:"source"`
+	Enabled          bool              `json:"enabled"`
+	Runtime          *runtimeInfo      `json:"runtime"`
+	Issue            *string           `json:"issue"`
+	Blocked          *runtimeIssue     `json:"blocked,omitempty"`
 
 	Description           string            `json:"description,omitempty"`
 	LocalizedDescriptions map[string]string `json:"localizedDescriptions,omitempty"`
@@ -57,18 +59,19 @@ type pluginView struct {
 
 func (p plugin) view() pluginView {
 	v := pluginView{
-		ID:             p.pkg.Name,
-		HasBackend:     p.pkg.Native(),
-		Runtime:        p.runtime(),
-		Blocked:        p.blocked,
-		Version:        p.pkg.Version,
-		Kind:           p.pkg.Nexus.Kind,
-		Icon:           p.pkg.Nexus.Icon,
-		DisplayName:    p.pkg.DisplayName,
-		LocalizedNames: map[string]string{},
-		DependsOn:      p.dependencies(),
-		Source:         p.source,
-		Enabled:        p.enabled,
+		ID:               p.pkg.Name,
+		HasBackend:       p.pkg.Native(),
+		Runtime:          p.runtime(),
+		Blocked:          p.blocked,
+		Version:          p.pkg.Version,
+		Kind:             p.pkg.Nexus.Kind,
+		Icon:             p.pkg.Nexus.Icon,
+		DisplayName:      p.pkg.DisplayName,
+		LocalizedNames:   map[string]string{},
+		DependsOn:        p.dependencies(),
+		OptionalServices: p.pkg.Nexus.OptionalServices,
+		Source:           p.source,
+		Enabled:          p.enabled,
 
 		Description:           p.pkg.Description,
 		LocalizedDescriptions: map[string]string{},

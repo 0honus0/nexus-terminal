@@ -1,7 +1,7 @@
 <script setup lang="ts">
 	import { AppWindow, ArrowRight, Check, Package, Puzzle, X } from '@lucide/vue';
 	import { useTimeoutFn } from '@vueuse/core';
-	import { computed, ref, watch } from 'vue';
+	import { computed, ref, useId, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import type { PluginManifest } from '../../plugin/runtime/plugin-manifest-types.js';
 	import { resolvePluginIcon } from '../../plugin/runtime/plugin-browser-api.js';
@@ -22,7 +22,7 @@
 	import MarketplaceStatusBadge from './MarketplaceStatusBadge.vue';
 	import type { MarketplaceInstallIssue, MarketplaceInstallStep } from './marketplace-install-types.js';
 	import type { MarketplaceInstallDialogState } from './marketplace-install-dialog-types.js';
-	import { marketplaceLabel, marketplacePackageName } from './marketplace-presentation.js';
+	import { marketplaceDescription, marketplaceLabel, marketplacePackageName } from './marketplace-presentation.js';
 	import { useMarketplaceLoading } from './use-marketplace-loading.js';
 
 	const { installation, previewPackage, previewVersion, repositoryLabel, dependencyName } = defineProps<{
@@ -36,7 +36,9 @@
 	const emit = defineEmits<{
 		closeAutoFocus: [event: Event];
 		confirmInstall: [];
+		selectOptional: [pluginId: string, checked: boolean];
 		retry: [];
+		clearOptional: [];
 		configure: [key: string];
 		finish: [];
 	}>();
@@ -124,7 +126,30 @@
 		return installation.plan ? installation : previous;
 	});
 	const visiblePlan = computed(() => resolutionView.value?.plan ?? plan.value);
-	const retrying = computed(() => planning.value && !!resolutionView.value);
+	const retrying = computed(() => planning.value && !plan.value && !!resolutionView.value);
+	const optionId = useId();
+	const options = computed(() => {
+		const selected = new Set(installation?.selectedOptionalServices ?? visiblePlan.value?.optionalServices);
+		return (visiblePlan.value?.options ?? []).map(({ pluginId, issue }) => {
+			const step = visiblePlan.value?.steps.find((step) => step.package.name === pluginId);
+			const pack = step?.package ?? installation?.optionalPackages?.get(pluginId);
+			return {
+				pluginId,
+				name: pack ? marketplacePackageName(pack, locale.value) : pluginId,
+				description: pack && marketplaceDescription(pack, locale.value),
+				version: step?.package.version,
+				source: step?.repository?.label,
+				issue:
+					issue &&
+					t(
+						issue.code === 'PLUGIN_DEPENDENCY_MISSING' && issue.pluginId === pluginId
+							? 'marketplace.installFlow.optionalMissing'
+							: 'marketplace.blocker.' + issue.code,
+					),
+				checked: selected.has(pluginId),
+			};
+		});
+	});
 	const reviewingPlan = ref(false);
 	const bodyStage = computed(() => {
 		if (resolutionView.value || (reviewingPlan.value && stage.value === 'configure')) return 'resolve';
@@ -151,7 +176,14 @@
 		},
 		{ flush: 'post' },
 	);
-	watch([bodyStage, visiblePlan], () => stageScroll.value?.scrollTop(), { flush: 'post' });
+	watch(
+		[bodyStage, visiblePlan],
+		([stage, current], [previous, last]) => {
+			if (stage === previous && current?.options?.length && last?.options?.length) return;
+			stageScroll.value?.scrollTop();
+		},
+		{ flush: 'post' },
+	);
 	const hasInstallablePlan = computed(() => !!plan.value?.steps.length && !plan.value.blockers.length);
 	const canConfirmInstall = computed(() => confirmation.value && !planning.value && hasInstallablePlan.value);
 	const canRetry = computed(
@@ -222,7 +254,8 @@
 			}
 		}
 		if (!compareVersions.value)
-			for (const step of resolutionRows.value)
+			for (const step of resolutionRows.value) {
+				if (options.value.some(({ pluginId }) => pluginId === step.package.name)) continue;
 				rows.push({
 					id: step.package.name,
 					name: marketplacePackageName(step.package, locale.value),
@@ -230,6 +263,7 @@
 					version: step.package.version,
 					step,
 				});
+			}
 		return rows;
 	});
 	const checking = computed(() => !installation?.installed || installation.loadingInstalled);
@@ -287,7 +321,8 @@
 		if (canRetry.value || retrying.value) return t('marketplace.retryInstallation');
 		if (stage.value === 'configure')
 			return t(configured.value ? 'marketplace.installFlow.done' : 'marketplace.installFlow.later');
-		if (canConfirmInstall.value && !update.value) return t('marketplace.installFlow.confirmNative');
+		if ((canConfirmInstall.value || options.value.length) && !update.value)
+			return t('marketplace.installFlow.confirmNative');
 		return t(update.value ? 'marketplace.confirmUpdate' : 'marketplace.confirmInstall');
 	});
 
@@ -380,12 +415,67 @@
 									:immediate="showResolution"
 								/>
 								<template v-else-if="bodyStage === 'resolve'">
+									<template v-if="options.length">
+										<h3>{{ t('marketplace.installFlow.optionalFeatures') }}</h3>
+										<UiList class="install-options">
+											<li v-for="(option, index) in options" :key="option.pluginId">
+												<label class="install-option">
+													<input
+														type="checkbox"
+														:value="option.pluginId"
+														:aria-label="option.name"
+														:aria-describedby="
+															option.description || option.issue
+																? optionId + '-' + index
+																: undefined
+														"
+														:checked="option.checked"
+														:disabled="
+															!!option.issue || !confirmation || installation?.busy
+														"
+														@change="
+															emit(
+																'selectOptional',
+																option.pluginId,
+																($event.target as HTMLInputElement).checked,
+															)
+														"
+													/>
+													<span class="install-option-text">
+														<strong>{{ option.name }}</strong>
+														<span
+															v-if="option.description || option.issue"
+															:id="optionId + '-' + index"
+															class="install-option-description"
+														>
+															<span v-if="option.description">{{
+																option.description
+															}}</span>
+															<span v-if="option.issue" class="install-option-issue">{{
+																option.issue
+															}}</span>
+														</span>
+														<small
+															v-if="option.version && option.checked && !compareVersions"
+														>
+															{{ option.pluginId }} · v{{ option.version
+															}}<template v-if="option.source">
+																· {{ option.source }}</template
+															>
+														</small>
+													</span>
+												</label>
+											</li>
+										</UiList>
+									</template>
 									<h3>
 										{{
 											t(
 												compareVersions && resolutionRows.length
 													? 'marketplace.installFlow.versionChange'
-													: 'marketplace.installFlow.resolve',
+													: options.length
+														? 'marketplace.installFlow.requiredPackages'
+														: 'marketplace.installFlow.resolve',
 											)
 										}}
 									</h3>
@@ -397,6 +487,14 @@
 									>
 										<div v-if="resolutionError" class="resolution-hint">
 											{{ resolutionError.hint }}
+											<UiButton
+												v-if="installation?.selectedOptionalServices?.length && !options.length"
+												class="install-required-only"
+												:disabled="planning || installation.busy"
+												@click="emit('clearOptional')"
+											>
+												{{ t('marketplace.installFlow.previewRequired') }}
+											</UiButton>
 										</div>
 										<ul
 											v-else
@@ -1054,6 +1152,70 @@
 	.install-upgrade-reuse {
 		color: var(--ui-muted);
 		font-size: 12px;
+	}
+
+	.install-required-only {
+		display: flex;
+		margin-block-start: 8px;
+		max-inline-size: 100%;
+		height: auto;
+		padding-block: 6px;
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+
+	.install-options > li + li {
+		border-block-start: 1px solid var(--ui-list-border, var(--ui-border));
+	}
+
+	.install-option {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		align-items: start;
+		gap: 10px;
+		padding: 10px 12px;
+		min-block-size: 48px;
+		cursor: pointer;
+		line-height: 1.45;
+	}
+
+	.install-option:has(input:disabled) {
+		cursor: default;
+	}
+
+	.install-option:has(input:enabled):is(:hover, :focus-within) {
+		background: color-mix(in srgb, var(--ui-primary) 6%, transparent);
+	}
+
+	.install-option input {
+		accent-color: var(--ui-primary);
+		margin: 1px 0 0;
+		inline-size: 18px;
+		block-size: 18px;
+		cursor: inherit;
+	}
+
+	.install-option-text,
+	.install-option-description {
+		display: grid;
+		gap: 3px;
+		overflow-wrap: anywhere;
+		color: var(--ui-muted);
+		font-size: 12px;
+	}
+
+	.install-option-text strong {
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--ui-text);
+	}
+
+	.install-option-text small {
+		font-size: 11px;
+	}
+
+	.install-option-issue {
+		color: var(--ui-danger);
 	}
 
 	.install-plan-row {

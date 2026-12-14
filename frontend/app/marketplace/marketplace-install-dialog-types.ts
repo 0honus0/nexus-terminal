@@ -10,6 +10,8 @@ import type { MarketplaceInstalledStatus } from './marketplace-presentation.js';
 export interface MarketplaceInstallDialogState {
 	target: MarketplaceRepositorySource;
 	targetPackage?: PluginManifest;
+	optionalPackages?: ReadonlyMap<string, PluginManifest>;
+	selectedOptionalServices?: readonly string[];
 	plan?: MarketplaceInstallPlan;
 	planning: boolean;
 	requireConfirmation: boolean;

@@ -74,6 +74,80 @@ function render(installation: MarketplaceInstallDialogState) {
 	});
 }
 
+it('可选项使用提供方的本地化名称和用途，整行可选，缺失项不妨碍确认', async () => {
+	const id = '@test/panel';
+	const missing = '@test/missing';
+	const panel = {
+		...plan.steps[0].package,
+		name: id,
+		displayName: 'Panel',
+		description: 'Edit files',
+		nexus: {
+			...plan.steps[0].package.nexus,
+			i18n: { 'zh-CN': { displayName: '文件面板', description: '编辑文件' } },
+		},
+	};
+	const options = [
+		{ pluginId: id },
+		{ pluginId: missing, issue: { pluginId: missing, code: 'PLUGIN_DEPENDENCY_MISSING' as const } },
+	];
+	const installation = {
+		...ready,
+		plan: {
+			...plan,
+			options,
+			optionalServices: [id],
+			steps: [...plan.steps, { ...plan.steps[0], package: panel }],
+		},
+	};
+	const wrapper = render(installation);
+	document.body.append(wrapper.element);
+	try {
+		const [available, unavailable] = wrapper.findAll('.install-option');
+		const input = available.get<HTMLInputElement>('input');
+		expect(input.element.checked).toBe(true);
+		expect(input.attributes('aria-label')).toBe('Panel');
+		expect(available.text()).toContain('Edit files');
+		expect(unavailable.get('input').attributes('disabled')).toBeDefined();
+		expect(unavailable.text()).toContain(missing);
+		expect(unavailable.text()).toContain(appMessages.en.marketplace.installFlow.optionalMissing);
+		expect(wrapper.findAll('.install-plan-row')).toHaveLength(1);
+		await available.get('strong').trigger('click');
+		expect(wrapper.emitted('selectOptional')).toEqual([[id, false]]);
+		await wrapper.setProps({ installation: { ...installation, selectedOptionalServices: [], planning: true } });
+		expect(wrapper.get('.install-option input').element).toBe(input.element);
+		expect(input.element.checked).toBe(false);
+		await wrapper.get('.install-primary').trigger('click');
+		expect(wrapper.emitted('confirmInstall')).toBeUndefined();
+		await wrapper.setProps({
+			installation: { ...ready, plan: { ...plan, options }, optionalPackages: new Map([[id, panel]]) },
+		});
+		wrapper.vm.$i18n.locale = 'zh';
+		await wrapper.vm.$nextTick();
+		expect(available.text()).toContain('文件面板');
+		expect(available.text()).toContain('编辑文件');
+		expect(unavailable.text()).toContain(appMessages.zh.marketplace.installFlow.optionalMissing);
+		await wrapper.get('.install-primary').trigger('click');
+		expect(wrapper.emitted('confirmInstall')).toHaveLength(1);
+	} finally {
+		wrapper.unmount();
+	}
+});
+
+it('已选的可选功能失效时，允许同窗清空选择，但不会直接安装', async () => {
+	const wrapper = render({ ...blocked, selectedOptionalServices: ['@test/missing'] });
+	try {
+		await wrapper.get('.install-required-only').trigger('click');
+		expect(wrapper.emitted('clearOptional')).toHaveLength(1);
+		expect(wrapper.emitted('confirmInstall')).toBeUndefined();
+		await wrapper.setProps({ installation: ready });
+		expect(wrapper.find('.install-required-only').exists()).toBe(false);
+		expect(wrapper.emitted('confirmInstall')).toBeUndefined();
+	} finally {
+		wrapper.unmount();
+	}
+});
+
 it('首次解析无计划，连续重试保持错误区和操作位；仅新计划可确认，提交时不闪回骨架', async () => {
 	vi.useFakeTimers();
 	const wrapper = render({ ...base, planning: true });

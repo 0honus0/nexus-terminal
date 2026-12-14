@@ -35,11 +35,24 @@ func TestConcurrentDevices(t *testing.T) {
 		}
 		return p
 	}
-	left, right := subscribe(&a), subscribe(&b)
-	expected := read(left, 0).Preferences
-	if !maps.Equal(read(right, 0).Preferences, expected) {
-		t.Fatal("initial settings differ")
+	// Simulate independent pages on each of two devices. Session logout
+	// must retire all of one device's sockets while leaving the others live.
+	var left, right [8]*websocket.Conn
+	for i := range left {
+		left[i], right[i] = subscribe(&a), subscribe(&b)
 	}
+	observers := append(left[:], right[:]...)
+	readAll := func(rev int) preferences {
+		t.Helper()
+		p := read(observers[0], rev)
+		for _, ws := range observers[1:] {
+			if !maps.Equal(read(ws, rev).Preferences, p.Preferences) {
+				t.Fatalf("divergence at %d", rev)
+			}
+		}
+		return p
+	}
+	expected := readAll(0).Preferences
 
 	// Start all writes at the same barrier. The commit order is deliberately
 	// unknown, but every observer must receive the same merge in that order.
@@ -82,25 +95,26 @@ func TestConcurrentDevices(t *testing.T) {
 	}
 	var last preferences
 	for rev := 1; rev <= len(patch); rev++ {
-		last = read(left, rev)
-		if !maps.Equal(last.Preferences, read(right, rev).Preferences) {
-			t.Fatalf("divergence at %d", rev)
-		}
+		last = readAll(rev)
 	}
 	if !maps.Equal(last.Preferences, expected) {
 		t.Fatal("lost preference write")
 	}
 
 	a.call(t, "POST", "/api/auth/logout", "{}", 204, nil)
-	_, _, err := left.Read(ctx)
-	if websocket.CloseStatus(err) != 4001 {
-		t.Fatalf("logout close: %v", err)
+	for _, ws := range left {
+		_, _, err := ws.Read(ctx)
+		if websocket.CloseStatus(err) != 4001 {
+			t.Fatalf("logout close: %v", err)
+		}
 	}
 	a.call(t, "GET", settingsPath, "", 401, nil)
 	b.call(t, "PATCH", settingsPath, `{"theme":"light"}`, 200, nil)
 	expected["theme"] = "light"
-	if !maps.Equal(read(right, len(patch)+1).Preferences, expected) {
-		t.Fatal("second device stopped receiving updates")
+	for _, ws := range right {
+		if !maps.Equal(read(ws, len(patch)+1).Preferences, expected) {
+			t.Fatal("second device stopped receiving updates")
+		}
 	}
 	h.crash(t)
 	h.start(t, dir)

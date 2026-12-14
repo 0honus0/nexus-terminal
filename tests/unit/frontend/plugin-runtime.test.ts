@@ -588,6 +588,211 @@ test('依赖清理按下游顺序执行，另外的服务交付可以先完成',
 	assert.deepEqual(events, ['independent', 'leaf', 'middle setup cleanup', 'middle']);
 });
 
+test('拒绝自身和重复依赖，未声明的服务不能越过现有实例的权限', async (t) => {
+	const { runtime, events } = setup();
+	t.after(() => runtime.close());
+	const consumer = fixture('@test/consumer', {
+		activate(context) {
+			context.contribute({ widgets: [{ id: 'view', label: 'View', component }] });
+		},
+	});
+	const optionalServices = { '@test/provider': '^1' };
+	await runtime.sync([{ ...consumer, optionalServices }]);
+	const entry = runtime.contributions.value[0]!;
+	for (const change of [
+		{ optionalServices: { [consumer.id]: '*' } },
+		{ optionalServices, dependsOn: { '@test/provider': '*' } },
+	]) {
+		await assert.rejects(runtime.sync([{ ...consumer, ...change }]), { code: 'PLUGIN_OPTIONAL_SERVICES_INVALID' });
+	}
+	assert.equal(runtime.contributions.value[0], entry);
+	assert.throws(() => entry.context.use({ peer: ['@test/peer', 'service'] }, () => assert.fail()), {
+		code: 'PLUGIN_DEPENDENCY_UNDECLARED',
+	});
+	await runtime.sync([consumer]);
+	assert.ok(entry.context.signal.aborted);
+	assert.throws(
+		() => runtime.contributions.value[0]!.context.use({ api: ['@test/provider', 'service'] }, () => assert.fail()),
+		{
+			code: 'PLUGIN_DEPENDENCY_UNDECLARED',
+		},
+	);
+	assert.deepEqual(events, []);
+});
+
+test('双向可选服务仅按实际绑定交付，后端状态反复变化不重启消费者', { timeout: 5000 }, async (t) => {
+	const { runtime, events } = setup();
+	t.after(() => runtime.close());
+	const calls: string[] = [];
+	const release = gate();
+	const cleaning = gate();
+	const rebound = gate();
+	let read!: () => string;
+	const peer = {
+		...fixture('@test/peer', {
+			activate(ctx) {
+				calls.push('peer');
+				ctx.provide('service', { read: () => 'peer service' });
+				ctx.use({ api: ['@test/provider', 'service'] }, ({ plugin }) => {
+					read = plugin.api.read;
+					calls.push(read());
+					if (calls.includes('released')) rebound.resolve();
+					return async () => {
+						cleaning.resolve();
+						await release.promise;
+						calls.push('released');
+					};
+				});
+				ctx.self.readiness.set({ state: 'ready' });
+			},
+		}),
+		optionalServices: { '@test/provider': '^1' },
+	};
+	const provider = {
+		...fixture('@test/provider', {
+			activate(ctx) {
+				ctx.provide('service', { read: () => 'provider service' });
+				ctx.use({ api: ['@test/peer', 'service'] }, ({ plugin }) => {
+					calls.push(plugin.api.read());
+				});
+				ctx.self.readiness.set({ state: 'ready' });
+			},
+		}),
+		optionalServices: { '@test/peer': '^1' },
+	};
+	const pending: BrowserPluginTarget = {
+		...provider,
+		backend: { runtime: 'running', readiness: { state: 'pending' } },
+	};
+	try {
+		await runtime.sync([peer, pending]);
+		assert.deepEqual(calls, ['peer', 'peer service']);
+		await runtime.sync([peer, provider]);
+		const old = read;
+		assert.equal(old(), 'provider service');
+		await runtime.sync([provider, peer]);
+		assert.equal(read, old);
+		const stopping = runtime.sync([peer, pending]);
+		assert.throws(old, { code: 'PLUGIN_SERVICE_EXPIRED' });
+		await stopping;
+		await cleaning.promise;
+		await runtime.sync([peer, provider]);
+		assert.deepEqual(calls, ['peer', 'peer service', 'provider service']);
+	} finally {
+		release.resolve();
+	}
+	await rebound.promise;
+	assert.deepEqual(calls, ['peer', 'peer service', 'provider service', 'released', 'provider service']);
+	await runtime.close();
+	assert.deepEqual(events, []);
+});
+
+test('可选绑定清理期间，消费者仍向新下游提供独立服务，亦可绑定必需服务', { timeout: 5000 }, async () => {
+	const dependencies = new PluginDependencies(assert.fail);
+	const provider = dependencies.register(
+		{ id: 'panel', version: '1.0.0', dependsOn: {} },
+		new PluginScope(() => assert.fail()),
+	);
+	const workspace = dependencies.register(
+		{ id: 'workspace', version: '1.0.0', dependsOn: { ssh: '*' }, optionalServices: { panel: '*' } },
+		new PluginScope(() => assert.fail()),
+	);
+	const ssh = dependencies.register(
+		{ id: 'ssh', version: '1.0.0', dependsOn: {} },
+		new PluginScope(() => assert.fail()),
+	);
+	const downstream = dependencies.register(
+		{ id: 'downstream', version: '1.0.0', dependsOn: { workspace: '*' } },
+		new PluginScope(() => assert.fail()),
+	);
+	for (const owner of [provider, workspace, ssh, downstream]) {
+		dependencies.activate(owner);
+		dependencies.setReadiness(owner, { state: 'ready' });
+	}
+	dependencies.provide(ssh, ssh.scope, 'connect', {});
+	dependencies.provide(workspace, workspace.scope, 'open', {});
+	const revoke = dependencies.provide(provider, provider.scope, 'panel', {});
+	const bound = gate();
+	const cleaning = gate();
+	const release = gate();
+	dependencies.use(workspace, { panel: ['panel', 'panel'] }, () => {
+		bound.resolve();
+		return async () => {
+			cleaning.resolve();
+			await release.promise;
+		};
+	});
+	await bound.promise;
+	revoke();
+	try {
+		await cleaning.promise;
+		const calls: string[] = [];
+		dependencies.use(workspace, { connect: ['ssh', 'connect'] }, () => {
+			calls.push('connect');
+		});
+		dependencies.use(downstream, { open: ['workspace', 'open'] }, () => {
+			calls.push('open');
+		});
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		assert.deepEqual(calls, ['connect', 'open']);
+	} finally {
+		release.resolve();
+	}
+});
+
+test('必需关系的反向可选绑定转交服务时，下游先清理且不会与提供方互等', { timeout: 5000 }, async () => {
+	const dependencies = new PluginDependencies(assert.fail);
+	const middle = dependencies.register(
+		{ id: 'middle', version: '1.0.0', dependsOn: { root: '*' }, optionalServices: { leaf: '*' } },
+		new PluginScope(() => assert.fail()),
+	);
+	const leaf = dependencies.register(
+		{ id: 'leaf', version: '1.0.0', dependsOn: {} },
+		new PluginScope(() => assert.fail()),
+	);
+	const root = dependencies.register(
+		{ id: 'root', version: '1.0.0', dependsOn: {}, optionalServices: { middle: '*' } },
+		new PluginScope(() => assert.fail()),
+	);
+	for (const owner of [root, middle, leaf]) {
+		dependencies.activate(owner);
+		dependencies.setReadiness(owner, { state: 'ready' });
+	}
+	const calls: string[] = [];
+	const bound = gate<AbortSignal>();
+	const entered = gate();
+	const release = gate();
+	dependencies.provide(leaf, leaf.scope, 'service', {});
+	dependencies.use(middle, { api: ['leaf', 'service'] }, (scope) => {
+		scope.provide('forward', scope.plugin.api);
+		scope.signal.addEventListener('abort', () => calls.push('middle abort'));
+		return () => {
+			calls.push('middle cleanup');
+		};
+	});
+	dependencies.use(root, { api: ['middle', 'forward'] }, (scope) => {
+		scope.signal.addEventListener('abort', () => calls.push('root abort'));
+		bound.resolve(scope.signal);
+		return async () => {
+			entered.resolve();
+			await release.promise;
+			calls.push('root cleanup');
+		};
+	});
+	const signal = await bound.promise;
+	dependencies.refresh([leaf]);
+	const drained = dependencies.drain(leaf);
+	try {
+		assert.ok(signal.aborted);
+		await entered.promise;
+		assert.deepEqual(calls, ['root abort', 'middle abort']);
+	} finally {
+		release.resolve();
+		await drained;
+	}
+	assert.deepEqual(calls, ['root abort', 'middle abort', 'root cleanup', 'middle cleanup']);
+});
+
 test('同一插件贡献重复时回滚整批，并继续加载无关插件', async (t) => {
 	const { runtime, events } = setup();
 	t.after(() => runtime.close());

@@ -34,7 +34,7 @@ Go、Rust 和 C 的对外契约保留在根目录 `sdk/`。独立功能放在相
 
 浏览器侧提供 `nexus-terminal/browser` 和 `nexus-terminal/browser/ui` 两个 SDK 入口。运行时通过页面 import map 共享 Vue、Vue I18n、SDK 和基础 UI。共享控件可以通过已有的插件服务交付，详见[独立升级示例](ui-distribution.md)。账号、市场、设置、备份和桌面必须在空插件目录下可用。
 
-外部插件在 `package.json` 中声明 `type: "module"`、`peerDependencies.nexus-terminal`、`nexus.kind` 和至少一个入口（`nexus.entry.frontend` 或 `nexus.entry.backend`）。插件依赖由 `nexus.dependsOn` 声明。纯浏览器包与 Linux 原生包可分别安装，原生包也可以附带浏览器入口。宿主不执行 npm 脚本。SSH、终端、文件传输、远程桌面或第三方认证由独立插件提供。
+外部插件在 `package.json` 中声明 `type: "module"`、`peerDependencies.nexus-terminal`、`nexus.kind` 和至少一个入口（`nexus.entry.frontend` 或 `nexus.entry.backend`）。必需依赖由 `nexus.dependsOn` 声明，可选浏览器服务由 `nexus.optionalServices` 声明。纯浏览器包与 Linux 原生包可分别安装，原生包也可以附带浏览器入口。宿主不执行 npm 脚本。SSH、终端、文件传输、远程桌面或第三方认证由独立插件提供。
 
 1. 仓库目录响应上限 8 MiB，超时 15 秒。预览时按来源、版本和依赖生成计划，包含受影响的消费者和阻塞原因。每个计划步骤的 `enabled` 表示提交后的启用意图。新装目标默认启用，升级或主动降级保留目标的启用状态。计划内已启用的消费者会同时启用所需依赖和配套扩展，无论复用还是更新。
 2. `POST /manager/install-plan` 返回预览和计划摘要 `revision`。确认时向 `POST /manager/install` 发送 `target`、`revision` 和可选的 `observationId`，宿主重算并比对计划。受理安装后由宿主管理任务和状态。下载的 tgz 使用 `package/` 前缀，要求 SHA-256、384 或 512 的 SRI 摘要。限制压缩 32 MiB、解包 128 MiB 和 4096 项。只保留清单、允许发布的浏览器资源和声明的原生库。
@@ -48,6 +48,10 @@ Go、Rust 和 C 的对外契约保留在根目录 `sdk/`。独立功能放在相
 `plugin/runtime` 绑定插件 HTTP 和 WebSocket 路由、状态主题和日志来源。平台只接收对应操作需要的取消信号或关闭检查。窗口关闭释放视图资源，停用撤销整个实例的能力。已经受理的后台任务由任务所有者处理。
 
 管理视图的 `blocked` 表示依赖阻塞。纯浏览器插件即使没有 `runtime`，也可能因依赖不可用而无法激活。前端可以在后端就绪前登记应用和配置入口。插件通过 `ctx.self.readiness.set` 声明就绪状态。安装向导和已安装列表使用同一份状态，优先采用同版本后端指定的配置入口，其次采用前端入口。应用超过一个时应在配置原因中指定 `applicationId`。
+
+浏览器通过 `nexus.optionalServices` 声明可选服务提供者和版本范围，仍使用 `ctx.use` 绑定服务。提供者缺席、版本不符或停用时，只释放该绑定。提供者就绪后自动绑定，消费者继续运行。依赖安装、升级、停用影响分析、备份恢复顺序和后端调用授权只看 `dependsOn`。同一提供者只能选一种关系。仅有后端入口的插件无法声明浏览器可选服务。
+
+首次安装预览可传 `recommendOptional: true`，由宿主按插件名依次试算可用选项，跳过已安装项、版本冲突及缺失的提供者。升级不默认加装。响应中 `options` 表示可选项及不可用原因，`optionalServices` 为本次实际选择的插件 ID。改选时只提交选择列表，空数组表示全部取消。确认时提交目标、选择列表和对应的 `revision`。宿主在下载前和提交前分别重算选择后的完整计划，任何未声明的选择或计划变化都会阻止本次安装。选装不会改写清单，也不会递归选择其他可选项。
 
 服务交付要求提供方激活成功、版本满足消费者声明、前端与所需后端均已就绪，且其传递依赖可用。宿主在状态变化时按依赖顺序计算可用性。每次 `ctx.use` 取得整组服务后都有独立作用域。服务撤销、插件替换或依赖失效时，宿主先使旧句柄失效，再从下游开始取消绑定，最后向应用发布新的后端状态。
 

@@ -20,9 +20,14 @@ COPY cmd ./cmd
 COPY internal ./internal
 COPY sdk/native/nexus.h ./sdk/native/
 COPY --from=web /app/dist/bundle ./dist/bundle
+ARG RELEASE_CHANNEL=dev
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=1 \
-    go build -trimpath -tags bundled,netgo,osusergo -ldflags="-s -w" -o /nexus ./cmd/nexus \
+    case "$RELEASE_CHANNEL" in \
+        dev) tags=bundled,netgo,osusergo ;; \
+        latest) tags=bundled,netgo,osusergo,nexus_release ;; \
+        *) echo "Unknown release channel: $RELEASE_CHANNEL" >&2; exit 1 ;; \
+    esac && \
+    CGO_ENABLED=1 go build -trimpath -tags "$tags" -ldflags="-s -w" -o /nexus ./cmd/nexus \
     && mkdir -m 700 /data
 
 # Keep only the glibc loader and the shared libraries needed by the host

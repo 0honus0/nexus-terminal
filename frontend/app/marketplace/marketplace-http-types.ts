@@ -68,12 +68,20 @@ export const MarketplaceUpdateRepositorySchema = MarketplaceRepositoryParamsSche
 
 export const MarketplaceCatalogListSchema = z.strictObject({ items: z.array(MarketplaceCatalogPluginSchema) });
 
-export const MarketplacePlanInstallSchema = MarketplaceRepositorySourceSchema.extend({ retry: z.boolean().optional() });
+export const MarketplacePlanInstallSchema = MarketplaceRepositorySourceSchema.extend({
+	retry: z.boolean().optional(),
+	recommendOptional: z.boolean().optional(),
+	optionalServices: MarketplaceInstallPlanSchema.shape.optionalServices,
+}).refine(
+	({ retry, recommendOptional, optionalServices }) =>
+		!recommendOptional || (!retry && optionalServices === undefined),
+);
 
 export type MarketplacePlanInstall = z.infer<typeof MarketplacePlanInstallSchema>;
 
 export const MarketplaceConfirmInstallSchema = MarketplaceInstallPlanSchema.pick({
 	target: true,
+	optionalServices: true,
 	revision: true,
 }).extend({
 	observationId: z.uuid().optional(),

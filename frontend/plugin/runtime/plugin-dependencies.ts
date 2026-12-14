@@ -1,6 +1,7 @@
 import { Graph, alg, type Label } from '@dagrejs/graphlib';
 import satisfies from 'semver/functions/satisfies.js';
 import { CodedError } from '../../platform/errors/error-api.js';
+import { validOptionalServices } from './plugin-manifest-types.js';
 import { BrowserPluginScope } from './plugin-scope.js';
 import type { PluginScope, PluginScopeApi } from './plugin-api.js';
 import { PluginServiceSelectionSchema, type PluginServiceSelection } from './plugin-service-types.js';
@@ -10,9 +11,22 @@ export interface PluginIdentity {
 	readonly id: string;
 	readonly version: string;
 	readonly dependsOn: Readonly<Record<string, string>>;
+	readonly optionalServices?: Readonly<Record<string, string>>;
+}
+
+export function checkPluginDependencies({ id, dependsOn, optionalServices }: PluginIdentity): void {
+	if (Object.hasOwn(dependsOn, id)) throw new CodedError('PLUGIN_SELF_DEPENDENCY');
+	if (!validOptionalServices(id, dependsOn, optionalServices))
+		throw new CodedError('PLUGIN_OPTIONAL_SERVICES_INVALID');
+}
+
+function providerRange({ dependsOn, optionalServices }: PluginIdentity, id: string): string | undefined {
+	if (Object.hasOwn(dependsOn, id)) return dependsOn[id];
+	if (optionalServices && Object.hasOwn(optionalServices, id)) return optionalServices[id];
 }
 
 interface ServiceRegistration {
+	readonly scope: PluginScope;
 	readonly ownerId: string;
 	readonly value: unknown;
 	readonly isCurrent: () => boolean;
@@ -29,6 +43,8 @@ type Setup = (scope: DependencyScope) => void | Cleanup | Promise<void | Cleanup
 
 /** 一次实际交付的服务绑定，依赖恢复会创建新的绑定和子作用域。 */
 interface ServiceBinding {
+	readonly owner: PluginDependencyOwner;
+	readonly use: ServiceUse;
 	readonly services: readonly ServiceRegistration[];
 	readonly scope: PluginScope;
 	readonly setup: Promise<void | Cleanup>;
@@ -92,6 +108,7 @@ export function buildPluginDependencyGraph<Plugin extends Pick<PluginIdentity, '
 export class PluginDependencies {
 	readonly #owners = new Map<string, PluginDependencyOwner>();
 	readonly #report: ReportFailure;
+	readonly #bindings = new Set<ServiceBinding>();
 	readonly #available = new Map<string, string>();
 	#topology: PluginOwnerTopology | undefined;
 	#scheduled = false;
@@ -100,16 +117,15 @@ export class PluginDependencies {
 		this.#report = report;
 	}
 
-	register(
-		{ id, version, dependsOn }: PluginIdentity,
-		scope: PluginScope,
-		canProvide = () => true,
-	): PluginDependencyOwner {
+	register(identity: PluginIdentity, scope: PluginScope, canProvide = () => true): PluginDependencyOwner {
+		checkPluginDependencies(identity);
+		const { id, version, dependsOn, optionalServices } = identity;
 		if (this.#owners.has(id)) throw new CodedError('PLUGIN_DUPLICATE_ID');
 		const owner: PluginDependencyOwner = {
 			id,
 			version,
 			dependsOn,
+			optionalServices,
 			scope,
 			canProvide,
 			services: new Map(),
@@ -149,13 +165,15 @@ export class PluginDependencies {
 		const failures: unknown[] = [];
 		for (;;) {
 			const pending: Promise<PromiseSettledResult<void>>[] = [];
-			for (const consumer of this.stopOrder()) {
-				for (const { binding } of consumer.uses) {
-					if (
-						binding?.cleanup &&
-						(consumer === owner || binding.services.some(({ ownerId }) => affected.has(ownerId)))
-					)
-						pending.push(binding.cleanup.settled);
+			const scopes = new Set<PluginScope>();
+			for (const binding of this.#bindings) {
+				if (!binding.cleanup) continue;
+				if (
+					binding.owner === owner ||
+					binding.services.some(({ ownerId, scope }) => affected.has(ownerId) || scopes.has(scope))
+				) {
+					scopes.add(binding.scope);
+					pending.push(binding.cleanup.settled);
 				}
 			}
 			if (!pending.length) break;
@@ -189,7 +207,7 @@ export class PluginDependencies {
 		if (!isCurrent()) throw new CodedError('PLUGIN_CONTEXT_EXPIRED');
 		if (typeof name !== 'string' || !name) throw new CodedError('PLUGIN_SERVICE_NAME_INVALID');
 		if (owner.services.has(name)) throw new CodedError('PLUGIN_SERVICE_DUPLICATE');
-		const registration: ServiceRegistration = { ownerId: owner.id, value, isCurrent };
+		const registration: ServiceRegistration = { ownerId: owner.id, scope, value, isCurrent };
 		owner.services.set(name, registration);
 
 		const revoke = () => {
@@ -211,7 +229,7 @@ export class PluginDependencies {
 		if (!parsed.success) throw new CodedError('PLUGIN_SERVICE_SELECTION_INVALID', { cause: parsed.error });
 		if (typeof setup !== 'function') throw new CodedError('PLUGIN_SERVICE_SETUP_INVALID');
 		for (const [providerId] of Object.values(parsed.data)) {
-			if (!Object.hasOwn(owner.dependsOn, providerId)) throw new CodedError('PLUGIN_DEPENDENCY_UNDECLARED');
+			if (providerRange(owner, providerId) === undefined) throw new CodedError('PLUGIN_DEPENDENCY_UNDECLARED');
 		}
 		this.#assertOwnerOpen(owner);
 		const use: ServiceUse = { selection: parsed.data, setup, removed: false };
@@ -242,6 +260,16 @@ export class PluginDependencies {
 	#reconcile(): void {
 		const { graph, stopOrder } = this.#ownerTopology();
 		const cleaning = new Set<string>();
+		// 实际转交的服务必须等接收它的绑定清理完成。双向可选声明不能让两个根实例互等。
+		const waitingScopes = new Set<PluginScope>();
+		for (const binding of this.#bindings) {
+			if (!binding.cleanup) continue;
+			// 可选绑定只阻止该次 use 重绑，不暂停独立的必需服务和下游。
+			if (binding.services.every(({ ownerId }) => Object.hasOwn(binding.owner.dependsOn, ownerId))) {
+				cleaning.add(binding.owner.id);
+			}
+			for (const service of binding.services) waitingScopes.add(service.scope);
+		}
 		const waitingForConsumers = new Set<string>();
 		for (const owner of stopOrder) {
 			const waiting = waitingForConsumers.has(owner.id);
@@ -249,12 +277,10 @@ export class PluginDependencies {
 			const uses = [...owner.uses];
 			const use =
 				uses.find(({ binding }) => binding?.cleanup?.started) ??
-				uses.findLast(({ binding }) => binding?.cleanup);
+				uses.findLast(({ binding }) => binding?.cleanup && !waitingScopes.has(binding.scope));
 			if (use) {
-				cleaning.add(owner.id);
 				const binding = use.binding!;
-				const cleanup = binding.cleanup!;
-				if (!waiting && !cleanup.started) void this.#closeBinding(owner, use, binding, cleanup);
+				if (!waiting && !binding.cleanup!.started) void this.#closeBinding(binding);
 			}
 			if (use || waiting) {
 				for (const provider of graph.predecessors(owner.id) ?? []) waitingForConsumers.add(provider);
@@ -276,29 +302,31 @@ export class PluginDependencies {
 				Object.entries(owner.dependsOn).every(([id, range]) => this.#availableFor(id, range))
 			)
 				this.#available.set(owner.id, owner.version);
+		}
+		// 可选服务与必需依赖拓扑无关。实际绑定总晚于提供其服务的作用域，按交付顺序传播失效。
+		for (const binding of this.#bindings) {
+			if (binding.cleanup) continue;
+			const { owner, use } = binding;
+			const services = this.#resolve(owner, use);
+			if (!sameServices(use.failed, binding.services) && sameServices(services, binding.services)) continue;
+			let finish!: BindingCleanup['finish'];
+			const settled = new Promise<PromiseSettledResult<void>>((resolve) => (finish = resolve));
+			binding.cleanup = { settled, finish, started: false };
+			invalidated.push(binding);
+		}
+		// 即使同一轮事件中服务就已恢复，曾经失败的绑定也应有一次重试机会。
+		for (const owner of this.#owners.values()) {
 			for (const use of owner.uses) {
-				const binding = use.binding;
-				if (!binding && !use.failed) continue;
-				const services = this.#resolve(owner, use);
-				if (!services) use.failed = undefined;
-				if (!binding || binding.cleanup) continue;
-				if (!sameServices(use.failed, binding.services) && sameServices(services, binding.services)) continue;
-				let finish!: BindingCleanup['finish'];
-				const settled = new Promise<PromiseSettledResult<void>>((resolve) => (finish = resolve));
-				binding.cleanup = { settled, finish, started: false };
-				invalidated.push(binding);
+				if (use.failed && !this.#resolve(owner, use)) use.failed = undefined;
 			}
 		}
 		// 所有旧句柄均已失效，再按下游优先的顺序通知插件。
 		for (const binding of invalidated.reverse()) binding.scope.abort();
 	}
 
-	async #closeBinding(
-		owner: PluginDependencyOwner,
-		use: ServiceUse,
-		binding: ServiceBinding,
-		cleanup: BindingCleanup,
-	) {
+	async #closeBinding(binding: ServiceBinding) {
+		const { owner, use } = binding;
+		const cleanup = binding.cleanup!;
 		cleanup.started = true;
 		let result: PromiseSettledResult<void> = { status: 'fulfilled', value: undefined };
 		try {
@@ -312,6 +340,7 @@ export class PluginDependencies {
 			result = { status: 'rejected', reason: cause };
 			this.#report(owner.id, 'PLUGIN_DEPENDENCY_CLEANUP_FAILED', cause);
 		} finally {
+			this.#bindings.delete(binding);
 			use.binding = undefined;
 			cleanup.finish(result);
 			this.refresh();
@@ -384,7 +413,9 @@ export class PluginDependencies {
 				this.refresh();
 				this.#report(owner.id, 'PLUGIN_DEPENDENCY_SETUP_FAILED', cause);
 			});
-		const binding: ServiceBinding = { scope, services, setup };
+		const binding: ServiceBinding = { owner, use, scope, services, setup };
+		this.#bindings.add(binding);
+		use.failed = undefined;
 		use.binding = binding;
 	}
 
@@ -393,7 +424,9 @@ export class PluginDependencies {
 		const services: ServiceRegistration[] = [];
 		for (const [id, name] of Object.values(use.selection)) {
 			const registration = this.#owners.get(id)?.services.get(name);
-			if (!registration || !this.#availableFor(id, owner.dependsOn[id]) || !registration.isCurrent()) return;
+			const range = providerRange(owner, id);
+			if (!registration || range === undefined || !this.#availableFor(id, range) || !registration.isCurrent())
+				return;
 			services.push(registration);
 		}
 		return services;

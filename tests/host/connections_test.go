@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,9 +35,10 @@ type localConnection struct {
 	host                                 hostProcess
 	owner                                device
 	events                               chan string
+	listings                             atomic.Int64
 }
 
-func (f *localConnection) start(t *testing.T, plugin string) {
+func (f *localConnection) start(t *testing.T, plugins ...string) {
 	t.Helper()
 	repo := packageRepository(t)
 	f.dir = t.TempDir()
@@ -44,7 +46,9 @@ func (f *localConnection) start(t *testing.T, plugin string) {
 	f.owner.connect(t, &f.host, true)
 	var source catalog.Repository
 	f.owner.call(t, "POST", marketBase+"/repositories", encode(t, map[string]string{"url": repo}), 201, &source)
-	installPackage(t, &f.owner, source.ID, plugin)
+	for _, plugin := range plugins {
+		installPackage(t, &f.owner, source.ID, plugin)
+	}
 
 	peerPath := filepath.Join(t.TempDir(), "peer")
 	build := exec.CommandContext(t.Context(), "go", "build", "-mod=readonly", "-buildvcs=false", "-o", peerPath, "./server")
@@ -75,6 +79,10 @@ func (f *localConnection) start(t *testing.T, plugin string) {
 			var message struct{ Event string }
 			if decoder.Decode(&message) != nil {
 				return
+			}
+			if message.Event == "listed" {
+				f.listings.Add(1)
+				continue
 			}
 			select {
 			case f.events <- message.Event:
