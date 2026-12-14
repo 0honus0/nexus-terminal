@@ -91,6 +91,11 @@ export function sortMarketplacePlugins(plugins: readonly MarketplaceCatalogPlugi
 	}));
 }
 
+// 发现卡片和详情初始选项共用同一规则，不改变升级检查使用的完整版本顺序。
+export function defaultMarketplaceRelease(versions: MarketplaceCatalogPlugin['versions']) {
+	return versions.find((entry) => !prerelease(entry.package.version)) ?? versions[0];
+}
+
 export function isMarketplaceUpdate(item: MarketplacePlugin, candidate: MarketplaceCatalogPlugin['versions'][number]) {
 	return (
 		item.source.kind === 'repository' &&

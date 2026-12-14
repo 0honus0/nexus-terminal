@@ -399,6 +399,7 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) {
 	items := []plugin{}
 	for _, id := range slices.Sorted(maps.Keys(all.plugins)) {
 		row := plugin{ID: id}
+		var unavailable []release
 		for _, v := range all.plugins[id] {
 			m := v.Package
 			core, _, _ := strings.Cut(m.Version, "+")
@@ -406,8 +407,19 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) {
 			if (kind != "" && m.Nexus.Kind != kind) || (filter == "stable" && pre) || (filter == "prerelease" && !pre) || !m.matches(keyword) {
 				continue
 			}
+			// 前端按版本稳定排序；同版优先展示当前宿主可选的来源，保留其他来源供手动查看。
+			// 仅复用安装计划的单包判断，不在搜索过程中解析依赖或修改安装来源。
+			if len(all.sources) > 1 && len(all.plugins[id]) > 1 {
+				c := candidate{Step: Step{Package: m}}
+				c.selectDistribution(v.Distributions)
+				if c.blocker != nil {
+					unavailable = append(unavailable, v)
+					continue
+				}
+			}
 			row.Versions = append(row.Versions, v)
 		}
+		row.Versions = append(row.Versions, unavailable...)
 		if len(row.Versions) > 0 {
 			items = append(items, row)
 		}

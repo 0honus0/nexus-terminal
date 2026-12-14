@@ -54,3 +54,37 @@ test('已安装搜索临时展开命中组，换词重置临时折叠，清空�
 		await expect(builtin).toHaveAttribute('aria-expanded', 'false');
 	}
 });
+
+test('发现卡片与详情的默认正式版本一致，同版本保留宿主的来源顺序', async ({ page, host: _host }) => {
+	const id = '@test/mixed';
+	const primary = '00000000-0000-4000-8000-000000000002';
+	const other = '00000000-0000-4000-8000-000000000001';
+	const versions = [
+		[primary, '2.0.0-beta.1', 'Preview'],
+		[primary, '1.0.0', 'Current'],
+		[other, '1.0.0', 'Legacy'],
+	].map(([repositoryId, version, displayName]) => ({
+		repositoryId,
+		distributions: [],
+		package: {
+			name: id,
+			version,
+			displayName,
+			type: 'module',
+			peerDependencies: { 'nexus-terminal': '>=0.0.2' },
+			nexus: { kind: 'application', entry: { frontend: 'index.js' } },
+		},
+	}));
+	await page.route('**/api/plugins/*/plugins', (route) => route.fulfill({ json: { items: [{ id, versions }] } }));
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Plugin Marketplace', exact: true }).click();
+	const market = page.getByRole('region', { name: 'Plugin Marketplace' });
+	await expect(market.locator('.catalog-card__name')).toHaveText('Current');
+	await market.getByRole('button', { name: 'Search', exact: true }).click();
+	await market.getByRole('searchbox').fill('Current');
+	await market.locator('.catalog-card').click();
+	const choices = page.getByRole('dialog').getByRole('combobox');
+	await expect(choices.last()).toHaveText('1.0.0 · ' + primary);
+	await choices.last().click();
+	await expect(page.getByRole('option', { name: '1.0.0 · ' + other })).toBeVisible();
+});

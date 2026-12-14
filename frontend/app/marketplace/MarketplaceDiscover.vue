@@ -6,7 +6,11 @@
 	import { UiButton, UiEmptyState, UiLoadingTiles, vSelectableAction } from '../../ui/ui-components-api.js';
 	import type { MarketplaceCatalogPlugin } from './marketplace-catalog-types.js';
 	import type { MarketplacePlugin } from './marketplace-types.js';
-	import { marketplaceDescription, marketplacePackageName } from './marketplace-presentation.js';
+	import {
+		defaultMarketplaceRelease,
+		marketplaceDescription,
+		marketplacePackageName,
+	} from './marketplace-presentation.js';
 	const props = defineProps<{
 		plugins?: readonly MarketplaceCatalogPlugin[];
 		installed?: readonly MarketplacePlugin[];
@@ -26,7 +30,7 @@
 			.map((kind) => ({
 				kind,
 				plugins: (props.plugins ?? []).flatMap((plugin) => {
-					const pack = plugin.versions[0]?.package;
+					const pack = defaultMarketplaceRelease(plugin.versions)?.package;
 					if (pack?.nexus.kind !== kind || installedIds.value.has(plugin.id)) return [];
 
 					const name = marketplacePackageName(pack, locale.value);

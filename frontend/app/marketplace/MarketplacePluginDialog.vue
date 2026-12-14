@@ -9,6 +9,7 @@
 	import MarketplaceInstallDialog from './MarketplaceInstallDialog.vue';
 	import type { MarketplaceInstallDialogState } from './marketplace-install-dialog-types.js';
 	import {
+		defaultMarketplaceRelease,
 		isMarketplaceUpdate,
 		marketplaceDescription,
 		marketplaceLabel,
@@ -64,7 +65,8 @@
 					release.value = prerelease(update.version) ? 'prerelease' : 'stable';
 					selection.value = JSON.stringify([update.repositoryId, update.version]);
 				} else {
-					release.value = all.some((item) => !prerelease(item.package.version)) ? 'stable' : 'prerelease';
+					const preferred = defaultMarketplaceRelease(all);
+					release.value = preferred && prerelease(preferred.package.version) ? 'prerelease' : 'stable';
 					selection.value = versions.value[0]?.value ?? '';
 				}
 			}
@@ -81,7 +83,7 @@
 			: undefined,
 	);
 	// 空分类保留包介绍及分类切换，不把另一分类的版本伪装成当前选项，也不允许安装。
-	const displayPackage = computed(() => selected.value?.package ?? sorted.value[0]?.package);
+	const displayPackage = computed(() => selected.value?.package ?? defaultMarketplaceRelease(sorted.value)?.package);
 	const description = computed(
 		() => displayPackage.value && marketplaceDescription(displayPackage.value, locale.value),
 	);
