@@ -13,6 +13,9 @@ import {
 
 type Patch = z.infer<typeof SettingsPatchSchema>;
 
+// 保存、回读和首次初始化各有独立期限，单个迟到回执不能占住整个会话的写队列。
+const settingsRequestTimeout = 5_000;
+
 /** 登录会话共用偏好。界面关闭只释放本地预览，已经提交的保存由会话继续处理。 */
 export class SettingsPreferencesApi {
 	readonly #confirmed;
@@ -76,7 +79,7 @@ export class SettingsPreferencesApi {
 				}
 				const response = await fetch(settingsBase, {
 					method: 'PATCH',
-					signal,
+					signal: AbortSignal.any([signal, AbortSignal.timeout(settingsRequestTimeout)]),
 					headers: { 'content-type': 'application/json' },
 					body: JSON.stringify(patch),
 				});
@@ -109,7 +112,9 @@ export class SettingsPreferencesApi {
 
 	async #refresh(signal: AbortSignal): Promise<void> {
 		signal.throwIfAborted();
-		const response = await fetch(settingsBase, { signal });
+		const response = await fetch(settingsBase, {
+			signal: AbortSignal.any([signal, AbortSignal.timeout(settingsRequestTimeout)]),
+		});
 		if (!response.ok) {
 			await response.body?.cancel();
 			throw new Error('SETTINGS_READ_FAILED');
@@ -124,7 +129,7 @@ export class SettingsPreferencesApi {
 	#initializeLocale(signal: AbortSignal): Promise<void> {
 		return (this.#initializing ??= fetch(settingsBase, {
 			method: 'POST',
-			signal,
+			signal: AbortSignal.any([signal, AbortSignal.timeout(settingsRequestTimeout)]),
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({ locale: this.#confirmed.value.preferences.locale }),
 		})

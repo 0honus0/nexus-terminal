@@ -209,6 +209,56 @@ describe('浏览器偏好', () => {
 		expect(preferences.value.value.theme).toBe('dark');
 	});
 
+	it('确认写入的 HTTP 回执一直挂起时，到期核对并继续本会话的下一项修改', async () => {
+		const deadlines: AbortController[] = [];
+		vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+			const controller = new AbortController();
+			deadlines.push(controller);
+			return controller.signal;
+		});
+		let current = snapshot(1, 'system');
+		const requests: string[] = [];
+		let observer!: PluginStateObserver<SettingsSnapshot>;
+		vi.stubGlobal('fetch', async (_url: string, options?: RequestInit) => {
+			if (options?.method !== 'PATCH') {
+				requests.push('GET');
+				return Response.json(current);
+			}
+			const { theme } = JSON.parse(String(options.body));
+			requests.push(theme);
+			current = snapshot(current.revision + 1, theme);
+			observer.updated(current);
+			if (theme === 'dark') {
+				return new Promise<Response>((_resolve, reject) => {
+					options.signal!.addEventListener('abort', () => reject(options.signal!.reason), { once: true });
+				});
+			}
+			return Response.json(current);
+		});
+		const { preferences, log } = session();
+		try {
+			preferences.connect({
+				subscribe(_topic, _schema, next) {
+					observer = next as PluginStateObserver<SettingsSnapshot>;
+					return () => {};
+				},
+			});
+			await flushPromises();
+			preferences.update({ theme: 'dark' });
+			preferences.update({ theme: 'light' });
+			await flushPromises();
+			expect(requests).toEqual(['GET', 'dark']);
+			expect(preferences.value.value.theme).toBe('light');
+			deadlines.at(-1)?.abort();
+			await flushPromises();
+			expect(requests).toEqual(['GET', 'dark', 'GET', 'light']);
+			expect(current.preferences.theme).toBe('light');
+			expect(log.report).not.toHaveBeenCalled();
+		} finally {
+			preferences.disconnect();
+		}
+	});
+
 	it('退出后修改登录页语言，再登录时重新确认同一版本的服务端偏好', async () => {
 		const persisted = {
 			revision: 5,
