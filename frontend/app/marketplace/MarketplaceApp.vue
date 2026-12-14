@@ -1521,7 +1521,7 @@
 </template>
 <style scoped>
 	.marketplace-app {
-		--marketplace-card-radius: 12px;
+		--marketplace-card-radius: var(--ui-card-radius, 12px);
 		display: flex;
 		flex-direction: column;
 		min-height: 100%;
@@ -1545,7 +1545,7 @@
 		gap: 8px;
 		padding: 5px 6px;
 		border: 1px solid var(--ui-border);
-		border-radius: var(--marketplace-card-radius);
+		border-radius: 12px;
 		background: color-mix(in srgb, var(--ui-surface) 36%, light-dark(white, var(--ui-surface)));
 	}
 	.marketplace-toolbar :deep([data-ui='input']) {

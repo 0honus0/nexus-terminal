@@ -88,3 +88,20 @@ test('发现卡片与详情的默认正式版本一致，同版本保留宿主�
 	await choices.last().click();
 	await expect(page.getByRole('option', { name: '1.0.0 · ' + other })).toBeVisible();
 });
+
+test('市场卡片跟随主题圆角，切回内置主题恢复默认值', async ({ page, host: _host }) => {
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Plugin Marketplace', exact: true }).click();
+	const market = page.getByRole('region', { name: 'Plugin Marketplace' });
+	await market.getByRole('button', { name: 'Manage installed plugins' }).click();
+	const card = market.locator('.installed-card').first();
+	await expect(card).toHaveCSS('border-top-left-radius', '12px');
+	for (const radius of ['0px', '32px', '']) {
+		await page.evaluate((value) => document.documentElement.style.setProperty('--ui-card-radius', value), radius);
+		await expect(card).toHaveCSS('border-top-left-radius', radius || '12px');
+		await expect(market.locator('.marketplace-toolbar [data-ui-part="toolbar-content"]')).toHaveCSS(
+			'border-top-left-radius',
+			'12px',
+		);
+	}
+});
