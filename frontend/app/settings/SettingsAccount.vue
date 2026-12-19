@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { ChevronRight, Eye, EyeOff, LockKeyhole, LogOut, UserRound } from '@lucide/vue';
+	import { Eye, EyeOff, LockKeyhole, LogOut, UserRound } from '@lucide/vue';
 	import { computed, nextTick, onScopeDispose, ref, useId, useTemplateRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import type { AuthApi } from '../../platform/auth/auth-api.js';
@@ -131,26 +131,26 @@
 				ref="editButton"
 				class="account-edit"
 				:title="t('settings.changePassword')"
-				appearance="ghost"
+				appearance="soft"
+				tone="primary"
 				aria-haspopup="dialog"
 				:disabled="changing || signingOut"
 				@click="editing = true"
 			>
-				<template #leading><LockKeyhole :size="16" aria-hidden="true" /></template>
+				<template #leading><LockKeyhole :size="15" aria-hidden="true" /></template>
 				{{ t('settings.changePassword') }}
-				<template #trailing><ChevronRight class="account-chevron" :size="15" aria-hidden="true" /></template>
 			</UiButton>
 			<UiButton
 				class="account-logout"
 				:title="t('auth.logout')"
-				appearance="ghost"
+				appearance="soft"
 				tone="danger"
 				:loading="signingOut"
 				:disabled="changing"
 				loading-animation="spinner"
 				@click="emit('logout')"
 			>
-				<template #leading><LogOut :size="16" aria-hidden="true" /></template>
+				<template #leading><LogOut :size="15" aria-hidden="true" /></template>
 				{{ t('auth.logout') }}
 			</UiButton>
 		</div>
@@ -299,7 +299,9 @@
 		container-type: inline-size;
 		display: flex;
 		align-items: center;
+		justify-content: space-between;
 		gap: 16px;
+		padding: 4px 2px;
 		min-inline-size: 0;
 	}
 	.account-identity {
@@ -307,18 +309,25 @@
 		align-items: center;
 		flex: 1;
 		min-inline-size: 0;
-		justify-content: center;
+		justify-content: flex-start;
 		gap: 12px;
 	}
 	.account-avatar {
 		display: grid;
 		place-items: center;
 		flex: none;
-		inline-size: 38px;
-		block-size: 38px;
-		border-radius: 11px;
-		background: var(--settings-accent);
-		color: var(--ui-surface);
+		inline-size: 42px;
+		block-size: 42px;
+		border-radius: 13px;
+		background: linear-gradient(
+			145deg,
+			color-mix(in srgb, var(--settings-accent) 90%, #ffffff),
+			var(--settings-accent)
+		);
+		color: var(--settings-on-accent, var(--ui-primary-text));
+		box-shadow:
+			0 6px 14px -6px color-mix(in srgb, var(--settings-accent) 55%, transparent),
+			inset 0 1px 0 rgba(255, 255, 255, 0.32);
 		font-size: 17px;
 		font-weight: 700;
 		text-transform: uppercase;
@@ -328,69 +337,51 @@
 		overflow-wrap: anywhere;
 		color: var(--ui-text);
 		font-size: 16px;
-		font-weight: 650;
-		line-height: 1.4;
+		font-weight: 660;
+		letter-spacing: -0.012em;
+		line-height: 1.35;
 	}
 	.account-actions {
-		--ui-button-height: 40px;
-		--ui-button-padding-inline: 10px;
-		--ui-button-gap: 9px;
-		--ui-button-focus-color: var(--settings-accent);
-		--ui-button-focus-shadow: none;
-		--ui-button-disabled-border: transparent;
+		--ui-button-height: 36px;
+		--ui-button-font-size: 12.5px;
 
-		display: grid;
-		grid-template-columns: minmax(0, 1fr);
-		flex: 0 0 calc(50% - 8px);
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 8px;
+		flex: none;
 	}
 	.account-edit,
 	.account-logout {
 		min-inline-size: 0;
-		height: auto;
-		justify-content: flex-start;
-		white-space: normal;
-		line-height: 1.3;
-		text-align: start;
+		white-space: nowrap;
 	}
-	.account-edit {
-		--ui-button-hover-background: var(--settings-soft);
-		--ui-button-active-background: color-mix(in srgb, var(--settings-accent) 13%, transparent);
-		padding-inline-end: 30px;
-	}
-	.account-chevron {
-		position: absolute;
-		inset-inline-end: 10px;
-		color: var(--ui-muted);
-	}
-	.account-logout {
-		--ui-button-text: color-mix(in srgb, var(--ui-danger) 86%, var(--ui-text));
-		--ui-button-hover-background: color-mix(in srgb, var(--ui-danger) 8%, transparent);
-		--ui-button-active-background: color-mix(in srgb, var(--ui-danger) 12%, transparent);
-	}
-	@container (max-width: 500px) {
-		.account-identity {
-			gap: 8px;
+	@container (max-width: 480px) {
+		.account-card {
+			flex-direction: column;
+			align-items: stretch;
+			gap: 12px;
 		}
 		.account-avatar {
-			inline-size: 34px;
-			block-size: 34px;
+			inline-size: 38px;
+			block-size: 38px;
+			border-radius: 11px;
+			font-size: 16px;
 		}
 		.account-username {
-			font-size: 14px;
+			font-size: 15px;
 		}
 		.account-actions {
-			--ui-button-height: 44px;
-			--ui-button-gap: 7px;
-			--ui-button-padding-inline: 6px;
-			flex-basis: auto;
-			min-inline-size: min(112px, 55%);
-			max-inline-size: 60%;
+			--ui-button-height: 38px;
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			gap: 8px;
 		}
-		.account-edit {
-			padding-inline-end: var(--ui-button-padding-inline);
-		}
-		.account-chevron {
-			display: none;
+		.account-edit,
+		.account-logout {
+			inline-size: 100%;
+			justify-content: center;
 		}
 	}
 

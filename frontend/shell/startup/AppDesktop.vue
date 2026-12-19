@@ -87,12 +87,12 @@
 			description: () => t('settings.description'),
 
 			icon: Settings,
-			color: 'var(--ui-app-slate)',
+			color: 'var(--ui-app-violet)',
 			minWidth: 400,
 			scrollMode: 'content',
 
 			get size() {
-				return { width: 800, height: 416 + WindowTitlebarHeights[settings.value.windowTitlebarSize] };
+				return { width: 820, height: 524 + WindowTitlebarHeights[settings.value.windowTitlebarSize] };
 			},
 		},
 		{
@@ -262,11 +262,7 @@
 		:log="log"
 		:escape-action="settings.escapeAction"
 		:window-launcher="windowLauncher"
-		:theme="settings.theme"
-		:wallpaper="settings.wallpaper"
 		@blocked-application="recoverDependency"
-		@update:theme="(theme) => preferences.update({ theme })"
-		@update:wallpaper="(wallpaper) => preferences.update({ wallpaper })"
 		:style="{
 			'--ui-window-titlebar-height': WindowTitlebarHeights[settings.windowTitlebarSize] + 'px',
 			'--ui-compact-window-titlebar-height': CompactWindowTitlebarHeights[settings.windowTitlebarSize] + 'px',

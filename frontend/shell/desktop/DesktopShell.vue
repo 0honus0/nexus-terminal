@@ -1,6 +1,6 @@
 <script setup lang="ts">
 	import type { WindowLauncher } from '../window/window-plugin-api.js';
-	import { ChevronLeft, ChevronRight, MoveDiagonal2, Package, Palette, Plus, X } from '@lucide/vue';
+	import { ChevronLeft, ChevronRight, MoveDiagonal2, Package, Plus, X } from '@lucide/vue';
 	import { useEventListener, useResizeObserver, useTimeoutFn, useWindowSize } from '@vueuse/core';
 	import { PaginationList, PaginationListItem, PaginationRoot } from 'reka-ui';
 	import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, toValue, watch } from 'vue';
@@ -29,8 +29,7 @@
 	import DesktopGrid from './DesktopGrid.vue';
 	import DesktopTileCover from './DesktopTileCover.vue';
 	import DesktopDock from './DesktopDock.vue';
-	import DesktopStylePopover from './DesktopStylePopover.vue';
-	import { useDesktopStyle } from './desktop-style.js';
+	import { useDesktopStyle } from '../../ui/ui-desktop-style-api.js';
 	import { useDesktopHistory } from './desktop-history.js';
 	import { useDesktopNavigation } from './desktop-navigation.js';
 	import { useDesktopPreload } from './desktop-preload.js';
@@ -46,8 +45,6 @@
 		desktop,
 		escapeAction,
 		windowLauncher,
-		theme,
-		wallpaper,
 	} = defineProps<{
 		contributions: PluginContributionList;
 		blockedPlugins: ReadonlySet<string>;
@@ -59,17 +56,11 @@
 		desktop: DesktopApi;
 		escapeAction: 'minimize' | 'close';
 		windowLauncher: Pick<WindowLauncher, 'attach'>;
-		theme?: 'system' | 'light' | 'dark';
-		wallpaper?: 'silk' | 'grid' | 'dunes' | 'minimal';
 	}>();
 	const emit = defineEmits<{
 		blockedApplication: [pluginId: string, open: (key: string) => DesktopWindow | undefined];
-		'update:theme': [value: 'system' | 'light' | 'dark'];
-		'update:wallpaper': [value: 'silk' | 'grid' | 'dunes' | 'minimal'];
 	}>();
-	const desktopStyle = useDesktopStyle();
-	const styleOpen = ref(false);
-	const styleTrigger = ref<HTMLElement>();
+	useDesktopStyle();
 	const { t, n, locale } = useI18n({ useScope: 'global' });
 	const { width, height } = useWindowSize({ includeScrollbar: false });
 	const { play } = useUiMotion();
@@ -701,16 +692,6 @@
 					:data-editing="editing || undefined"
 					:data-single-page="(displayPages.length <= 1 && !editing) || undefined"
 				>
-					<DesktopStylePopover
-						v-model:open="styleOpen"
-						:trigger="styleTrigger"
-						:style-value="desktopStyle"
-						:theme="theme"
-						:wallpaper="wallpaper"
-						@update:style-value="(value) => (desktopStyle = value)"
-						@update:theme="emit('update:theme', $event)"
-						@update:wallpaper="emit('update:wallpaper', $event)"
-					/>
 					<PaginationRoot
 						class="desktop-pages"
 						:class="{ 'desktop-pages--dots': !numberedPages }"
@@ -808,19 +789,6 @@
 							{{ n(currentDisplayIndex + 1) }} / {{ n(displayPages.length) }}
 						</span>
 					</PaginationRoot>
-					<span class="desktop-bar__sep" aria-hidden="true" />
-					<button
-						ref="styleTrigger"
-						type="button"
-						class="desktop-bar__style-btn"
-						:aria-expanded="styleOpen"
-						:aria-label="t('desktop.styleButton')"
-						:data-ui-tooltip="t('desktop.styleButton')"
-						@click="styleOpen = !styleOpen"
-					>
-						<Palette :size="16" :stroke-width="1.8" aria-hidden="true" />
-						<span class="desktop-bar__style-dot" :data-style="desktopStyle" aria-hidden="true" />
-					</button>
 				</div>
 			</footer>
 		</main>
@@ -1084,58 +1052,6 @@
 	.desktop-bar[data-single-page] .desktop-pages :deep(button:disabled) {
 		min-width: 22px;
 		opacity: 0.22;
-	}
-	.desktop-bar__sep {
-		width: 1px;
-		height: 18px;
-		flex: none;
-		background: color-mix(in srgb, var(--ui-border) 78%, transparent);
-		margin-inline: 2px;
-	}
-	.desktop-bar__style-btn {
-		position: relative;
-		display: inline-grid;
-		place-items: center;
-		width: 34px;
-		height: 34px;
-		flex: none;
-		padding: 0;
-		border: 0;
-		border-radius: 50%;
-		background: transparent;
-		color: var(--ui-muted);
-		cursor: pointer;
-		transition:
-			background var(--ui-motion-duration),
-			color var(--ui-motion-duration),
-			transform var(--ui-motion-duration);
-	}
-	.desktop-bar__style-btn:hover,
-	.desktop-bar__style-btn[aria-expanded='true'] {
-		background: color-mix(in srgb, var(--ui-primary) 13%, transparent);
-		color: var(--ui-primary);
-	}
-	.desktop-bar__style-btn:active {
-		transform: scale3d(0.94, 0.94, 1);
-	}
-	.desktop-bar__style-dot {
-		position: absolute;
-		right: 5px;
-		bottom: 5px;
-		width: 7px;
-		height: 7px;
-		border-radius: 50%;
-		box-shadow: 0 0 0 1.5px var(--ui-surface);
-		background: linear-gradient(135deg, #e4b4ca, #7752b4);
-	}
-	.desktop-bar__style-dot[data-style='glass'] {
-		background: linear-gradient(135deg, #8bd8f6, #6355d4);
-	}
-	.desktop-bar__style-dot[data-style='ceramic'] {
-		background: linear-gradient(135deg, #dbe2f5, #5762d5);
-	}
-	.desktop-bar__style-dot[data-style='cream'] {
-		background: linear-gradient(135deg, #f3dec6, #b05c40);
 	}
 	.desktop-pages {
 		position: relative;

@@ -228,21 +228,21 @@
 	--ui-desktop-pill-bg: light-dark(rgba(255, 255, 255, 0.88), rgba(28, 32, 46, 0.86));
 	--ui-desktop-pill-border: light-dark(rgba(208, 216, 232, 0.85), rgba(255, 255, 255, 0.11));
 
+	/* 云石浅灰专属：雕塑感柔和云石光面切层（无点阵，与「极简点阵」彻底区分） */
+	--ui-wallpaper-ceramic-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 900' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='m1' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23ffffff' stop-opacity='0.52'/%3E%3Cstop offset='55%25' stop-color='%23c6d1e6' stop-opacity='0.22'/%3E%3Cstop offset='100%25' stop-color='%2399aac9' stop-opacity='0.14'/%3E%3C/linearGradient%3E%3ClinearGradient id='m2' x1='1' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%23b2c0dc' stop-opacity='0.26'/%3E%3Cstop offset='60%25' stop-color='%23dde4f2' stop-opacity='0.20'/%3E%3Cstop offset='100%25' stop-color='%238c9ec0' stop-opacity='0.16'/%3E%3C/linearGradient%3E%3ClinearGradient id='m3' x1='0' y1='1' x2='1' y2='0'%3E%3Cstop offset='0%25' stop-color='%238b9dc2' stop-opacity='0.22'/%3E%3Cstop offset='100%25' stop-color='%23e8edf7' stop-opacity='0.08'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M-40 -20 L 920 -20 C 780 280, 560 470, -40 620 Z' fill='url(%23m1)'/%3E%3Cpath d='M920 -20 C 780 280, 560 470, -40 620' fill='none' stroke='%23ffffff' stroke-opacity='0.58' stroke-width='1.5'/%3E%3Cpath d='M1480 120 C 1120 260, 820 510, 420 920 L 1480 920 Z' fill='url(%23m2)'/%3E%3Cpath d='M1480 120 C 1120 260, 820 510, 420 920' fill='none' stroke='%23ffffff' stroke-opacity='0.52' stroke-width='1.5'/%3E%3Cpath d='M1480 460 C 1180 560, 960 720, 760 920 L 1480 920 Z' fill='url(%23m3)'/%3E%3Cpath d='M1480 460 C 1180 560, 960 720, 760 920' fill='none' stroke='%23ffffff' stroke-opacity='0.38' stroke-width='1.3'/%3E%3C/svg%3E");
 	--ui-wallpaper-silk:
-		radial-gradient(circle, light-dark(rgba(92, 104, 136, 0.13), rgba(152, 166, 200, 0.15)) 1px, transparent 1px) 0
-			0 / 24px 24px,
-		var(--ui-wallpaper-grid-svg) center / cover no-repeat,
+		var(--ui-wallpaper-ceramic-svg) center / cover no-repeat,
 		radial-gradient(
-			ellipse 72% 52% at 50% 0%,
-			light-dark(rgba(255, 255, 255, 0.88), rgba(120, 134, 180, 0.16)),
-			transparent 68%
+			ellipse 76% 56% at 16% 8%,
+			light-dark(rgba(255, 255, 255, 0.94), rgba(146, 162, 206, 0.2)),
+			transparent 66%
 		),
 		radial-gradient(
-			ellipse 60% 50% at 84% 88%,
-			light-dark(rgba(164, 180, 224, 0.24), rgba(82, 102, 164, 0.18)),
+			ellipse 62% 52% at 86% 86%,
+			light-dark(rgba(154, 170, 212, 0.34), rgba(78, 96, 152, 0.28)),
 			transparent 64%
 		),
-		linear-gradient(180deg, light-dark(#f4f6fb, #13151e), light-dark(#e8ecf6, #181c28));
+		linear-gradient(155deg, light-dark(#f2f4fa, #131620), light-dark(#e2e7f2, #1a1f2e));
 
 	--ui-marketplace-tile-background: linear-gradient(
 		155deg,

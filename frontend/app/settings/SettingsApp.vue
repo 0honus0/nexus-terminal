@@ -19,6 +19,7 @@
 	import type { LogApi } from '../../platform/log/log-api.js';
 	import { UiButton, UiFormRow, UiScrollArea, UiSelect, UiSlider, UiSwitch } from '../../ui/ui-components-api.js';
 	import { finishUiMotion, useUiMotion } from '../../ui/ui-motion-api.js';
+	import { useDesktopStyle, type DesktopStyle } from '../../ui/ui-desktop-style-api.js';
 	import { useUiThemes } from '../../ui/ui-theme-api.js';
 	import {
 		AnimationSpeedSchema,
@@ -69,6 +70,38 @@
 		{ value: 'dark', icon: Moon },
 		{ value: 'system', icon: Monitor },
 	] as const;
+	const desktopStyle = useDesktopStyle();
+	const desktopStyles: readonly {
+		id: DesktopStyle;
+		canvas: string;
+		cardA: string;
+		cardB: string;
+	}[] = [
+		{
+			id: 'pastel',
+			canvas: 'linear-gradient(150deg, #f4f0fa, #e8edf9)',
+			cardA: 'linear-gradient(150deg, #faedf3, #edd4e2)',
+			cardB: 'linear-gradient(150deg, #eff7ff, #d4e6fc)',
+		},
+		{
+			id: 'glass',
+			canvas: 'linear-gradient(135deg, #b89ef9, #7fd3f7)',
+			cardA: 'rgba(255, 255, 255, 0.78)',
+			cardB: 'rgba(255, 255, 255, 0.56)',
+		},
+		{
+			id: 'ceramic',
+			canvas: 'linear-gradient(150deg, #f2f4fa, #dfe5f2)',
+			cardA: '#ffffff',
+			cardB: '#e8eefc',
+		},
+		{
+			id: 'cream',
+			canvas: 'linear-gradient(150deg, #faf4ea, #ece0ce)',
+			cardA: 'linear-gradient(150deg, #fbede8, #efd4ca)',
+			cardB: 'linear-gradient(150deg, #eff6f0, #d8e8dc)',
+		},
+	];
 	const wallpaperOptions = computed(() =>
 		DesktopWallpaperSchema.options.map((value) => ({ value, label: t('settings.appearance.wallpapers.' + value) })),
 	);
@@ -156,10 +189,13 @@
 						:aria-controls="id + '-panel-' + section.id"
 						@click="openModule = openModule === section.id ? null : section.id"
 					>
-						<component :is="section.icon" :size="17" aria-hidden="true" />
-						{{ t(section.title) }}
+						<span class="settings-trigger__icon" aria-hidden="true">
+							<component :is="section.icon" :size="16" :stroke-width="1.9" />
+						</span>
+						<span class="settings-trigger__label">{{ t(section.title) }}</span>
 						<component
 							:is="openModule === section.id ? ChevronUp : ChevronDown"
+							class="settings-trigger__chevron"
 							:size="15"
 							aria-hidden="true"
 						/>
@@ -283,6 +319,38 @@
 								</div>
 							</div>
 						</div>
+						<div class="style-field">
+							<span>{{ t('desktop.styleTitle') }}</span>
+							<div class="style-options" role="group" :aria-label="t('desktop.styleTitle')">
+								<button
+									v-for="item in desktopStyles"
+									:key="item.id"
+									type="button"
+									class="style-option"
+									:aria-pressed="desktopStyle === item.id"
+									@click="desktopStyle = item.id"
+								>
+									<span
+										class="style-option__thumb"
+										:style="{ background: item.canvas }"
+										aria-hidden="true"
+									>
+										<i :style="{ background: item.cardA }" />
+										<i :style="{ background: item.cardB }" />
+									</span>
+									<span class="style-option__meta">
+										<strong>{{ t(`desktop.styles.${item.id}`) }}</strong>
+										<span>{{ t(`desktop.styles.${item.id}Desc`) }}</span>
+									</span>
+									<Check
+										v-if="desktopStyle === item.id"
+										class="settings-choice-check"
+										:size="12"
+										aria-hidden="true"
+									/>
+								</button>
+							</div>
+						</div>
 					</div>
 					<div v-else-if="section.id === 'window' && openModule === section.id" class="settings-window">
 						<div class="settings-rows">
@@ -326,6 +394,8 @@
 								<span>{{ t('settings.animationPreview') }}</span>
 								<span ref="trial" class="trial-window" aria-hidden="true"><Terminal :size="13" /></span>
 								<UiButton
+									appearance="soft"
+									tone="primary"
 									:title="t('settings.playPreview')"
 									:disabled="!previewEnabled"
 									@click="playPreview"
@@ -400,27 +470,68 @@
 
 <style scoped>
 	.settings-scroll {
+		--_settings-bg-top: light-dark(
+			color-mix(in srgb, var(--ui-primary) 4.5%, #faf9fd),
+			color-mix(in srgb, var(--ui-primary) 7%, #1c1926)
+		);
+		--_settings-bg-bottom: light-dark(
+			color-mix(in srgb, var(--ui-primary) 2.5%, #f2f3f9),
+			color-mix(in srgb, var(--ui-primary) 4%, #15131e)
+		);
 		block-size: 100%;
+		background:
+			radial-gradient(
+				ellipse 68% 46% at 10% 0%,
+				light-dark(
+					color-mix(in srgb, var(--ui-primary) 12%, transparent),
+					color-mix(in srgb, var(--ui-primary) 18%, transparent)
+				),
+				transparent 64%
+			),
+			radial-gradient(
+				ellipse 56% 42% at 92% 6%,
+				light-dark(rgba(138, 198, 240, 0.15), rgba(44, 120, 168, 0.13)),
+				transparent 60%
+			),
+			radial-gradient(
+				ellipse 54% 46% at 84% 92%,
+				light-dark(rgba(232, 168, 206, 0.13), rgba(146, 62, 112, 0.11)),
+				transparent 64%
+			),
+			radial-gradient(
+					circle,
+					light-dark(rgba(96, 82, 134, 0.06), rgba(206, 194, 236, 0.055)) 1px,
+					transparent 1px
+				)
+				0 0 / 26px 26px,
+			linear-gradient(180deg, var(--_settings-bg-top) 0%, var(--_settings-bg-bottom) 100%);
 	}
 	.settings-app {
-		--settings-accent: light-dark(#386047, #a5cfad);
-		--settings-on-accent: light-dark(white, #143427);
-		--settings-soft: color-mix(in srgb, var(--settings-accent) 6%, var(--ui-surface));
-		--settings-tint: color-mix(in srgb, var(--settings-accent) 10%, var(--ui-surface));
-		--settings-line: color-mix(in srgb, var(--settings-accent) 12%, var(--ui-border));
+		--settings-accent: var(--ui-primary);
+		--settings-on-accent: var(--ui-primary-text);
+		--settings-soft: light-dark(
+			color-mix(in srgb, var(--settings-accent) 5.5%, #ffffff),
+			color-mix(in srgb, var(--settings-accent) 8%, #252134)
+		);
+		--settings-tint: light-dark(
+			color-mix(in srgb, var(--settings-accent) 11%, #ffffff),
+			color-mix(in srgb, var(--settings-accent) 18%, #29243b)
+		);
+		--settings-line: color-mix(in srgb, var(--settings-accent) 16%, var(--ui-border));
+		--settings-card-bg: light-dark(rgba(255, 255, 255, 0.84), rgba(34, 30, 48, 0.84));
+		--settings-card-edge: light-dark(
+			color-mix(in srgb, var(--settings-accent) 15%, rgba(255, 255, 255, 0.92)),
+			color-mix(in srgb, var(--settings-accent) 22%, rgba(255, 255, 255, 0.08))
+		);
 
 		container-type: inline-size;
 		inline-size: 100%;
-		max-inline-size: 840px;
-		padding: 16px clamp(14px, 3vw, 24px) 20px;
+		max-inline-size: 860px;
+		padding: 16px clamp(14px, 3vw, 24px) 24px;
 		margin-inline: auto;
 		display: grid;
-		gap: 9px;
+		gap: 11px;
 		color: var(--ui-text);
-	}
-	.settings-app[data-custom-theme] {
-		--settings-accent: var(--ui-primary);
-		--settings-on-accent: var(--ui-primary-text);
 	}
 	.settings-module,
 	.settings-panel,
@@ -428,73 +539,133 @@
 	.surface-options > * {
 		min-inline-size: 0;
 	}
+	.settings-module {
+		border-radius: min(var(--ui-tile-radius, 18px), 18px);
+		background: var(--settings-card-bg);
+		box-shadow:
+			0 8px 24px -12px light-dark(rgba(48, 36, 84, 0.12), rgba(0, 0, 0, 0.44)),
+			0 1px 3px light-dark(rgba(48, 36, 84, 0.05), rgba(0, 0, 0, 0.24)),
+			inset 0 1px 0 var(--ui-tile-rim, rgba(255, 255, 255, 0.88)),
+			inset 0 0 0 1px var(--settings-card-edge);
+		overflow: hidden;
+	}
 	.settings-module h2 {
 		margin: 0;
 	}
-	.settings-trigger,
 	.theme-option {
 		display: flex;
 		align-items: center;
-		gap: 9px;
-		border-radius: 9px;
+		gap: 10px;
+		border-radius: 12px;
 		border: 1px solid var(--settings-line);
-		background: var(--ui-surface);
+		background: var(--settings-soft);
 		color: var(--ui-text);
 		cursor: pointer;
 		font: inherit;
+		transition:
+			background-color var(--ui-motion-duration),
+			border-color var(--ui-motion-duration),
+			color var(--ui-motion-duration);
 	}
 	.settings-trigger {
+		display: flex;
+		align-items: center;
+		gap: 10px;
 		inline-size: 100%;
-		min-block-size: 40px;
-		padding: 8px 12px;
+		min-block-size: 46px;
+		padding: 9px 14px;
+		border: 0;
+		border-radius: min(var(--ui-tile-radius, 18px), 18px);
+		background: transparent;
+		color: var(--ui-text);
+		cursor: pointer;
+		font: inherit;
 		text-align: start;
 		font-size: 14px;
-		font-weight: 620;
+		font-weight: 630;
+		letter-spacing: -0.01em;
+		transition:
+			background-color var(--ui-motion-duration),
+			color var(--ui-motion-duration);
 	}
-	.settings-trigger > svg:last-child {
+	.settings-trigger__icon {
+		display: grid;
+		place-items: center;
+		inline-size: 28px;
+		block-size: 28px;
+		border-radius: 9px;
+		background: color-mix(in srgb, var(--settings-accent) 10%, transparent);
+		color: var(--settings-accent);
+		flex: none;
+		transition:
+			background-color var(--ui-motion-duration),
+			color var(--ui-motion-duration);
+	}
+	.settings-trigger[aria-expanded='false'] .settings-trigger__icon {
+		background: color-mix(in srgb, var(--ui-text) 6%, transparent);
+		color: var(--ui-muted);
+	}
+	.settings-trigger__label {
+		min-inline-size: 0;
+	}
+	.settings-trigger__chevron {
 		margin-inline-start: auto;
+		color: var(--ui-muted);
+		flex: none;
 	}
-	.settings-trigger[aria-expanded='false'] > svg,
 	.theme-option[aria-pressed='false'] > svg {
 		color: var(--ui-muted);
 	}
 	.settings-module:has(> h2 > .settings-trigger[aria-expanded='true']) {
-		border-radius: 9px;
-		outline: 1px solid var(--settings-line);
-		outline-offset: -1px;
+		box-shadow:
+			0 12px 30px -12px light-dark(rgba(48, 36, 84, 0.16), rgba(0, 0, 0, 0.5)),
+			0 2px 6px -1px light-dark(rgba(48, 36, 84, 0.06), rgba(0, 0, 0, 0.26)),
+			inset 0 1px 0 var(--ui-tile-rim, rgba(255, 255, 255, 0.9)),
+			inset 0 0 0 1px color-mix(in srgb, var(--settings-accent) 24%, transparent);
 	}
 	.settings-trigger[aria-expanded='true'] {
-		border-color: transparent;
-		border-radius: 9px 9px 0 0;
-		background: color-mix(in srgb, var(--settings-accent) 12%, var(--ui-surface));
+		border-radius: min(var(--ui-tile-radius, 18px), 18px) min(var(--ui-tile-radius, 18px), 18px) 0 0;
+		background: color-mix(in srgb, var(--settings-accent) 7.5%, transparent);
+		color: var(--ui-text);
+	}
+	.settings-trigger[aria-expanded='true'] .settings-trigger__chevron {
 		color: var(--settings-accent);
 	}
 	.settings-trigger:focus-visible,
 	.theme-option:focus-visible,
+	.style-option:focus-visible,
 	.color-picker:focus-within {
 		outline: 2px solid var(--settings-accent);
-		outline-offset: 2px;
+		outline-offset: -2px;
 	}
 	@media (hover: hover) {
 		.settings-trigger[aria-expanded='true']:hover {
-			background: color-mix(in srgb, var(--settings-accent) 16%, var(--ui-surface));
+			background: color-mix(in srgb, var(--settings-accent) 11%, transparent);
 		}
-		.settings-trigger[aria-expanded='false']:hover,
+		.settings-trigger[aria-expanded='false']:hover {
+			background: color-mix(in srgb, var(--settings-accent) 5%, transparent);
+		}
+		.settings-trigger[aria-expanded='false']:hover .settings-trigger__icon {
+			background: color-mix(in srgb, var(--settings-accent) 11%, transparent);
+			color: var(--settings-accent);
+		}
 		.theme-option:hover,
 		.color-picker:hover {
-			border-color: var(--settings-accent);
+			border-color: color-mix(in srgb, var(--settings-accent) 55%, var(--settings-line));
 		}
 	}
 	.settings-panel {
-		padding: 8px 10px;
+		padding: 13px 15px 15px;
+		border-top: 1px solid color-mix(in srgb, var(--settings-accent) 14%, transparent);
 	}
 	.settings-appearance {
 		display: grid;
 		grid-template:
 			'preview source' auto
 			'preview mode' auto
-			'preview surfaces' auto / minmax(0, 1.2fr) minmax(310px, 1fr);
-		gap: 9px 18px;
+			'preview surfaces' auto
+			'styles styles' auto / minmax(0, 1.18fr) minmax(300px, 1fr);
+		gap: 10px 16px;
 	}
 	.settings-source {
 		grid-area: source;
@@ -533,17 +704,20 @@
 		position: relative;
 		display: grid;
 		place-items: center;
-		min-block-size: 128px;
-		border-radius: 11px;
+		min-block-size: 124px;
+		border-radius: 14px;
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--settings-accent) 16%, var(--ui-border));
 		overflow: hidden;
 	}
 	[data-wallpaper='silk'] {
 		background: var(--ui-wallpaper-silk);
+		background-size: cover;
 	}
 	[data-wallpaper='grid'] {
 		background: var(--ui-wallpaper-grid);
 		background-size:
 			10px 10px,
+			cover,
 			cover,
 			cover,
 			cover;
@@ -554,6 +728,7 @@
 	}
 	[data-wallpaper='minimal'] {
 		background: var(--ui-wallpaper-minimal);
+		background-size: cover;
 	}
 	.preview-icons {
 		position: absolute;
@@ -631,6 +806,7 @@
 		opacity: 0.65;
 	}
 	.mode-field,
+	.style-field,
 	.surface-options > div {
 		display: grid;
 		align-content: space-between;
@@ -638,6 +814,80 @@
 		color: var(--ui-muted);
 		font-size: 12px;
 		font-weight: 570;
+	}
+	.style-field {
+		grid-area: styles;
+		margin-top: 4px;
+	}
+	.style-options {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 8px;
+	}
+	.style-option {
+		position: relative;
+		display: flex;
+		align-items: center;
+		gap: 9px;
+		min-width: 0;
+		padding: 8px 10px;
+		border: 1px solid var(--settings-line);
+		border-radius: 12px;
+		background: var(--settings-soft);
+		color: var(--ui-text);
+		text-align: start;
+		cursor: pointer;
+		transition:
+			border-color var(--ui-motion-duration),
+			background var(--ui-motion-duration);
+	}
+	.style-option:hover {
+		border-color: color-mix(in srgb, var(--settings-accent) 55%, var(--settings-line));
+	}
+	.style-option[aria-pressed='true'] {
+		border-color: var(--settings-accent);
+		background: var(--settings-tint);
+	}
+	.style-option__thumb {
+		width: 34px;
+		height: 26px;
+		flex: none;
+		padding: 3px;
+		border-radius: 7px;
+		border: 1px solid rgba(0, 0, 0, 0.08);
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 2.5px;
+		box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+	}
+	.style-option__thumb i {
+		display: block;
+		width: 100%;
+		height: 100%;
+		border-radius: 3px;
+		box-shadow: 0 1px 2px rgba(24, 20, 48, 0.12);
+	}
+	.style-option__meta {
+		display: grid;
+		min-width: 0;
+		gap: 1px;
+	}
+	.style-option__meta strong {
+		font-size: 12px;
+		font-weight: 600;
+		line-height: 1.25;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.style-option__meta span {
+		font-size: 10.5px;
+		font-weight: 420;
+		color: var(--ui-muted);
+		line-height: 1.25;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.mode-field {
 		grid-area: mode;
@@ -745,9 +995,10 @@
 	.settings-rows {
 		display: grid;
 		gap: 5px;
-		padding: 8px 12px;
-		border-radius: 10px;
+		padding: 10px 13px;
+		border-radius: 13px;
 		background: var(--settings-soft);
+		border: 1px solid color-mix(in srgb, var(--settings-accent) 12%, transparent);
 		--ui-primary: var(--settings-accent);
 		--ui-primary-text: var(--settings-on-accent);
 		--ui-select-background: var(--settings-tint);
@@ -755,9 +1006,6 @@
 		--ui-select-center-inset: 17px;
 		--ui-select-font-size: 12px;
 		--ui-form-control-width: 100%;
-		--ui-button-background: var(--ui-surface);
-		--ui-button-border: var(--settings-line);
-		--ui-button-text: var(--settings-accent);
 	}
 	.settings-row,
 	.animation-speed,
@@ -813,7 +1061,11 @@
 				'source' auto
 				'preview' clamp(116px, 36cqi, 186px)
 				'mode' auto
-				'surfaces' auto / minmax(0, 1fr);
+				'surfaces' auto
+				'styles' auto / minmax(0, 1fr);
+		}
+		.style-options {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
 		}
 		.desktop-preview {
 			min-block-size: 0;
