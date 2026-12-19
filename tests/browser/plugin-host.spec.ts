@@ -689,6 +689,7 @@ test('联动更新先预览版本变更，确认后提交目标和计划摘要�
 	const entries = [
 		{ id: '@example/transport', name: 'Transport', old: '1.2.3', next: '2.0.0' },
 		{ id: '@example/workspace', name: 'Workspace', old: '1.5.0', next: '2.1.0' },
+		{ id: '@example/shared', name: 'Shared', old: '1.0.0', next: '1.0.0' },
 		{ id: '@example/consumer', name: 'Consumer', old: '0.8.0', next: '1.0.0' },
 	];
 	const steps = entries.map(({ id, name, old, next }) => {
@@ -710,7 +711,7 @@ test('联动更新先预览版本变更，确认后提交目标和计划摘要�
 			},
 			source,
 			repository,
-			action: 'update',
+			action: old === next ? 'reuse' : 'update',
 			enabled: true,
 			...(id === entries[0].id && {
 				distribution: {
@@ -774,7 +775,7 @@ test('联动更新先预览版本变更，确认后提交目标和计划摘要�
 							pluginId: entries[0]!.id,
 							required: '^2.0.0',
 							actual: entries[0]!.old,
-							path: [entries[2]!.id, entries[0]!.id],
+							path: [entries[3]!.id, entries[0]!.id],
 						},
 					],
 				}
@@ -796,7 +797,7 @@ test('联动更新先预览版本变更，确认后提交目标和计划摘要�
 				state: 'succeeded',
 				createdAt: new Date().toISOString(),
 				committed: true,
-				completedPackages: entries.map(({ id }) => id),
+				completedPackages: entries.filter(({ old, next }) => old !== next).map(({ id }) => id),
 			},
 		});
 	});
@@ -805,14 +806,13 @@ test('联动更新先预览版本变更，确认后提交目标和计划摘要�
 	await page.getByRole('button', { name: 'Plugin Marketplace', exact: true }).click();
 	await page.getByRole('button', { name: 'Manage installed plugins', exact: true }).click();
 	await page.getByRole('button', { name: 'Update Workspace to 2.1.0', exact: true }).click();
-	const preview = page.getByRole('dialog', { name: 'Upgrade preview', exact: true });
+	const preview = page.getByRole('region', { name: 'Workspace', exact: true });
 	await expect(preview.getByText('v2.1.0', { exact: true })).toBeVisible();
-	const dialog = page.getByRole('dialog', { name: 'Plugin installation', exact: true });
 	const retry = preview.getByRole('button', { name: 'Retry installation', exact: true });
 	const confirm = preview.getByRole('button', { name: 'Update to 2.1.0', exact: true });
-	const body = preview.getByRole('region', { name: 'Resolve dependencies', exact: true });
-	await expect(body.getByRole('alert')).toContainText('Dependency version mismatch');
-	const blocker = body.getByRole('listitem').filter({ hasText: '@example/transport' });
+	await expect(preview.getByRole('heading', { name: 'Resolve dependencies', exact: true })).toBeVisible();
+	await expect(preview.getByRole('alert')).toContainText('Dependency version mismatch');
+	const blocker = preview.getByRole('listitem').filter({ hasText: '@example/transport' });
 	await expect(blocker).toContainText('@example/transport');
 	await expect(blocker).toContainText('Required version');
 	await expect(blocker).toContainText('^2.0.0');
@@ -834,16 +834,17 @@ test('联动更新先预览版本变更，确认后提交目标和计划摘要�
 	await expect(preview.getByRole('alert')).toContainText('Only install plugins from sources you trust.');
 	await expect(preview.getByRole('alert')).toContainText('@example/transport');
 	await expect(preview.getByRole('alert')).toContainText('native.example');
-	await expect(changes.locator('tbody tr th')).toHaveText(['Workspace', 'Transport', 'Consumer']);
-	await expect(changes.getByText('v1.5.0', { exact: true })).toBeVisible();
+	await expect(changes.locator('tbody tr th')).toHaveText(['Workspace', 'Transport', 'Consumer', 'Shared']);
+	await expect(changes.getByRole('row').filter({ hasText: 'Shared' })).toContainText('Reuse');
+	await expect(changes.getByText('1.5.0', { exact: true })).toBeVisible();
 	expect(submissions).toHaveLength(0);
 	await confirm.click();
 	await expect.poll(() => submissions).toEqual([confirmation]);
-	await expect(dialog.locator('[aria-current="step"]')).toHaveAttribute('aria-label', 'Install packages');
-	await dialog.getByRole('button', { name: 'Retry installation', exact: true }).click();
+	await expect(preview.getByText('Installation did not complete', { exact: true })).toBeVisible();
+	await retry.click();
 	await confirm.click();
 	await expect.poll(() => submissions).toEqual([confirmation, confirmation]);
-	await expect(dialog.locator('[aria-current="step"]')).toHaveAttribute('aria-label', 'Check configuration');
+	await expect(preview.getByText('100%', { exact: true })).toBeVisible();
 });
 
 test('桌面首次渲染时市场卡片已有安装数量和正确尺寸', async ({ page, host: _host }) => {

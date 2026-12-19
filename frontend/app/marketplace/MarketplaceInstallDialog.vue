@@ -184,7 +184,7 @@
 		const steps = visiblePlan.value?.steps ?? [];
 		const rows =
 			groupedUpdate.value || compareVersions.value
-				? [...changes.value, ...steps.filter(({ action }) => action !== 'reuse')]
+				? [...changes.value, ...steps.filter(({ action }) => action === 'reuse')]
 				: steps;
 		if (!compareVersions.value) return rows;
 		const target = rows.find(({ package: item }) => item.name === targetId.value);
