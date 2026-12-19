@@ -389,7 +389,7 @@ for (const keepLoginMethod of [true, false]) {
 	test(`手机通行密钥登录等桌面就绪后一次切换（保留入口 ${keepLoginMethod}）`, async ({ page, host: _host }) => {
 		await page.setViewportSize({ width: 390, height: 844 });
 		const { name: pluginId, version } = fixtureManifest;
-		const baseURL = `/api/auth/plugins/${encodeURIComponent(pluginId)}/passkey/`;
+		const baseURL = `/api/auth/plugins/${Buffer.from(pluginId).toString('base64url')}/passkey/`;
 		const entryURL = `${marketplaceFrontendBase}/${encodeURIComponent(pluginId)}/${version}/index.js`;
 		let signedIn = false;
 		await page.route('**/api/auth/state', (route) =>
@@ -410,9 +410,10 @@ for (const keepLoginMethod of [true, false]) {
 		await page.route('**' + entryURL, (route) =>
 			route.fulfill({
 				contentType: 'text/javascript',
-				body: `export function activate(context) {
+				body: `import { HttpProblemSchema } from 'nexus-terminal/browser';
+				export function activate(context) {
 				context.contribute({ login: [{ id: 'passkey', label: 'Passkey', async start(action) {
-					await fetch(action.baseURL + 'verify', { method: 'POST', signal: action.signal });
+					await action.http.json('verify', HttpProblemSchema.pick({}), { body: {} });
 					await action.onComplete();
 				} }] });
 				context.self.readiness.set({ state: 'ready' });

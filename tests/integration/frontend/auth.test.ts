@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { markRaw, shallowRef } from 'vue';
 import { createI18n } from 'vue-i18n';
+import { z } from 'zod';
+import { PluginHttpError } from '../../../frontend/plugin/sdk/index.js';
 import type { AuthLoginActionApi, AuthLoginEntry } from '../../../frontend/platform/auth/auth-plugin-api.js';
 import { AuthApi, AuthPage, authMessages } from '../../../frontend/platform/auth/auth-api.js';
 import type { AuthState } from '../../../frontend/platform/auth/auth-http-types.js';
@@ -208,7 +210,12 @@ describe('浏览器认证会话', () => {
 	it('插件登录超过交互时限即恢复本地登录，迟到的完成回调无效', async () => {
 		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 		const { auth, signal, log } = fixture();
-		const method = { id: 'fixture', pluginId: 'fixture', label: 'Fixture', baseURL: '/api/auth/plugins/fixture/' };
+		const method = {
+			id: 'fixture',
+			pluginId: 'fixture',
+			label: 'Fixture',
+			baseURL: '/api/auth/plugins/Zml4dHVyZQ/fixture/',
+		};
 		const fetch = vi
 			.fn<typeof globalThis.fetch>()
 			.mockResolvedValueOnce(Response.json({ ...signedOut, methods: [method] }));
@@ -262,7 +269,7 @@ describe('浏览器认证会话', () => {
 		try {
 			await auth.refresh();
 			const login = auth
-				.runPluginLogin('/api/auth/plugins/fixture/', signal.signal, (action) => action.onComplete())
+				.runPluginLogin('/api/auth/plugins/Zml4dHVyZQ/fixture/', signal.signal, (action) => action.onComplete())
 				.catch((cause: unknown) => cause);
 			await vi.advanceTimersByTimeAsync(1000);
 			expect(await login).toBeUndefined();
@@ -282,7 +289,7 @@ describe('浏览器认证会话', () => {
 		const reason = new DOMException('Login cancelled', 'AbortError');
 		const cancelled = vi.fn();
 		const login = auth
-			.runPluginLogin('/api/auth/plugins/fixture/', view.signal, (action) => action.onComplete())
+			.runPluginLogin('/api/auth/plugins/Zml4dHVyZQ/fixture/', view.signal, (action) => action.onComplete())
 			.catch(cancelled);
 		try {
 			await vi.advanceTimersByTimeAsync(0);
@@ -524,7 +531,7 @@ describe('插件登录入口和回跳', () => {
 		id: 'example',
 		pluginId: '@fixture/auth',
 		label: 'Example',
-		baseURL: '/api/auth/plugins/example/',
+		baseURL: '/api/auth/plugins/QGZpeHR1cmUvYXV0aA/example/',
 	};
 
 	function loginEntry(pluginId = method.pluginId) {
@@ -540,6 +547,106 @@ describe('插件登录入口和回跳', () => {
 		} satisfies AuthLoginEntry;
 		return { entry, lifetime, resume };
 	}
+
+	it('登录只允许服务端提供的同源目录和单个步骤', async () => {
+		const { auth, signal } = fixture();
+		const request = vi.fn();
+		vi.stubGlobal('fetch', request);
+		const run = vi.fn();
+		for (const base of [
+			'https://other.example' + method.baseURL,
+			location.origin.replace('://', '://test@') + method.baseURL,
+			'/api/auth/',
+			'/api/auth/plugins/',
+			'/api/plugins/abc/test/',
+			method.baseURL.slice(0, -1),
+			method.baseURL + '?',
+			method.baseURL + '#',
+			method.baseURL + '../other/',
+		]) {
+			await expect(auth.runPluginLogin(base, signal.signal, run)).rejects.toMatchObject({
+				code: 'AUTH_METHOD_UNAVAILABLE',
+			});
+		}
+		expect(run).not.toHaveBeenCalled();
+		await auth.runPluginLogin(method.baseURL, signal.signal, async (action) => {
+			expect(action).not.toHaveProperty('baseURL');
+			for (const step of [
+				'',
+				'.',
+				'..',
+				'/start',
+				'../other',
+				'%2e%2e',
+				'verify?x',
+				'verify#',
+				'https://other.example/',
+			]) {
+				await expect(action.http.json(step, z.unknown(), { body: {} })).rejects.toMatchObject({
+					code: 'AUTH_METHOD_UNAVAILABLE',
+				});
+			}
+		});
+		expect(request).not.toHaveBeenCalled();
+	});
+
+	it('登录请求使用同源 POST，校验回执并复用 SDK 错误类型', async () => {
+		const { auth, signal } = fixture();
+		const request = vi
+			.fn<typeof fetch>()
+			.mockResolvedValueOnce(Response.json({ value: 'valid' }))
+			.mockResolvedValueOnce(Response.json({ value: 42 }))
+			.mockResolvedValueOnce(
+				Response.json({ type: 'about:blank', status: 409, code: 'EXAMPLE_BUSY' }, { status: 409 }),
+			);
+		vi.stubGlobal('fetch', request);
+		const schema = z.object({ value: z.string() });
+		await auth.runPluginLogin(method.baseURL, signal.signal, async ({ http }) => {
+			const options = { body: { id: 42 } };
+			await expect(http.json('start', schema, options)).resolves.toEqual({ value: 'valid' });
+			expect(request).toHaveBeenCalledWith(
+				location.origin + method.baseURL + 'start',
+				expect.objectContaining({
+					method: 'POST',
+					credentials: 'same-origin',
+					mode: 'same-origin',
+					redirect: 'error',
+					headers: { 'content-type': 'application/json' },
+					body: '{"id":42}',
+				}),
+			);
+			await expect(http.json('start', schema, options)).rejects.toBeInstanceOf(z.ZodError);
+			const failure = await http.json('finish', schema, options).catch((error: unknown) => error);
+			expect(failure).toBeInstanceOf(PluginHttpError);
+			expect(failure).toMatchObject({ status: 409, code: 'EXAMPLE_BUSY' });
+		});
+	});
+
+	it('单次登录请求在读取正文时超时，不影响本次操作，结束后客户端失效', async () => {
+		const { auth, signal } = fixture();
+		const deadline = new AbortController();
+		const reason = new DOMException('deadline', 'TimeoutError');
+		const response = Response.json({});
+		vi.spyOn(response, 'json').mockImplementation(async () => {
+			deadline.abort(reason);
+			return {};
+		});
+		const request = vi.fn<typeof fetch>().mockResolvedValueOnce(response).mockResolvedValueOnce(Response.json({}));
+		vi.stubGlobal('fetch', request);
+		let saved!: AuthLoginActionApi;
+		await auth.runPluginLogin(method.baseURL, signal.signal, async (action) => {
+			saved = action;
+			await expect(action.http.json('start', z.unknown(), { body: {}, signal: deadline.signal })).rejects.toBe(
+				reason,
+			);
+			expect(action.signal.aborted).toBe(false);
+			await expect(action.http.json('start', z.unknown(), { body: {} })).resolves.toEqual({});
+		});
+		await expect(saved.http.json('finish', z.unknown(), { body: {} })).rejects.toMatchObject({
+			name: 'AbortError',
+		});
+		expect(request).toHaveBeenCalledTimes(2);
+	});
 
 	it('仅为当前可用插件显示入口，回跳使用同一实例和服务端地址', async () => {
 		const { auth, signal } = fixture();
@@ -565,7 +672,7 @@ describe('插件登录入口和回跳', () => {
 			expect(wrapper.findAll('.auth-method')).toHaveLength(1);
 			await auth.resumePluginLogin(method.id, '?opaque', loginEntries);
 			expect(active.resume).toHaveBeenCalledExactlyOnceWith(
-				expect.objectContaining({ baseURL: method.baseURL }),
+				expect.objectContaining({ http: expect.objectContaining({ json: expect.any(Function) }) }),
 				'?opaque',
 			);
 			expect(foreign.resume).not.toHaveBeenCalled();

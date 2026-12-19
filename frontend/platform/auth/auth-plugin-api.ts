@@ -1,8 +1,17 @@
 import type { Component, MaybeRefOrGetter, Ref } from 'vue';
+import type { z } from 'zod';
+
+export interface AuthLoginHttpApi {
+	/** 向当前登录方式的单个步骤提交 JSON。请求受登录操作和可选的单次取消信号约束。 */
+	json<Schema extends z.ZodType>(
+		step: string,
+		schema: Schema,
+		options: { body: object; signal?: AbortSignal },
+	): Promise<z.output<Schema>>;
+}
 
 export interface AuthLoginActionApi {
-	/** 与该插件的后端登录方式匹配的同源地址。 */
-	readonly baseURL: string;
+	readonly http: AuthLoginHttpApi;
 	readonly signal: AbortSignal;
 
 	/** 通知宿主重新读取服务端会话。 */

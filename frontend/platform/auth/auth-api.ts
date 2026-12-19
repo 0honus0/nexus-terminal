@@ -16,6 +16,7 @@ import {
 	type AuthChangePassword,
 	type AuthState,
 } from './auth-http-types.js';
+import { AuthLoginHttp } from './auth-login-http.js';
 import { pluginLoginMethods } from './auth-methods.js';
 import type { AuthLoginEntries, AuthLoginContribution } from './auth-plugin-api.js';
 
@@ -81,33 +82,27 @@ export class AuthApi {
 		if (!match?.entry.resume) throw new CodedError('AUTH_METHOD_UNAVAILABLE');
 		const { baseURL, entry } = match;
 		const resume = match.entry.resume;
-		const attempt = new AbortController();
-		const signal = AbortSignal.any([this.#signal, attempt.signal, entry.signal, AbortSignal.timeout(35_000)]);
-		try {
-			await pTimeout(
-				this.runPluginLogin(baseURL, signal, (action) => resume(action, query)),
-				{
-					milliseconds: Infinity,
-					signal,
-				},
-			);
-		} finally {
-			// 回跳已返回或失败后，不再接受插件迟到的完成回调。
-			attempt.abort();
-		}
+		const signal = AbortSignal.any([this.#signal, entry.signal, AbortSignal.timeout(35_000)]);
+		await pTimeout(
+			this.runPluginLogin(baseURL, signal, (action) => resume(action, query)),
+			{ milliseconds: Infinity, signal },
+		);
 	}
 
 	async runPluginLogin(baseURL: string, signal: AbortSignal, run: AuthLoginContribution['start']): Promise<void> {
-		signal.throwIfAborted();
-		const url = URL.parse(baseURL, location.origin);
-		if (!url || url.origin !== location.origin || !url.pathname.startsWith('/api/auth/plugins/'))
-			throw new CodedError('AUTH_METHOD_UNAVAILABLE');
-		await run({
-			baseURL,
-			signal,
+		const attempt = new AbortController();
+		const lifetime = AbortSignal.any([this.#signal, signal, attempt.signal]);
+		lifetime.throwIfAborted();
+		try {
+			await run({
+				http: new AuthLoginHttp(baseURL, lifetime),
+				signal: lifetime,
 
-			onComplete: () => this.#confirmPluginSession(signal),
-		});
+				onComplete: () => this.#confirmPluginSession(lifetime),
+			});
+		} finally {
+			attempt.abort();
+		}
 	}
 
 	logout(): Promise<void> {

@@ -35,7 +35,11 @@ export type {
 	PluginContributions,
 } from '../runtime/plugin-contribution-api.js';
 
-export type { AuthLoginActionApi, AuthLoginContribution } from '../../platform/auth/auth-plugin-api.js';
+export type {
+	AuthLoginActionApi,
+	AuthLoginContribution,
+	AuthLoginHttpApi,
+} from '../../platform/auth/auth-plugin-api.js';
 
 export { PluginStatus, type PluginReadiness, type PluginReadinessUpdate } from '../runtime/plugin-state-types.js';
 
@@ -60,7 +64,9 @@ export type {
 	WindowTabsOptions,
 } from '../../shell/window/window-plugin-api.js';
 
-export { PluginHttpError, type PluginHttpClientApi } from '../runtime/plugin-http-client-api.js';
+export { PluginHttpError } from '../../platform/http/plugin-http-api.js';
+
+export type { PluginHttpClientApi } from '../runtime/plugin-http-client-api.js';
 
 export type {
 	PluginStateClientApi,
