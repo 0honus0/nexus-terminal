@@ -68,7 +68,7 @@
 		kind: 'update' | 'recover' | 'open' | 'enable' | 'manage';
 		label: string;
 		ariaLabel: string;
-		variant: 'primary' | 'warning' | 'ghost';
+		tone: 'primary' | 'warning' | 'neutral';
 		loading?: boolean;
 		disabled?: boolean;
 	};
@@ -79,7 +79,7 @@
 				kind: 'update',
 				label: t('marketplace.confirmUpdate'),
 				ariaLabel: t('marketplace.updateNamed', { name: props.name, version: props.updateVersion }),
-				variant: 'primary',
+				tone: 'primary',
 				disabled: props.updateDisabled,
 			};
 		if (props.recovery)
@@ -87,7 +87,7 @@
 				kind: 'recover',
 				label: t('marketplace.dependency.card.' + props.recovery.kind),
 				ariaLabel: t('marketplace.dependency.cardNamed.' + props.recovery.kind, { name: props.name }),
-				variant: 'warning',
+				tone: 'warning',
 				loading: props.recovery.pending,
 			};
 		if (props.status === 'configuration' && props.openable)
@@ -95,14 +95,14 @@
 				kind: 'open',
 				label: t('marketplace.configureApplication'),
 				ariaLabel: t('marketplace.configureNamedApplication', { name: props.name }),
-				variant: 'warning',
+				tone: 'warning',
 			};
 		if (props.status === 'disabled')
 			return {
 				kind: 'enable',
 				label: t('marketplace.enable'),
 				ariaLabel: t('marketplace.enablePlugin'),
-				variant: 'ghost',
+				tone: 'neutral',
 				loading: props.actionBusy,
 			};
 		if (props.openable)
@@ -110,13 +110,13 @@
 				kind: 'open',
 				label: t('marketplace.open'),
 				ariaLabel: t('marketplace.openNamedApplication', { name: props.name }),
-				variant: props.builtin ? 'ghost' : 'primary',
+				tone: props.builtin ? 'neutral' : 'primary',
 			};
 		return {
 			kind: 'manage',
 			label: t('marketplace.manage'),
 			ariaLabel: t('marketplace.manageBuiltin', { name: props.name }),
-			variant: 'ghost',
+			tone: 'neutral',
 		};
 	});
 
@@ -168,8 +168,8 @@
 			</div>
 			<UiButton
 				class="installed-card__action"
-				:class="`is-${quickAction.variant}`"
-				appearance="soft"
+				:tone="quickAction.tone"
+				appearance="chip"
 				density="compact"
 				:disabled="quickAction.disabled"
 				:loading="quickAction.loading"
@@ -351,47 +351,9 @@
 		flex: none;
 		min-inline-size: 64px;
 		--ui-button-height: 30px;
-		--ui-button-radius: 999px;
 		--ui-button-padding-inline: 16px;
 		--ui-button-font-size: 12.5px;
 		--ui-button-font-weight: 650;
-		--ui-button-border: transparent;
-		--ui-button-hover-border: transparent;
-		--ui-button-background-image: none;
-		--ui-button-shadow: none;
-		--ui-button-hover-shadow: none;
-		--ui-button-backdrop-filter: none;
-	}
-	.installed-card__action.is-primary {
-		--ui-button-background: color-mix(
-			in srgb,
-			var(--ui-primary) 13%,
-			var(--ui-tile-chip-bg, rgba(255, 255, 255, 0.6))
-		);
-		--ui-button-text: var(--ui-primary);
-		--ui-button-hover-background: var(--ui-primary);
-		--ui-button-hover-text: var(--ui-primary-text);
-		--ui-button-active-background: color-mix(in srgb, var(--ui-primary) 88%, #000);
-		--ui-button-active-text: var(--ui-primary-text);
-	}
-	.installed-card__action.is-warning {
-		--ui-button-background: color-mix(
-			in srgb,
-			var(--ui-warning) 16%,
-			var(--ui-tile-chip-bg, rgba(255, 255, 255, 0.6))
-		);
-		--ui-button-text: var(--ui-warning);
-		--ui-button-hover-background: var(--ui-warning);
-		--ui-button-hover-text: #ffffff;
-		--ui-button-active-background: color-mix(in srgb, var(--ui-warning) 88%, #000);
-		--ui-button-active-text: #ffffff;
-	}
-	.installed-card__action.is-ghost {
-		--ui-button-background: var(--ui-tile-chip-bg, color-mix(in srgb, var(--ui-text) 6%, var(--ui-background)));
-		--ui-button-text: var(--ui-text);
-		--ui-button-hover-background: color-mix(in srgb, var(--ui-primary) 15%, var(--ui-tile-chip-bg, #ffffff));
-		--ui-button-hover-text: var(--ui-primary);
-		--ui-button-active-background: color-mix(in srgb, var(--ui-primary) 22%, var(--ui-tile-chip-bg, #ffffff));
 	}
 	@container (min-width: 760px) {
 		.installed-card-item {

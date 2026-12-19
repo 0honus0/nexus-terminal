@@ -605,11 +605,10 @@ for (const failure of ['preview', 'submit', 'validate']) {
 		await page.goto('/');
 		await page.getByRole('button', { name: 'Plugin Marketplace', exact: true }).click();
 		await page.getByRole('button', { name: 'View Fixture View', exact: true }).click();
-		const details = page.getByRole('dialog', { name: 'Plugin details' });
-		await details.getByRole('button', { name: 'Install', exact: true }).click();
-		const dialog = page.getByRole('dialog', { name: 'Plugin installation' });
-		await dialog.getByRole('button', { name: 'Retry installation', exact: true }).click();
-		await expect(dialog).toHaveCount(0);
+		const details = page.getByRole('region', { name: 'Fixture View', exact: true });
+		await details.getByRole('button', { name: 'Install now', exact: true }).click();
+		await details.getByRole('button', { name: 'Retry installation', exact: true }).click();
+		await expect(details).toHaveCount(0);
 		expect(previews).toBe(2);
 		expect(submissions).toBe(failure === 'preview' ? 0 : 1);
 	});
@@ -665,19 +664,19 @@ test('纯前端插件引入原生依赖时，窄屏也须明确确认后才会�
 	await page.goto('/');
 	await page.getByRole('button', { name: 'Plugin Marketplace', exact: true }).click();
 	const card = page.getByRole('button', { name: 'View Fixture View', exact: true });
-	const details = page.getByRole('dialog', { name: 'Plugin details' });
-	const preview = page.getByRole('dialog', { name: 'Plugin installation' });
+	const details = page.getByRole('region', { name: 'Fixture View', exact: true });
 	for (const cancel of [true, false]) {
 		await card.click();
-		await details.getByRole('button', { name: 'Install', exact: true }).click();
-		await expect(preview.getByRole('alert')).toContainText(dependency.pluginId);
-		const confirm = preview.getByRole('button', { name: 'Confirm install', exact: true });
+		await details.getByRole('button', { name: 'Install now', exact: true }).click();
+		await expect(details.getByRole('alert')).toContainText(dependency.pluginId);
+		const confirm = details.getByRole('button', { name: 'Confirm install', exact: true });
 		await expect(confirm).toBeInViewport({ ratio: 1 });
 		expect(await confirm.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
 		expect(submissions).toBe(0);
 		if (cancel) {
-			await preview.getByRole('button', { name: 'Cancel', exact: true }).click();
-			await expect(preview).toHaveCount(0);
+			await details.getByRole('button', { name: 'Back', exact: true }).click();
+			await details.getByRole('button', { name: 'Discover', exact: true }).click();
+			await expect(details).toHaveCount(0);
 		} else await confirm.click();
 	}
 	await expect.poll(() => submissions).toBe(1);
@@ -1365,7 +1364,7 @@ for (const { disabling, inventoryFirst } of [
 			},
 		]);
 		if (disabling)
-			await expect(market.locator(`[data-marketplace-plugin="${pluginId}"] > article`)).toHaveAttribute(
+			await expect(market.locator(`[data-marketplace-plugin="${pluginId}"] > [data-status]`)).toHaveAttribute(
 				'data-status',
 				'disabled',
 			);
@@ -1766,7 +1765,7 @@ test('插件 Toast 在全屏窗口内可见并可关闭', async ({ page, host: _
 	await expect(page.locator('[data-ui="toast"]').getByText('Saved 2 item(s).')).toBeVisible();
 });
 
-test('已安装管理弹窗在桌面和窄屏使用对应的默认宽度', async ({ page, host: _host }) => {
+test('已安装管理页在桌面和窄屏沿用市场窗口宽度，返回按钮可见', async ({ page, host: _host }) => {
 	await page.route(installedPluginsPath, (route) =>
 		route.fulfill({
 			json: {
@@ -1787,23 +1786,23 @@ test('已安装管理弹窗在桌面和窄屏使用对应的默认宽度', async
 		}),
 	);
 
+	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await page.goto('/');
 	for (const width of [1440, 390]) {
 		await page.setViewportSize({ width, height: 900 });
 		await page.getByRole('button', { name: 'Plugin Marketplace', exact: true }).click();
 		const market = page.getByRole('region', { name: 'Plugin Marketplace', exact: true });
 		await market.getByRole('button', { name: 'Manage installed plugins' }).click();
-		for (const [name, title, defaultWidth] of [
-			['Settings', 'Settings', 560],
-			['Counter', 'Manage installed plugin', 680],
-		] as const) {
+		const initial = await market.boundingBox();
+		for (const name of ['Settings', 'Counter']) {
 			await market.getByRole('button', { name: 'Manage ' + name, exact: true }).click();
-			const dialog = page.getByRole('dialog', { name: title, exact: true });
-			await expect(dialog).toHaveCSS('width', Math.min(defaultWidth, width - 32) + 'px');
-			if (width === 1440)
-				await expect(dialog.getByRole('button', { name: 'Resize ' + title, exact: true })).toBeVisible();
-			await dialog.getByRole('button', { name: 'Close application' }).click();
-			await expect(dialog).toHaveCount(0);
+			const details = market.getByRole('region', { name, exact: true });
+			const back = details.getByRole('button', { name: 'Installed', exact: true });
+			await expect(back).toBeInViewport({ ratio: 1 });
+			expect(await market.boundingBox()).toEqual(initial);
+			expect(await details.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+			await back.click();
+			await expect(details).toHaveCount(0);
 		}
 		await market.getByRole('button', { name: 'Close application', exact: true }).click();
 		await expect(market).toHaveCount(0);
@@ -3754,33 +3753,31 @@ test('市场管理页展示内置应用，隐藏卡片后仍可打开和恢复�
 	const builtinGroup = market.locator('.marketplace-installed-group').filter({
 		has: page.getByRole('heading', { name: 'Built in', exact: true }),
 	});
-	await expect(builtinGroup.locator('.ui-count')).toHaveText('4');
+	await expect(builtinGroup.getByRole('listitem')).toHaveCount(4);
 	for (const name of ['Plugin Marketplace', 'Settings', 'Logs', 'Backup and Restore']) {
 		const main = market.getByRole('button', { name: 'Manage ' + name, exact: true });
 		const card = market
-			.getByRole('article')
+			.getByRole('listitem')
 			.filter({ has: page.getByRole('button', { name: 'Manage ' + name, exact: true }) });
 		await expect(main).toBeVisible();
 		await expect(card.getByRole('status')).toHaveCount(0);
-		await expect(card.getByText('v' + hostVersion, { exact: true })).toBeVisible();
 		await expect(card.getByText('App', { exact: true })).toHaveCount(0);
 		await expect(card.getByRole('switch')).toHaveCount(0);
 		const open = card.getByRole('button', { name: 'Open ' + name, exact: true });
 		await expect(open).toBeVisible();
 	}
 
-	await market.getByRole('button', { name: 'Search', exact: true }).click();
 	await market.getByRole('searchbox').fill('Logs');
 	await expect(market.getByRole('button', { name: 'Manage Settings' })).toHaveCount(0);
 	await market.getByRole('button', { name: 'Manage Logs' }).click();
-	const details = page.getByRole('dialog', { name: 'Logs' });
+	const details = market.getByRole('region', { name: 'Logs', exact: true });
 	await expect(details.getByRole('button', { name: 'Uninstall' })).toHaveCount(0);
-	await expect(details.getByRole('button', { name: 'Open', exact: true })).toHaveCount(0);
-	await expect(details.getByText('Version ' + hostVersion, { exact: true })).toHaveCSS('font-size', '12px');
+	await expect(details.getByRole('button', { name: 'Open app', exact: true })).toBeVisible();
+	await expect(details.getByText('v' + hostVersion, { exact: true })).toBeVisible();
 	await expect(details.getByText('Frontend activity in this browser session', { exact: true })).toBeVisible();
 	await details.getByRole('switch', { name: 'Show on desktop' }).click();
 	await expect(tile).toHaveCount(0);
-	await details.getByRole('button', { name: 'Close application' }).click();
+	await details.getByRole('button', { name: 'Installed', exact: true }).click();
 	await expect(details).toHaveCount(0);
 	await market.getByRole('button', { name: 'Open Logs', exact: true }).click();
 	const logs = page.getByRole('region', { name: 'Logs', exact: true });

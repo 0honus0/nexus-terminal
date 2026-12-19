@@ -14,6 +14,35 @@
 
 本体的启动和恢复路径应能在零插件环境下工作。保留浏览器 SDK 已有导出。新控件先在使用处开发，出现多个消费者或需要单独发布时再提取。这样无需每个小部件安装一个插件。
 
+## 应用窗口背景
+
+本体在窗口内容区绘制当前壁纸，并按主题叠加一层底色。窗口滚动和内容自行滚动都使用这一层。页面根容器保持透明即可实时跟随设置，卡片、终端和画布仍可绘制自己的背景。
+
+应用在 `context.contribute` 的 `applications` 项中通过可选的 `pageBackground` 声明背景。SDK 从 `nexus-terminal/browser` 导出 `PageBackground` 类型。
+
+| 取值                                                                     | 窗口内容区                                     |
+| ------------------------------------------------------------------------ | ---------------------------------------------- |
+| 省略或 `'inherit'`                                                       | 跟随全局页面背景                               |
+| `'solid'`                                                                | 使用当前主题的 `--ui-surface` 纯色             |
+| `{ custom: 'linear-gradient(var(--ui-background), var(--ui-surface))' }` | 使用单个 CSS `background` 值，支持引用主题变量 |
+
+声明只作用于当前应用的窗口。主题可通过 `--ui-page-overlay` 调整遮罩颜色，或通过 `--ui-page-background` 替换完整背景。插件进入全屏时可在自己的全屏根节点使用 `background: var(--ui-page-background)`。
+
+## 按钮外观
+
+从 `nexus-terminal/browser/ui` 导入 `UiButton`，用 `appearance` 选择外观，用 `tone` 指定语义色。常规按钮使用 `soft`、`solid` 和 `ghost`。其他外观同样由按钮模块处理悬停、按下、加载、焦点和禁用状态。
+
+| 外观      | 用法                                                      |
+| --------- | --------------------------------------------------------- |
+| `raised`  | 有投影的操作按钮。搭配 `density="large"` 可使用 38px 高度 |
+| `chip`    | 紧凑的淡色胶囊，悬停突出语义色                            |
+| `tinted`  | 带边框的浅色按钮，纯图标时使用控件圆角                    |
+| `subtle`  | 卡片内的低强调操作                                        |
+| `link`    | 文字操作，可配前置图标                                    |
+| `segment` | 分段选择。调用方提供 `aria-pressed`、组名称和键盘导航     |
+
+`raised`、`tinted` 和 `subtle` 支持局部 `--ui-button-accent`。`emphasized` 用于强调 `tinted` 和 `chip` 按钮，不改变禁用状态。按钮的 `glass` 外观已移除。桌面玻璃风格仍由全局设置控制。
+
 ## 在业务视图中调整基础组件
 
 `UiButton` 实例公开 `focus(options?: FocusOptions): boolean`。按钮已脱离文档、禁用或位于 inert 区域时返回 false，调用原生聚焦时返回 true。`UiInput` 实例公开 `focus(options?: FocusOptions)` 和 `select()`。搜索框通过 Vue 组件引用聚焦或全选，不查询内部 DOM。

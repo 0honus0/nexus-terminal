@@ -26,6 +26,7 @@ export type {
 } from '../runtime/plugin-browser-api.js';
 
 export type {
+	PageBackground,
 	PluginApplicationContribution,
 	PluginApplicationTileContribution,
 	PluginApplicationTileProps,

@@ -470,41 +470,7 @@
 
 <style scoped>
 	.settings-scroll {
-		--_settings-bg-top: light-dark(
-			color-mix(in srgb, var(--ui-primary) 4.5%, #faf9fd),
-			color-mix(in srgb, var(--ui-primary) 7%, #1c1926)
-		);
-		--_settings-bg-bottom: light-dark(
-			color-mix(in srgb, var(--ui-primary) 2.5%, #f2f3f9),
-			color-mix(in srgb, var(--ui-primary) 4%, #15131e)
-		);
 		block-size: 100%;
-		background:
-			radial-gradient(
-				ellipse 68% 46% at 10% 0%,
-				light-dark(
-					color-mix(in srgb, var(--ui-primary) 12%, transparent),
-					color-mix(in srgb, var(--ui-primary) 18%, transparent)
-				),
-				transparent 64%
-			),
-			radial-gradient(
-				ellipse 56% 42% at 92% 6%,
-				light-dark(rgba(138, 198, 240, 0.15), rgba(44, 120, 168, 0.13)),
-				transparent 60%
-			),
-			radial-gradient(
-				ellipse 54% 46% at 84% 92%,
-				light-dark(rgba(232, 168, 206, 0.13), rgba(146, 62, 112, 0.11)),
-				transparent 64%
-			),
-			radial-gradient(
-					circle,
-					light-dark(rgba(96, 82, 134, 0.06), rgba(206, 194, 236, 0.055)) 1px,
-					transparent 1px
-				)
-				0 0 / 26px 26px,
-			linear-gradient(180deg, var(--_settings-bg-top) 0%, var(--_settings-bg-bottom) 100%);
 	}
 	.settings-app {
 		--settings-accent: var(--ui-primary);

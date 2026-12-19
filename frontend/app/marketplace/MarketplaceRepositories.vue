@@ -129,9 +129,9 @@
 			</UiInput>
 			<UiButton
 				class="repository-add__submit"
-				:class="{ 'is-ready': url.trim().length > 0 }"
+				:emphasized="url.trim().length > 0"
 				type="submit"
-				appearance="soft"
+				appearance="tinted"
 				tone="primary"
 				:aria-label="t('marketplace.addRepository')"
 				:title="t('marketplace.addRepository')"
@@ -292,35 +292,11 @@
 	}
 	.repository-add__submit {
 		--ui-button-height: 34px;
-		--ui-button-radius: 999px;
 		--ui-button-padding-inline: 14px;
 		--ui-button-gap: 5px;
 		--ui-button-font-size: 12.5px;
 		--ui-button-font-weight: 640;
-		--ui-button-background: color-mix(in srgb, var(--ui-primary) 12%, light-dark(#ffffff, var(--ui-surface)));
-		--ui-button-text: var(--ui-primary);
-		--ui-button-border: color-mix(in srgb, var(--ui-primary) 20%, transparent);
-		--ui-button-background-image: none;
-		--ui-button-shadow: none;
-		--ui-button-backdrop-filter: none;
-		--ui-button-hover-background: color-mix(in srgb, var(--ui-primary) 20%, light-dark(#ffffff, var(--ui-surface)));
-		--ui-button-hover-text: var(--ui-primary);
-		--ui-button-hover-border: color-mix(in srgb, var(--ui-primary) 30%, transparent);
-		--ui-button-hover-shadow: none;
-		--ui-button-active-background: color-mix(
-			in srgb,
-			var(--ui-primary) 26%,
-			light-dark(#ffffff, var(--ui-surface))
-		);
-		--ui-button-active-text: var(--ui-primary);
 		flex: none;
-		white-space: nowrap;
-	}
-	.repository-add__submit.is-ready {
-		--ui-button-background: color-mix(in srgb, var(--ui-primary) 18%, light-dark(#ffffff, var(--ui-surface)));
-		--ui-button-border: color-mix(in srgb, var(--ui-primary) 30%, transparent);
-		--ui-button-hover-background: color-mix(in srgb, var(--ui-primary) 26%, light-dark(#ffffff, var(--ui-surface)));
-		--ui-button-hover-border: color-mix(in srgb, var(--ui-primary) 40%, transparent);
 	}
 	.repository-heading {
 		margin: 4px 0 6px;
@@ -453,13 +429,9 @@
 	}
 	.repository-refresh-btn {
 		--ui-button-height: 30px;
-		--ui-button-radius: 999px;
 		--ui-button-padding-inline: 10px;
 		--ui-button-border: transparent;
 		--ui-button-shadow: none;
-	}
-	.repository-row__actions :deep([data-ui='button']) {
-		--ui-button-radius: 999px;
 	}
 	.repository-more {
 		--ui-button-height: 30px;

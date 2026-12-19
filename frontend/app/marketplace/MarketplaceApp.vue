@@ -1189,32 +1189,32 @@
 		<UiToolbar v-if="!inDetailView" v-toast-boundary class="marketplace-toolbar" @keydown.esc="handleSearchEscape">
 			<div class="marketplace-toolbar__inner" :class="{ 'is-no-search': activeTab === 'repositories' }">
 				<div class="marketplace-nav" role="group" :aria-label="t('marketplace.title')" @keydown="navigate">
-					<button
-						type="button"
+					<UiButton
+						appearance="segment"
 						class="marketplace-nav__item"
 						:aria-pressed="activeTab === 'discover'"
 						@click="setTab('discover')"
 					>
 						{{ t('marketplace.discover') }}
-					</button>
-					<button
-						type="button"
+					</UiButton>
+					<UiButton
+						appearance="segment"
 						class="marketplace-nav__item"
 						:aria-label="t('marketplace.tile.manage')"
 						:aria-pressed="activeTab === 'installed'"
 						@click="setTab('installed')"
 					>
 						{{ t('marketplace.installed') }}
-					</button>
-					<button
-						type="button"
+					</UiButton>
+					<UiButton
+						appearance="segment"
 						class="marketplace-nav__item"
 						:aria-label="t('marketplace.repositories')"
 						:aria-pressed="activeTab === 'repositories'"
 						@click="setTab('repositories')"
 					>
 						{{ t('marketplace.repositoriesTab') }}
-					</button>
+					</UiButton>
 				</div>
 
 				<div class="marketplace-tools" :class="{ 'is-refresh-only': activeTab === 'repositories' }">
@@ -1247,7 +1247,7 @@
 					</UiInput>
 					<UiButton
 						class="marketplace-refresh"
-						appearance="ghost"
+						appearance="raised"
 						icon-only
 						:aria-label="t('marketplace.refresh')"
 						:loading="refreshing || (managing && loading)"
@@ -1296,10 +1296,10 @@
 					:aria-label="managedName || t('marketplace.manageInstalled')"
 				>
 					<div class="manage-view__inner">
-						<button type="button" class="manage-back-link" @click="closeManagedView">
+						<UiButton appearance="link" class="manage-back-link" @click="closeManagedView">
 							<ChevronLeft :size="16" :stroke-width="2" aria-hidden="true" />
 							<span>{{ t('marketplace.installed') }}</span>
-						</button>
+						</UiButton>
 
 						<header
 							class="manage-hero"
@@ -1342,9 +1342,9 @@
 							>
 								<UiButton
 									v-if="managedUpdate"
-									class="manage-hero__primary"
 									tone="primary"
-									appearance="solid"
+									density="large"
+									appearance="raised"
 									:disabled="planning || activeIds.has(managed.pluginId)"
 									@click="
 										startInstallation(managedUpdate, {
@@ -1358,7 +1358,8 @@
 								<UiButton
 									v-if="managedLaunch"
 									class="manage-hero__open"
-									appearance="soft"
+									density="large"
+									appearance="raised"
 									:disabled="activeIds.has(managed.pluginId)"
 									@click="emit('openApplication', managedLaunch.key)"
 								>
@@ -1557,7 +1558,8 @@
 										</div>
 										<UiButton
 											class="manage-panel__pill"
-											appearance="soft"
+											appearance="chip"
+											emphasized
 											tone="primary"
 											density="compact"
 											:disabled="planning || activeIds.has(managed.pluginId)"
@@ -1579,8 +1581,8 @@
 										</div>
 										<UiButton
 											ref="uninstallTrigger"
-											class="manage-panel__pill manage-panel__pill--danger"
-											appearance="soft"
+											class="manage-panel__pill"
+											appearance="chip"
 											tone="danger"
 											density="compact"
 											:disabled="activeIds.has(managed.pluginId)"
@@ -1610,10 +1612,10 @@
 					:aria-label="managedBuiltin.label"
 				>
 					<div class="manage-view__inner">
-						<button type="button" class="manage-back-link" @click="closeManagedView">
+						<UiButton appearance="link" class="manage-back-link" @click="closeManagedView">
 							<ChevronLeft :size="16" :stroke-width="2" aria-hidden="true" />
 							<span>{{ t('marketplace.installed') }}</span>
-						</button>
+						</UiButton>
 
 						<header
 							class="manage-hero"
@@ -1633,7 +1635,8 @@
 							<div class="manage-hero__actions">
 								<UiButton
 									class="manage-hero__open"
-									appearance="soft"
+									density="large"
+									appearance="raised"
 									@click="emit('openApplication', managedBuiltin.key)"
 								>
 									{{ t('marketplace.openApp') }}
@@ -1990,10 +1993,6 @@
 			color-mix(in srgb, var(--ui-primary) 4.5%, #faf9fd),
 			color-mix(in srgb, var(--ui-primary) 7%, #1c1926)
 		);
-		--_market-bg-bottom: light-dark(
-			color-mix(in srgb, var(--ui-primary) 2.5%, #f2f3f9),
-			color-mix(in srgb, var(--ui-primary) 4%, #15131e)
-		);
 		position: relative;
 		isolation: isolate;
 		display: flex;
@@ -2001,39 +2000,11 @@
 		flex-direction: column;
 		min-height: 100%;
 		container-type: inline-size;
-		background:
-			radial-gradient(
-				ellipse 68% 44% at 10% 0%,
-				light-dark(
-					color-mix(in srgb, var(--ui-primary) 12%, transparent),
-					color-mix(in srgb, var(--ui-primary) 18%, transparent)
-				),
-				transparent 64%
-			),
-			radial-gradient(
-				ellipse 58% 42% at 92% 4%,
-				light-dark(rgba(138, 198, 240, 0.16), rgba(44, 120, 168, 0.14)),
-				transparent 60%
-			),
-			radial-gradient(
-				ellipse 54% 46% at 84% 92%,
-				light-dark(rgba(232, 168, 206, 0.14), rgba(146, 62, 112, 0.11)),
-				transparent 64%
-			),
-			radial-gradient(
-					circle,
-					light-dark(rgba(96, 82, 134, 0.065), rgba(206, 194, 236, 0.06)) 1px,
-					transparent 1px
-				)
-				0 0 / 26px 26px,
-			linear-gradient(180deg, var(--_market-bg-top) 0%, var(--_market-bg-bottom) 100%);
-		background-attachment: local;
 	}
 
 	/* 顶部悬浮磨砂胶囊导航（去通栏底边框，避免与窗口顶栏形成双层割裂） */
 	.marketplace-toolbar {
 		--ui-control-height: 36px;
-		--ui-button-radius: 999px;
 		position: sticky;
 		top: 0;
 		z-index: 10;
@@ -2079,38 +2050,6 @@
 			inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.98), rgba(255, 255, 255, 0.08));
 		flex: none;
 	}
-	.marketplace-nav__item {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		height: 30px;
-		padding: 0 15px;
-		border: 0;
-		border-radius: 999px;
-		background: transparent;
-		color: var(--ui-muted);
-		font: inherit;
-		font-size: 13px;
-		font-weight: 560;
-		white-space: nowrap;
-		cursor: pointer;
-		transition:
-			background-color 150ms ease,
-			color 150ms ease,
-			box-shadow 150ms ease;
-	}
-	.marketplace-nav__item:hover:not([aria-pressed='true']) {
-		color: var(--ui-text);
-	}
-	.marketplace-nav__item[aria-pressed='true'] {
-		background: light-dark(
-			color-mix(in srgb, var(--ui-primary) 13%, #ffffff),
-			color-mix(in srgb, var(--ui-primary) 26%, var(--ui-surface))
-		);
-		color: var(--ui-primary);
-		font-weight: 660;
-		box-shadow: 0 2px 6px -2px color-mix(in srgb, var(--ui-primary) 26%, transparent);
-	}
 	.marketplace-tools {
 		display: flex;
 		align-items: center;
@@ -2118,7 +2057,6 @@
 		gap: 8px;
 		flex: 0 1 260px;
 		min-inline-size: 0;
-		--ui-button-text: var(--ui-muted);
 	}
 	.marketplace-toolbar :deep([data-ui='input']) {
 		--ui-control-height: 36px;
@@ -2157,16 +2095,6 @@
 	}
 	.marketplace-refresh {
 		--ui-button-height: 36px;
-		--ui-button-radius: 999px;
-		--ui-button-background: light-dark(rgba(255, 255, 255, 0.78), rgba(38, 34, 54, 0.8));
-		--ui-button-border: light-dark(rgba(255, 255, 255, 0.94), rgba(255, 255, 255, 0.1));
-		--ui-button-shadow:
-			0 6px 18px -8px light-dark(rgba(48, 36, 84, 0.14), rgba(0, 0, 0, 0.44)),
-			0 1px 2px light-dark(rgba(48, 36, 84, 0.05), rgba(0, 0, 0, 0.24)),
-			inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.98), rgba(255, 255, 255, 0.08));
-		--ui-button-hover-background: light-dark(#ffffff, color-mix(in srgb, var(--ui-primary) 14%, var(--ui-surface)));
-		--ui-button-hover-border: color-mix(in srgb, var(--ui-primary) 26%, transparent);
-		--ui-button-hover-text: var(--ui-primary);
 		flex: none;
 	}
 
@@ -2292,28 +2220,8 @@
 		gap: 18px;
 	}
 	.manage-back-link {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
 		width: fit-content;
-		height: 30px;
-		padding: 0 10px 0 4px;
 		margin-inline-start: -6px;
-		border: 0;
-		border-radius: 999px;
-		background: transparent;
-		color: var(--ui-muted);
-		font: inherit;
-		font-size: 13px;
-		font-weight: 560;
-		cursor: pointer;
-		transition:
-			background-color 140ms ease,
-			color 140ms ease;
-	}
-	.manage-back-link:hover {
-		background: color-mix(in srgb, var(--ui-text) 6%, transparent);
-		color: var(--ui-text);
 	}
 
 	/* 顶部柔彩马卡龙产品头图横幅 */
@@ -2481,48 +2389,10 @@
 		align-items: center;
 		gap: 10px;
 		flex: none;
-	}
-	.manage-hero__actions :deep([data-ui='button']) {
-		--ui-button-height: 38px;
-		--ui-button-radius: 999px;
-		--ui-button-padding-inline: 20px;
-		--ui-button-font-size: 13px;
-		--ui-button-font-weight: 650;
-		--ui-button-backdrop-filter: none;
-	}
-	.manage-hero__primary {
-		--ui-button-background: var(--_manage-accent);
-		--ui-button-background-image: none;
-		--ui-button-text: light-dark(#ffffff, #161324);
-		--ui-button-border: transparent;
-		--ui-button-shadow: 0 4px 12px -6px color-mix(in srgb, var(--_manage-accent) 44%, transparent);
-		--ui-button-hover-background: color-mix(in srgb, var(--_manage-accent) 88%, #000000);
-		--ui-button-hover-text: light-dark(#ffffff, #161324);
-		--ui-button-hover-border: transparent;
-		--ui-button-hover-shadow: 0 6px 16px -6px color-mix(in srgb, var(--_manage-accent) 56%, transparent);
-		--ui-button-active-background: color-mix(in srgb, var(--_manage-accent) 82%, #000000);
-		--ui-button-active-text: light-dark(#ffffff, #161324);
+		--ui-button-accent: var(--_manage-accent);
 	}
 	.manage-hero__open {
-		--ui-button-background: light-dark(rgba(255, 255, 255, 0.86), rgba(255, 255, 255, 0.12));
-		--ui-button-background-image: none;
 		--ui-button-text: var(--_ink);
-		--ui-button-border: color-mix(in srgb, var(--_manage-accent) 26%, transparent);
-		--ui-button-shadow: 0 3px 10px -6px color-mix(in srgb, var(--_manage-accent) 28%, rgba(28, 22, 58, 0.16));
-		--ui-button-hover-background: color-mix(
-			in srgb,
-			var(--_manage-accent) 14%,
-			light-dark(#ffffff, var(--ui-surface))
-		);
-		--ui-button-hover-text: var(--_ink);
-		--ui-button-hover-border: color-mix(in srgb, var(--_manage-accent) 40%, transparent);
-		--ui-button-hover-shadow: 0 4px 12px -6px color-mix(in srgb, var(--_manage-accent) 34%, rgba(28, 22, 58, 0.18));
-		--ui-button-active-background: color-mix(
-			in srgb,
-			var(--_manage-accent) 22%,
-			light-dark(#ffffff, var(--ui-surface))
-		);
-		--ui-button-active-text: var(--_ink);
 	}
 
 	/* 双卡控制中心 */
@@ -2618,7 +2488,6 @@
 	}
 	.manage-card__footer :deep([data-ui='button']) {
 		--ui-button-height: 40px;
-		--ui-button-radius: 999px;
 		--ui-button-padding-inline: 22px;
 		--ui-button-font-size: 13.5px;
 		--ui-button-font-weight: 640;
@@ -2715,25 +2584,10 @@
 	}
 	.manage-panel__pill {
 		--ui-button-height: 31px;
-		--ui-button-radius: 999px;
 		--ui-button-padding-inline: 15px;
 		--ui-button-font-size: 12.5px;
 		--ui-button-font-weight: 640;
-		--ui-button-border: transparent;
-		--ui-button-shadow: none;
 		flex: none;
-	}
-	.manage-update-callout .manage-panel__pill {
-		--ui-button-background: light-dark(#ffffff, color-mix(in srgb, var(--ui-primary) 22%, var(--ui-surface)));
-		--ui-button-text: var(--ui-primary);
-		--ui-button-hover-background: var(--ui-primary);
-		--ui-button-hover-text: var(--ui-primary-text);
-	}
-	.manage-panel__pill--danger {
-		--ui-button-background: color-mix(in srgb, var(--ui-danger) 12%, light-dark(#ffffff, var(--ui-background)));
-		--ui-button-text: var(--ui-danger);
-		--ui-button-hover-background: var(--ui-danger);
-		--ui-button-hover-text: #ffffff;
 	}
 	.marketplace-uninstall-data {
 		--data-accent: var(--ui-muted);
@@ -2839,7 +2693,6 @@
 		}
 		.manage-hero__actions :deep([data-ui='button']) {
 			inline-size: 100%;
-			--ui-button-radius: 999px;
 		}
 		.manage-card__footer {
 			flex-direction: column-reverse;
@@ -2868,9 +2721,9 @@
 			gap: 1px;
 		}
 		.marketplace-nav__item {
-			height: 28px;
-			padding: 0 9px;
-			font-size: 12px;
+			--ui-button-height: 28px;
+			--ui-button-padding-inline: 9px;
+			--ui-button-font-size: 12px;
 		}
 		.marketplace-tools {
 			flex: 1 1 88px;
@@ -2902,7 +2755,7 @@
 			padding: 9px 10px;
 		}
 		.marketplace-nav__item {
-			padding: 0 8px;
+			--ui-button-padding-inline: 8px;
 		}
 		.marketplace-tools {
 			flex: 1 1 76px;

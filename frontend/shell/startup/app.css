@@ -105,6 +105,10 @@
 		linear-gradient(180deg, light-dark(#f6f4fb, #171521), light-dark(#eae6f4, #12101a));
 
 	--ui-desktop-background: var(--ui-wallpaper-silk);
+	--ui-button-chip-surface: var(--ui-tile-chip-bg);
+	/* 内容区与桌面共用壁纸。遮罩只降低页面底图的对比度，不影响前景控件。 */
+	--ui-page-overlay: color-mix(in srgb, var(--ui-surface) 52%, transparent);
+	--ui-page-background: linear-gradient(var(--ui-page-overlay), var(--ui-page-overlay)), var(--ui-desktop-background);
 }
 
 /* ============================================================================

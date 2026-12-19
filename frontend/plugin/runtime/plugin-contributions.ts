@@ -5,11 +5,12 @@ import type { UiTheme } from '../../ui/ui-theme-types.js';
 import { CodedError } from '../../platform/errors/error-api.js';
 import type { PluginContextApi } from './plugin-browser-api.js';
 import type { PluginScopeApi } from './plugin-api.js';
-import type {
-	PluginApplicationContribution,
-	PluginApplicationTileContribution,
-	PluginComponentContribution,
-	PluginContributions,
+import {
+	PageBackgroundSchema,
+	type PluginApplicationContribution,
+	type PluginApplicationTileContribution,
+	type PluginComponentContribution,
+	type PluginContributions,
 } from './plugin-contribution-api.js';
 
 type ContributionKind = keyof PluginContributions;
@@ -18,7 +19,14 @@ type ComponentContribution = Omit<PluginComponentContribution, 'label'> &
 	Pick<PluginApplicationContribution, 'label'> &
 	Pick<
 		z.infer<typeof ApplicationSchema>,
-		'icon' | 'multipleWindows' | 'defaultWindowSize' | 'scrollMode' | 'scrollbarGutter' | 'tile' | 'preload'
+		| 'icon'
+		| 'multipleWindows'
+		| 'defaultWindowSize'
+		| 'pageBackground'
+		| 'scrollMode'
+		| 'scrollbarGutter'
+		| 'tile'
+		| 'preload'
 	> & { readonly kind: 'applications' | 'widgets' };
 
 type LoginContribution = AuthLoginContribution & { readonly kind: 'login' };
@@ -59,6 +67,7 @@ const ApplicationSchema = ComponentSchema.extend({
 		.optional(),
 	multipleWindows: z.boolean().optional(),
 	defaultWindowSize: z.strictObject({ width: z.number().positive(), height: z.number().positive() }).optional(),
+	pageBackground: PageBackgroundSchema.optional(),
 	scrollMode: z.enum(['content', 'window']).optional(),
 	scrollbarGutter: z.enum(['auto', 'stable']).optional(),
 });

@@ -1,6 +1,7 @@
 import type { Component, InputTypeHTMLAttribute } from 'vue';
 
-export type UiButtonAppearance = 'solid' | 'soft' | 'ghost' | 'glass';
+export type UiButtonAppearance =
+	'solid' | 'soft' | 'ghost' | 'raised' | 'chip' | 'tinted' | 'link' | 'segment' | 'subtle';
 
 /** Display-only data. Callers translate messages reactively and own retention. */
 export interface UiToastItem {
@@ -26,7 +27,7 @@ export type UiButtonTone = 'neutral' | 'primary' | 'success' | 'warning' | 'dang
 /** Shared sizing vocabulary for input, select and button controls. */
 export type UiControlDensity = 'compact' | 'default' | 'comfortable' | 'touch';
 
-export type UiButtonDensity = UiControlDensity;
+export type UiButtonDensity = UiControlDensity | 'large';
 
 export type UiButtonLoadingAnimation = 'icon' | 'spinner';
 
@@ -36,6 +37,8 @@ export interface UiButtonProps {
 	appearance?: UiButtonAppearance;
 	tone?: UiButtonTone;
 	density?: UiButtonDensity;
+	/** 在不改变可点击状态的情况下强调 tinted 或 chip 按钮。 */
+	emphasized?: boolean;
 	type?: 'button' | 'submit' | 'reset';
 	disabled?: boolean;
 	/** 加载时保留原内容占位及无障碍名称，禁止重复提交，不改变按钮尺寸。 */

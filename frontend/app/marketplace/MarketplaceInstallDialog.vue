@@ -369,10 +369,10 @@
 <template>
 	<div v-if="open" class="install-view" role="region" :aria-label="targetName || t('marketplace.pluginDetails')">
 		<div class="install-view__inner">
-			<button type="button" class="install-back-link" @click="handleBack">
+			<UiButton appearance="link" class="install-back-link" @click="handleBack">
 				<ChevronLeft :size="16" :stroke-width="2" aria-hidden="true" />
 				<span>{{ backActionLabel }}</span>
-			</button>
+			</UiButton>
 
 			<header v-if="targetName" class="install-hero" :style="{ '--target-accent': targetAccent }">
 				<span class="install-hero__icon" aria-hidden="true">
@@ -399,7 +399,8 @@
 						class="install-primary"
 						:class="{ 'install-retry': canRetry || retrying }"
 						tone="primary"
-						appearance="solid"
+						appearance="raised"
+						density="large"
 						:pending="primaryPending"
 						:disabled="(canRetry || canConfirmInstall) && installation?.busy"
 						:aria-label="
@@ -783,28 +784,8 @@
 		gap: 18px;
 	}
 	.install-back-link {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
 		width: fit-content;
-		height: 30px;
-		padding: 0 10px 0 4px;
 		margin-inline-start: -6px;
-		border: 0;
-		border-radius: 999px;
-		background: transparent;
-		color: var(--ui-muted);
-		font: inherit;
-		font-size: 13px;
-		font-weight: 560;
-		cursor: pointer;
-		transition:
-			background-color 140ms ease,
-			color 140ms ease;
-	}
-	.install-back-link:hover {
-		background: color-mix(in srgb, var(--ui-text) 6%, transparent);
-		color: var(--ui-text);
 	}
 
 	/* 顶部柔彩马卡龙产品头图横幅 */
@@ -948,27 +929,7 @@
 		align-items: center;
 		gap: 10px;
 		flex: none;
-	}
-	.install-hero__actions :deep([data-ui='button']) {
-		--ui-button-height: 38px;
-		--ui-button-radius: 999px;
-		--ui-button-padding-inline: 20px;
-		--ui-button-font-size: 13px;
-		--ui-button-font-weight: 650;
-		--ui-button-backdrop-filter: none;
-	}
-	.install-hero__actions :deep([data-ui='button'][data-appearance='solid'][data-tone='primary']) {
-		--ui-button-background: var(--target-accent);
-		--ui-button-background-image: none;
-		--ui-button-text: light-dark(#ffffff, #161324);
-		--ui-button-border: transparent;
-		--ui-button-shadow: 0 4px 12px -6px color-mix(in srgb, var(--target-accent) 44%, transparent);
-		--ui-button-hover-background: color-mix(in srgb, var(--target-accent) 88%, #000000);
-		--ui-button-hover-text: light-dark(#ffffff, #161324);
-		--ui-button-hover-border: transparent;
-		--ui-button-hover-shadow: 0 6px 16px -6px color-mix(in srgb, var(--target-accent) 56%, transparent);
-		--ui-button-active-background: color-mix(in srgb, var(--target-accent) 82%, #000000);
-		--ui-button-active-text: light-dark(#ffffff, #161324);
+		--ui-button-accent: var(--target-accent);
 	}
 	.install-stage-view[data-replanning] {
 		opacity: 0.72;
@@ -1392,7 +1353,6 @@
 	}
 	.install-progress-item__cfg {
 		--ui-button-height: 26px;
-		--ui-button-radius: 999px;
 		--ui-button-padding-inline: 11px;
 		--ui-button-font-size: 11.5px;
 		flex: none;
@@ -1435,7 +1395,6 @@
 		}
 		.install-hero__actions :deep([data-ui='button']) {
 			inline-size: 100%;
-			--ui-button-radius: 999px;
 		}
 		.install-panel {
 			border-radius: 18px;

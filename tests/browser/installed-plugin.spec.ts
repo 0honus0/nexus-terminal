@@ -803,9 +803,9 @@ test('插件市场加载真实仓库，刷新失败保留目录，编辑和移�
 		await page.goto(origin);
 		await page.getByRole('button', { name: 'Plugin Marketplace', exact: true }).click();
 		const market = page.getByRole('region', { name: 'Plugin Marketplace', exact: true });
-		const manage = market.getByRole('button', { name: 'Manage installed plugins', exact: true });
+		const sources = market.getByRole('button', { name: 'Repositories', exact: true });
 		await readStarted.promise;
-		await manage.click();
+		await sources.click();
 		const repositories = market.getByRole('region', { name: 'Repositories', exact: true });
 		await repositories.getByRole('textbox', { name: 'Repository catalog URL' }).fill(source + '/catalog.json');
 		holdOldReads = false;
@@ -817,13 +817,13 @@ test('插件市场加载真实仓库，刷新失败保留目录，编辑和移�
 		async function showVersion(expected: string) {
 			await discover.click();
 			await initial.click();
-			const details = page.getByRole('dialog', { name: 'Plugin details', exact: true });
+			const details = market.getByRole('region', { name: 'Repository Fixture', exact: true });
 			await expect(details.getByRole('combobox', { name: 'Version', exact: true })).toContainText(
 				expected + ' ·',
 			);
-			await details.getByRole('button', { name: 'Close application', exact: true }).click();
+			await details.getByRole('button', { name: 'Discover', exact: true }).click();
 			await expect(details).toHaveCount(0);
-			await manage.click();
+			await sources.click();
 		}
 
 		await expect(repositories.getByText('127.0.0.1', { exact: true })).toBeVisible();
@@ -848,7 +848,8 @@ test('插件市场加载真实仓库，刷新失败保留目录，编辑和移�
 		await showVersion('1.1.0');
 
 		valid = true;
-		await repositories.getByRole('button', { name: 'Edit 127.0.0.1', exact: true }).click();
+		await repositories.getByRole('button', { name: 'More actions for 127.0.0.1', exact: true }).click();
+		await page.getByRole('menuitem', { name: 'Edit repository', exact: true }).click();
 		const edit = page.getByRole('dialog', { name: 'Edit repository' });
 		await edit.getByRole('textbox', { name: 'Repository name' }).fill('Local fixtures');
 		await edit.getByRole('textbox', { name: 'Repository catalog URL' }).fill(source + '/replacement.json');
@@ -859,15 +860,16 @@ test('插件市场加载真实仓库，刷新失败保留目录，编辑和移�
 		await discover.click();
 		await expect(initial).toHaveCount(0);
 		await expect(replacement).toHaveCount(0);
-		await manage.click();
+		await sources.click();
 		const refreshReplacement = repositories.getByRole('button', { name: 'Refresh Local fixtures', exact: true });
 		await refreshReplacement.click();
 		await expect(refreshReplacement).toBeEnabled();
 		await discover.click();
 		await expect(replacement).toBeVisible();
-		await manage.click();
+		await sources.click();
 
-		await repositories.getByRole('button', { name: 'Remove Local fixtures' }).click();
+		await repositories.getByRole('button', { name: 'More actions for Local fixtures', exact: true }).click();
+		await page.getByRole('menuitem', { name: 'Remove repository', exact: true }).click();
 		const removal = page.getByRole('dialog', { name: 'Remove repository' });
 		await removal.getByRole('contentinfo').getByRole('button', { name: 'Remove repository', exact: true }).click();
 		await expect(removal).toHaveCount(0);
@@ -951,19 +953,18 @@ for (const single of [false, true]) {
 		await page.getByRole('button', { name: 'View Fixture View', exact: true }).click();
 		const previewURL = '**' + marketplace + '/install-plan';
 		const recommended = page.waitForResponse(previewURL);
-		const details = page.getByRole('dialog', { name: 'Plugin details' });
-		await details.getByRole('button', { name: 'Install', exact: true }).click();
+		const details = page.getByRole('region', { name: 'Fixture View', exact: true });
+		await details.getByRole('button', { name: 'Install now', exact: true }).click();
 		const initial = await recommended;
 		expect(initial.request().postDataJSON()).toMatchObject({ pluginId: id, recommendOptional: true });
 		let plan = MarketplaceInstallPlanSchema.parse(await initial.json());
 		expect(plan.blockers).toEqual([]);
 		expect(plan.steps.map((step) => step.package.name).sort()).toEqual([provider, id]);
 
-		const dialog = page.getByRole('dialog', { name: 'Plugin installation' });
-		const feature = dialog.getByRole('checkbox', { name: 'Fixture Feature', exact: true });
-		const unavailable = dialog.getByRole('checkbox', { name: missing, exact: true });
-		const confirm = dialog.getByRole('button', { name: 'Confirm install', exact: true });
-		await expect(dialog.getByRole('heading', { name: 'Optional features', exact: true })).toBeVisible();
+		const feature = details.getByRole('checkbox', { name: 'Fixture Feature', exact: true });
+		const unavailable = details.getByRole('checkbox', { name: missing, exact: true });
+		const confirm = details.getByRole('button', { name: 'Confirm install', exact: true });
+		await expect(details.getByRole('heading', { name: 'Optional features', exact: true })).toBeVisible();
 		await expect(feature).toBeChecked();
 		await expect(feature).toHaveAccessibleDescription('Adds export actions to Fixture View.');
 		await expect(unavailable).toHaveAccessibleDescription('No matching plugin in your repositories');
@@ -972,7 +973,7 @@ for (const single of [false, true]) {
 		await expect(confirm).toBeEnabled();
 		for (const colorScheme of ['light', 'dark'] as const) {
 			await page.emulateMedia({ colorScheme });
-			await expect(dialog).toHaveCSS('color-scheme', colorScheme);
+			await expect(details).toHaveCSS('color-scheme', colorScheme);
 			await expect(confirm).toBeInViewport({ ratio: 1 });
 			expect(await confirm.evaluate((button) => button.scrollWidth <= button.clientWidth)).toBe(true);
 			for (const checkbox of [feature, unavailable]) {
@@ -996,7 +997,7 @@ for (const single of [false, true]) {
 			const changed = page.waitForRequest(previewURL);
 			await feature.click();
 			expect((await changed).postDataJSON()).toMatchObject({ optionalServices: [] });
-			const retry = dialog.getByRole('button', { name: 'Retry installation', exact: true });
+			const retry = details.getByRole('button', { name: 'Retry installation', exact: true });
 			await expect(retry).toBeEnabled();
 			const reloaded = page.waitForResponse(previewURL);
 			await retry.click();
@@ -1012,7 +1013,7 @@ for (const single of [false, true]) {
 
 		expect(submissions).toHaveLength(0);
 		await confirm.click();
-		await dialog.getByRole('button', { name: 'Done', exact: true }).click({ timeout: 15000 });
+		await details.getByRole('button', { name: 'Done', exact: true }).click({ timeout: 15000 });
 		expect(submissions).toEqual([
 			{
 				target: plan.target,

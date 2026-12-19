@@ -148,7 +148,6 @@
 		height: 100%;
 		min-height: 0;
 		color: var(--ui-text);
-		background: var(--ui-surface);
 	}
 	.log-header {
 		display: flex;

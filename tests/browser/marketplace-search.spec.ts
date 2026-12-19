@@ -109,3 +109,29 @@ test('操作通知仍显示时可在三页签间切换和搜索', async ({ page,
 	await expect(market.getByRole('searchbox')).toBeVisible();
 	expect(await notice.isVisible()).toBe(true);
 });
+
+test('市场操作按钮沿用原始尺寸并支持键盘切换和返回', async ({ page, host: _host }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Plugin Marketplace', exact: true }).click();
+	const market = page.getByRole('region', { name: 'Plugin Marketplace', exact: true });
+	const installed = market.getByRole('button', { name: 'Manage installed plugins' });
+	await expect(installed).toHaveCSS('height', '30px');
+	await installed.click();
+	await installed.press('ArrowRight');
+	const repos = market.getByRole('button', { name: 'Repositories' });
+	await expect(repos).toBeFocused();
+	await expect(repos).toHaveAttribute('aria-pressed', 'true');
+	const add = market.getByRole('button', { name: 'Add repository' });
+	const idle = await add.evaluate((el) => getComputedStyle(el).backgroundColor);
+	await market.getByRole('textbox', { name: 'Repository catalog URL' }).fill('https://example.com/catalog.json');
+	await expect(add).not.toHaveCSS('background-color', idle);
+	await installed.click();
+	const open = market.getByRole('button', { name: 'Open Logs', exact: true });
+	await expect(open).toHaveCSS('height', '30px');
+	await market.getByRole('button', { name: 'Manage Logs', exact: true }).click();
+	await expect(market.locator('.manage-hero__actions button')).toHaveCSS('height', '38px');
+	await market.getByRole('button', { name: 'Installed', exact: true }).click();
+	await expect(open).toBeVisible();
+});

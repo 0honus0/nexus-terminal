@@ -1,4 +1,5 @@
 import { toValue, type Component, type MaybeRef, type MaybeRefOrGetter } from 'vue';
+import { z } from 'zod';
 import type { AuthLoginContribution } from '../../platform/auth/auth-plugin-api.js';
 import type { UiTheme } from '../../ui/ui-theme-types.js';
 import type { PluginContextApi } from './plugin-browser-api.js';
@@ -30,6 +31,13 @@ export interface PluginApplicationTileContribution {
 	readonly showAtIconSize?: boolean;
 }
 
+export const PageBackgroundSchema = z.union([
+	z.enum(['inherit', 'solid']),
+	z.strictObject({ custom: z.string().trim().min(1) }).readonly(),
+]);
+
+export type PageBackground = z.infer<typeof PageBackgroundSchema>;
+
 export interface PluginApplicationContribution extends Omit<PluginComponentContribution, 'component' | 'label'> {
 	/** 函数形式可使用宿主当前语言。未提供语言时返回默认名称。 */
 	readonly label: MaybeRef<string> | ((locale?: string) => string);
@@ -41,6 +49,8 @@ export interface PluginApplicationContribution extends Omit<PluginComponentContr
 	readonly multipleWindows?: boolean;
 	readonly tile?: PluginApplicationTileContribution;
 	readonly defaultWindowSize?: { readonly width: number; readonly height: number };
+	/** 默认跟随桌面壁纸和主题。solid 使用主题底色，custom 接受单个 CSS background 值。 */
+	readonly pageBackground?: PageBackground;
 	readonly scrollMode?: 'content' | 'window';
 	readonly scrollbarGutter?: 'auto' | 'stable';
 }

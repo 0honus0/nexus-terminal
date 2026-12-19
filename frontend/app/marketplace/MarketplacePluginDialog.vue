@@ -150,6 +150,7 @@
 			<UiButton
 				v-if="installed && selectedUpdate"
 				class="detail-hero-secondary"
+				density="large"
 				appearance="soft"
 				:aria-label="t('marketplace.manageInstalled')"
 				@click="emit('manage', plugin.id)"
@@ -159,7 +160,8 @@
 			<UiButton
 				v-if="installed && !selectedUpdate"
 				tone="primary"
-				appearance="solid"
+				appearance="raised"
+				density="large"
 				:aria-label="t('marketplace.manageInstalled')"
 				@click="emit('manage', plugin.id)"
 			>
@@ -169,7 +171,8 @@
 				v-if="!installed || selectedUpdate"
 				class="detail-install-btn"
 				tone="primary"
-				appearance="solid"
+				appearance="raised"
+				density="large"
 				:loading="installing"
 				:disabled="!selected"
 				loading-animation="spinner"
