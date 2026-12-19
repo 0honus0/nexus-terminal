@@ -28,11 +28,17 @@
 	function enter(target: Element, done: () => void) {
 		const element = target as HTMLElement;
 		element.inert = false;
+		element.style.opacity = '';
 		if (props.preset === 'none') {
 			done();
 			return;
 		}
-		play(element, frames(), props.preset === 'sheet' ? 220 : props.preset === 'context-menu' ? 90 : 200, done);
+		play(
+			element,
+			frames(),
+			props.preset === 'sheet' ? 220 : props.preset === 'context-menu' ? 90 : props.preset === 'fade' ? 160 : 200,
+			done,
+		);
 	}
 
 	function leave(target: Element, done: () => void) {
@@ -46,13 +52,16 @@
 		play(
 			element,
 			frames(true),
-			props.preset === 'sheet' ? 175 : props.preset === 'context-menu' ? 60 : 140,
-			done,
+			props.preset === 'sheet' ? 175 : props.preset === 'context-menu' ? 60 : props.preset === 'fade' ? 100 : 140,
+			() => {
+				if (element.inert) element.style.opacity = '0';
+				done();
+			},
 			props.preset === 'sheet' ? [0.4, 0, 1, 1] : undefined,
 		);
 	}
 </script>
 
 <template>
-	<Transition :css="false" :appear="appear" @enter="enter" @leave="leave"><slot /></Transition>
+	<Transition :css="false" :appear="appear" :mode="mode" @enter="enter" @leave="leave"><slot /></Transition>
 </template>

@@ -67,7 +67,7 @@ function render(installation: MarketplaceInstallDialogState) {
 			plugins: [createI18n({ legacy: false, locale: 'en', messages: appMessages })],
 			stubs: {
 				UiDialog: { template: '<div><slot name="body" /><footer><slot name="footer" /></footer></div>' },
-				UiTransition: { props: ['preset', 'appear'], template: '<slot />' },
+				UiTransition: { props: ['preset', 'appear', 'mode'], template: '<slot />' },
 				UiScrollArea: { template: '<div><slot /></div>', methods: { scrollTop: vi.fn() } },
 			},
 		},
@@ -285,6 +285,50 @@ it('同类阻断只提示一次，保留每项名称、包名、版本和可展�
 			expect(row.get('details').attributes('open')).toBeUndefined();
 			expect(row.get('details').text()).toContain(blockers[index].path.join(' → '));
 		}
+	} finally {
+		wrapper.unmount();
+	}
+});
+
+it('安装完成后保留 100% 进度视图，主按钮变为打开应用并可直接触发打开', async () => {
+	const succeededOperation = {
+		id: '00000000-0000-4000-8000-000000000099',
+		observationId: '00000000-0000-4000-8000-000000000098',
+		change: { action: 'install' as const, pluginId: target.pluginId, target, revision: plan.revision },
+		state: 'succeeded' as const,
+		createdAt: '2026-12-19T00:00:00Z',
+		committed: true,
+		completedPackages: [target.pluginId],
+	};
+	const wrapper = render({
+		...ready,
+		operation: succeededOperation,
+		launchKey: 'app:workspace',
+		installed: [
+			{
+				pluginId: target.pluginId,
+				version: target.version,
+				kind: 'application',
+				enabled: true,
+				source: target,
+				runtime: null,
+				issue: null,
+				hasBackend: false,
+				dependsOn: {},
+			},
+		],
+		presentations: new Map([[target.pluginId, { status: 'available' }]]),
+	});
+	try {
+		expect(wrapper.find('.install-progress').exists()).toBe(true);
+		expect(wrapper.get('.install-progress-pct').text()).toBe('100%');
+		expect(wrapper.get('.install-progress-title').text()).toContain(
+			appMessages.en.marketplace.installFlow.completedTitle,
+		);
+		const primary = wrapper.get('.install-primary');
+		expect(primary.text()).toBe(appMessages.en.marketplace.openApp);
+		await primary.trigger('click');
+		expect(wrapper.emitted('openApplication')).toEqual([['app:workspace']]);
 	} finally {
 		wrapper.unmount();
 	}

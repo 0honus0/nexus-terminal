@@ -117,6 +117,8 @@
 			[data-state='running']
 			> .ui-progress-row__heading
 			> .ui-progress-row__icon {
+			transform-origin: center;
+			will-change: transform;
 			animation: ui-progress-spin 1s linear infinite;
 		}
 	}

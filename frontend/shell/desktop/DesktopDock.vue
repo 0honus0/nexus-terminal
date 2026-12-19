@@ -1,7 +1,7 @@
 <script setup lang="ts">
 	import { Check, ChevronRight, Package, PanelsTopLeft, Pencil, Plus } from '@lucide/vue';
-	import { useEventListener } from '@vueuse/core';
-	import { computed, nextTick, ref } from 'vue';
+	import { useEventListener, useTimeoutFn } from '@vueuse/core';
+	import { computed, nextTick, onScopeDispose, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { UiButton } from '../../ui/ui-base-api.js';
 	import type { WindowApi } from '../window/window-api.js';
@@ -28,21 +28,53 @@
 		),
 	);
 
+	let swallowTouchClick = false;
+	let clearSwallowTimer: ReturnType<typeof setTimeout> | undefined;
+	onScopeDispose(() => clearTimeout(clearSwallowTimer));
+
 	useEventListener(
 		'pointerdown',
 		(event) => {
 			if (!expanded.value || !(event.target instanceof Node)) return;
-			if (!root.value?.contains(event.target)) openMode.value = undefined;
-			else if (event.pointerType === 'touch') openMode.value = 'press';
+			if (!root.value?.contains(event.target)) {
+				openMode.value = undefined;
+				if (event.pointerType === 'touch') {
+					swallowTouchClick = true;
+					clearTimeout(clearSwallowTimer);
+					clearSwallowTimer = setTimeout(() => {
+						swallowTouchClick = false;
+					}, 400);
+				}
+			} else if (event.pointerType === 'touch') openMode.value = 'press';
 		},
 		{ capture: true },
 	);
 
+	useEventListener(
+		'click',
+		(event) => {
+			if (!swallowTouchClick) return;
+			swallowTouchClick = false;
+			clearTimeout(clearSwallowTimer);
+			event.preventDefault();
+			event.stopPropagation();
+		},
+		{ capture: true },
+	);
+
+	const { start: scheduleIdleClose, stop: cancelIdleClose } = useTimeoutFn(
+		() => closeIfIdle(document.activeElement, false),
+		150,
+		{ immediate: false },
+	);
+
 	function openAutomatically(): void {
+		cancelIdleClose();
 		openMode.value ??= 'automatic';
 	}
 
 	async function enter(event: FocusEvent): Promise<void> {
+		cancelIdleClose();
 		const target = event.target;
 		if (!(target instanceof HTMLElement) || !target.matches(':focus-visible') || expanded.value) return;
 		openAutomatically();
@@ -53,6 +85,7 @@
 	}
 
 	function close(): void {
+		cancelIdleClose();
 		reveal.value?.$el.focus({ preventScroll: true });
 		openMode.value = undefined;
 	}
@@ -68,7 +101,7 @@
 	}
 
 	function leave(event: PointerEvent): void {
-		if (event.pointerType !== 'touch') closeIfIdle(document.activeElement, false);
+		if (event.pointerType !== 'touch') scheduleIdleClose();
 	}
 
 	function blur(event: FocusEvent): void {
@@ -98,6 +131,7 @@
 		<UiButton
 			ref="reveal"
 			class="dock-reveal"
+			:class="{ 'has-running': running.length > 0 }"
 			icon-only
 			density="compact"
 			:aria-label="t('desktop.showTools')"
@@ -107,7 +141,11 @@
 			aria-controls="desktop-dock"
 			@click="openMode = $event.detail ? 'press' : 'automatic'"
 		>
-			<ChevronRight :size="12" />
+			<span class="dock-reveal__pill" aria-hidden="true">
+				<span class="dock-reveal__grip" />
+				<ChevronRight class="dock-reveal__chevron" :size="12" />
+				<span v-if="running.length > 0" class="dock-reveal__badge" />
+			</span>
 		</UiButton>
 		<nav
 			id="desktop-dock"
@@ -124,9 +162,9 @@
 				:aria-label="t(active ? 'desktop.showDesktop' : editing ? 'desktop.finishEditing' : 'desktop.edit')"
 				@click="performAction"
 			>
-				<component :is="active ? PanelsTopLeft : editing ? Check : Pencil" :size="21" :stroke-width="1.8" />
+				<component :is="active ? PanelsTopLeft : editing ? Check : Pencil" :size="20" :stroke-width="1.85" />
 			</UiButton>
-			<UiButton v-if="editing" icon-only :aria-label="t('desktop.addTile')" @click="emit('add')"
+			<UiButton v-if="editing" class="dock-add" icon-only :aria-label="t('desktop.addTile')" @click="emit('add')"
 				><Plus :size="20"
 			/></UiButton>
 			<span v-if="keys.length" class="dock-divider" aria-hidden="true" />
@@ -176,51 +214,108 @@
 		top: 50%;
 		display: grid;
 		place-items: center;
-		width: max(12px, env(safe-area-inset-left));
+		width: calc(24px + env(safe-area-inset-left));
 		min-width: 0;
-		height: 56px;
-		padding: 0;
+		height: 76px;
+		padding: 0 4px 0 max(4px, env(safe-area-inset-left));
 		border: 0;
-		border-radius: 0 6px 6px 0;
-		background: color-mix(in srgb, var(--ui-primary) 14%, transparent);
+		border-radius: 0 16px 16px 0;
+		background: transparent;
 		box-shadow: none;
 		backdrop-filter: none;
 		color: var(--ui-primary);
-		transform: translateY(-50%);
+		transform: translate3d(0, -50%, 0);
 		cursor: pointer;
 		pointer-events: auto;
+		transition:
+			opacity calc(150ms * var(--ui-motion-factor, 1) / var(--ui-motion-speed, 1)) ease,
+			transform calc(160ms * var(--ui-motion-factor, 1) / var(--ui-motion-speed, 1))
+				cubic-bezier(0.22, 1, 0.36, 1);
+	}
+	.dock-reveal__pill {
+		position: relative;
+		display: grid;
+		place-items: center;
+		width: 16px;
+		height: 54px;
+		border: 1px solid var(--ui-desktop-pill-border, var(--ui-border));
+		border-radius: 999px;
+		background: var(--ui-desktop-pill-bg, var(--ui-surface));
+		box-shadow:
+			0 6px 16px -4px light-dark(rgba(40, 28, 72, 0.16), rgba(0, 0, 0, 0.44)),
+			inset 0 1px 0 var(--ui-tile-rim, rgba(255, 255, 255, 0.85));
+		transition: transform calc(160ms * var(--ui-motion-factor, 1) / var(--ui-motion-speed, 1))
+			cubic-bezier(0.22, 1, 0.36, 1);
+	}
+	.dock-reveal__grip {
+		width: 3px;
+		height: 20px;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--ui-primary) 42%, var(--ui-muted));
+		transition: opacity calc(120ms * var(--ui-motion-factor, 1) / var(--ui-motion-speed, 1)) ease;
+	}
+	.dock-reveal__chevron {
+		position: absolute;
+		opacity: 0;
+		transition: opacity calc(120ms * var(--ui-motion-factor, 1) / var(--ui-motion-speed, 1)) ease;
+	}
+	.dock-reveal__badge {
+		position: absolute;
+		bottom: 6px;
+		width: 5px;
+		height: 5px;
+		border-radius: 50%;
+		background: var(--ui-primary);
+	}
+	@media (hover: hover) {
+		.dock-reveal:hover .dock-reveal__pill {
+			transform: translate3d(2px, 0, 0) scale3d(1.12, 1.04, 1);
+		}
+		.dock-reveal:hover .dock-reveal__grip {
+			opacity: 0;
+		}
+		.dock-reveal:hover .dock-reveal__chevron {
+			opacity: 1;
+		}
 	}
 	.is-expanded .dock-reveal {
 		opacity: 0;
+		transform: translate3d(-6px, -50%, 0);
 		pointer-events: none;
 	}
 	.desktop-dock {
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		gap: 8px;
-		width: 56px;
+		gap: 7px;
+		width: 58px;
 		max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
 		overflow-y: auto;
 		scrollbar-width: none;
-		padding: 6px;
-		border: 1px solid var(--ui-border);
-		border-radius: 19px;
-		background: color-mix(in srgb, var(--ui-surface) 90%, transparent);
-		box-shadow:
-			0 8px 30px #1f163516,
-			inset 0 1px 0 #ffffff30;
-		backdrop-filter: blur(20px);
-		transform: translateX(calc(-100% - 24px - env(safe-area-inset-left)));
+		padding: 8px 7px;
+		border: 1px solid var(--ui-desktop-pill-border, var(--ui-border));
+		border-radius: 22px;
+		background: var(--ui-desktop-pill-bg, color-mix(in srgb, var(--ui-surface) 90%, transparent));
+		box-shadow: var(
+			--ui-desktop-pill-shadow,
+			0 12px 32px rgba(31, 22, 53, 0.14),
+			inset 0 1px 0 rgba(255, 255, 255, 0.45)
+		);
+		backdrop-filter: var(--ui-desktop-pill-blur, blur(12px));
+		-webkit-backdrop-filter: var(--ui-desktop-pill-blur, blur(12px));
+		opacity: 0;
+		transform: translate3d(-18px, 0, 0) scale3d(0.95, 0.95, 1);
 		visibility: hidden;
 		transition:
-			transform calc(260ms * var(--ui-motion-factor, 1) / var(--ui-motion-speed, 1))
-				cubic-bezier(0.25, 0.1, 0.25, 1),
-			visibility calc(260ms * var(--ui-motion-factor, 1) / var(--ui-motion-speed, 1));
+			transform calc(180ms * var(--ui-motion-factor, 1) / var(--ui-motion-speed, 1))
+				cubic-bezier(0.22, 1, 0.36, 1),
+			opacity calc(150ms * var(--ui-motion-factor, 1) / var(--ui-motion-speed, 1)) ease,
+			visibility calc(180ms * var(--ui-motion-factor, 1) / var(--ui-motion-speed, 1));
 		pointer-events: none;
 	}
 	.is-expanded .desktop-dock {
-		transform: translateX(0);
+		opacity: 1;
+		transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
 		visibility: visible;
 		pointer-events: auto;
 	}
@@ -229,19 +324,42 @@
 		display: grid;
 		place-items: center;
 		width: 42px;
-		height: 44px;
+		height: 42px;
 		flex-shrink: 0;
 		padding: 0;
 		border: 0;
-		border-radius: 12px;
+		border-radius: 14px;
 		cursor: pointer;
 		background: transparent;
 		color: var(--app-accent, var(--ui-primary));
+		transition:
+			background var(--ui-motion-duration),
+			color var(--ui-motion-duration),
+			transform var(--ui-motion-duration) cubic-bezier(0.22, 1, 0.36, 1);
 	}
 	.desktop-dock :deep(button:hover),
-	.dock-app.is-active,
+	.dock-app.is-active {
+		background: color-mix(in srgb, var(--app-accent, var(--ui-primary)) 14%, transparent);
+	}
+	@media (hover: hover) {
+		.desktop-dock :deep(.dock-app:hover) {
+			transform: scale3d(1.06, 1.06, 1);
+		}
+	}
+	.desktop-dock :deep(button:active) {
+		transform: scale3d(0.93, 0.93, 1);
+	}
 	.dock-action[aria-pressed='true'] {
-		background: color-mix(in srgb, var(--app-accent, var(--ui-primary)) 12%, transparent);
+		background: var(--ui-primary);
+		color: var(--ui-primary-text);
+		box-shadow: 0 4px 12px -2px color-mix(in srgb, var(--ui-primary) 45%, transparent);
+	}
+	.dock-action[aria-pressed='true']:hover {
+		background: var(--ui-primary-hover);
+		color: var(--ui-primary-text);
+	}
+	.dock-add {
+		background: color-mix(in srgb, var(--ui-primary) 11%, transparent);
 	}
 	.desktop-dock :deep(button:focus-visible) {
 		outline-offset: -2px;
@@ -253,14 +371,14 @@
 	.dock-app :deep(.dock-running) {
 		position: absolute;
 		left: 2px;
-		width: 3px;
-		height: 3px;
-		border-radius: 50%;
+		width: 3.5px;
+		height: 6px;
+		border-radius: 999px;
 		background: var(--app-accent, var(--ui-primary));
+		transition: height var(--ui-motion-duration) cubic-bezier(0.22, 1, 0.36, 1);
 	}
 	.dock-app.is-active :deep(.dock-running) {
-		height: 12px;
-		border-radius: 3px;
+		height: 16px;
 	}
 	.dock-divider {
 		width: 24px;

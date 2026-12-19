@@ -49,14 +49,32 @@
 <style scoped>
 	.desktop-cover {
 		--_accent: var(--app-accent, var(--ui-primary));
-		--desktop-cover-padding: clamp(7px, 7cqmin, 20px);
+		--desktop-cover-padding: clamp(8px, 7.5cqmin, 20px);
 		--_ink: var(--desktop-cover-text, var(--ui-text));
 		--_muted: var(--desktop-cover-muted, var(--ui-muted));
 		--_art: var(--desktop-cover-art, var(--_accent));
-		--_edge: color-mix(in srgb, var(--_ink) 14%, transparent);
+		--_edge: var(--desktop-cover-edge, color-mix(in srgb, var(--_ink) 15%, transparent));
 		color: var(--_ink);
-		background: var(--desktop-cover-background, color-mix(in srgb, var(--_accent) 12%, var(--ui-surface)));
-		box-shadow: inset 0 0 0 1px var(--_edge);
+		background: var(
+			--desktop-cover-background,
+			linear-gradient(
+				150deg,
+				color-mix(in srgb, var(--_accent) 10%, var(--ui-surface)),
+				color-mix(in srgb, var(--_accent) 18%, var(--ui-surface))
+			)
+		);
+		box-shadow:
+			inset 0 1px 0 var(--ui-tile-rim, rgba(255, 255, 255, 0.72)),
+			inset 0 0 0 1px var(--_edge);
+	}
+	.desktop-cover:not([data-single])::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		z-index: 0;
+		border-radius: inherit;
+		background: var(--ui-tile-bloom, none);
+		pointer-events: none;
 	}
 	.desktop-cover__layout {
 		position: relative;
@@ -80,28 +98,29 @@
 		display: grid;
 		flex: none;
 		place-items: center;
-		width: clamp(22px, 24cqmin, 42px);
+		width: clamp(22px, 24cqmin, 40px);
 		aspect-ratio: 1;
-		border: 1px solid var(--_edge);
-		border-radius: clamp(6px, 9cqmin, 12px);
-		background: color-mix(in srgb, var(--_ink) 10%, transparent);
+		border: 0;
+		border-radius: clamp(7px, 9.5cqmin, 12px);
+		background: color-mix(in srgb, var(--_accent) 12%, var(--ui-tile-icon-bg, rgba(255, 255, 255, 0.48)));
+		box-shadow:
+			inset 0 1px 0 var(--ui-tile-rim, rgba(255, 255, 255, 0.72)),
+			inset 0 0 0 1px color-mix(in srgb, var(--_edge) 85%, transparent);
 		color: var(--_ink);
-		transition: filter var(--ui-motion-duration) ease;
+		transition: transform var(--ui-motion-duration) cubic-bezier(0.22, 1, 0.36, 1);
 	}
 	.application-tile__icon > svg {
-		width: 62%;
-		height: 62%;
-	}
-	.desktop-cover:hover .application-tile__icon {
-		filter: brightness(1.06);
+		width: 60%;
+		height: 60%;
 	}
 	.desktop-cover__title {
 		display: -webkit-box;
 		min-width: 0;
 		max-width: 100%;
 		overflow: hidden;
-		font-size: clamp(11px, 8cqi, 16px);
-		font-weight: 650;
+		font-size: clamp(11px, 8cqi, 15.5px);
+		font-weight: 600;
+		letter-spacing: -0.01em;
 		line-height: 1.3;
 		text-overflow: ellipsis;
 		-webkit-box-orient: vertical;
@@ -113,22 +132,22 @@
 	.desktop-cover__art {
 		position: absolute;
 		inset-block-start: 50%;
-		inset-inline-end: var(--desktop-cover-padding);
+		inset-inline-end: max(4px, calc(var(--desktop-cover-padding) * 0.65));
 		display: grid;
 		place-items: center;
-		width: min(43cqi, 45cqb, 138px);
+		width: min(44cqi, 52cqb, 132px);
 		aspect-ratio: 1;
-		border: 1px solid color-mix(in srgb, var(--_art) 52%, transparent);
-		border-radius: 26%;
-		background: color-mix(in srgb, var(--_art) 16%, transparent);
+		border: 0;
+		border-radius: 0;
+		background: transparent;
 		color: var(--_art);
-		opacity: 0.45;
+		opacity: 0.17;
 		pointer-events: none;
 		transform: translateY(-50%) rotate(-9deg);
 	}
 	.desktop-cover__art > svg {
-		width: var(--desktop-cover-art-size, 65%);
-		height: var(--desktop-cover-art-size, 65%);
+		width: var(--desktop-cover-art-size, 82%);
+		height: var(--desktop-cover-art-size, 82%);
 	}
 	.desktop-cover__summary {
 		z-index: 1;
@@ -178,6 +197,7 @@
 		color: var(--ui-text);
 		background: transparent;
 		box-shadow: none;
+		overflow: visible;
 	}
 	.desktop-cover[data-single] .desktop-cover__layout {
 		align-items: center;
@@ -188,7 +208,7 @@
 		flex-direction: column;
 		align-items: center;
 		justify-content: center;
-		gap: clamp(4px, 6cqb, 6px);
+		gap: clamp(5px, 6.5cqb, 7px);
 		width: 100%;
 		min-height: 0;
 		text-align: center;
@@ -196,29 +216,41 @@
 	.desktop-cover[data-single] .application-tile__icon {
 		flex-shrink: 1;
 		width: auto;
-		height: clamp(44px, min(72cqi, 68cqb), 60px);
+		height: clamp(44px, min(72cqi, 66cqb), 60px);
 		min-height: 0;
 		border: 0;
-		border-radius: 23%;
-		background: linear-gradient(
-			150deg,
-			light-dark(color-mix(in srgb, var(--_accent) 72%, #fff), color-mix(in srgb, var(--_accent) 82%, #fff)),
-			light-dark(var(--_accent), color-mix(in srgb, var(--_accent) 78%, #000))
-		);
+		border-radius: 26%;
+		background:
+			radial-gradient(ellipse 85% 60% at 24% 8%, rgba(255, 255, 255, 0.34), transparent 62%),
+			linear-gradient(
+				152deg,
+				light-dark(color-mix(in srgb, var(--_accent) 72%, #fff), color-mix(in srgb, var(--_accent) 84%, #fff)),
+				light-dark(var(--_accent), color-mix(in srgb, var(--_accent) 74%, #000))
+			);
 		color: #fff;
 		box-shadow:
-			inset 0 1px 1px #ffffff48,
-			0 4px 12px color-mix(in srgb, var(--_accent) 24%, transparent);
+			inset 0 1.5px 1px rgba(255, 255, 255, 0.46),
+			inset 0 -1.5px 2px rgba(0, 0, 0, 0.14),
+			0 10px 22px -6px color-mix(in srgb, var(--_accent) 44%, transparent),
+			0 2px 6px -1px color-mix(in srgb, var(--_accent) 20%, transparent);
+	}
+	@media (hover: hover) {
+		.desktop-cover[data-single]:hover .application-tile__icon {
+			transform: translate3d(0, -2px, 0) scale3d(1.04, 1.04, 1);
+		}
+	}
+	.desktop-cover[data-single]:active .application-tile__icon {
+		transform: scale3d(0.95, 0.95, 1);
 	}
 	.desktop-cover[data-single] .application-tile__icon > svg {
-		width: 54%;
-		height: 54%;
+		width: 52%;
+		height: 52%;
 	}
 	.desktop-cover[data-single] .desktop-cover__title {
 		flex: none;
 		color: var(--ui-text);
 		font-size: clamp(11px, 13cqi, 12.5px);
-		font-weight: 520;
+		font-weight: 530;
 		line-height: 1.3;
 		overflow-wrap: anywhere;
 	}

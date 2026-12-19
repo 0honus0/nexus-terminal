@@ -22,5 +22,6 @@ export interface MarketplaceInstallDialogState {
 	busy: boolean;
 	installed?: readonly MarketplacePlugin[];
 	loadingInstalled: boolean;
+	launchKey?: string;
 	presentations: ReadonlyMap<string, { status: MarketplaceInstalledStatus; configuration?: { key: string } }>;
 }

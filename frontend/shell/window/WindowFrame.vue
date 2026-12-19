@@ -391,13 +391,19 @@
 			0 24px 80px var(--_window-focused-shadow, #17132d2b),
 			0 0 0 1px color-mix(in srgb, var(--ui-primary) 12%, transparent);
 	}
+	.application-window.is-maximized,
+	.application-window.is-maximized.is-focused {
+		border: 0;
+		border-radius: 0;
+		box-shadow: none;
+	}
 	.application-window__titlebar {
 		--_titlebar-height: var(--ui-window-titlebar-height, 44px);
 		--_titlebar-safe-top: 0px;
 		--_titlebar-tab-inset: 0px;
-		--_titlebar-action-size: 26px;
-		--_titlebar-action-circle: 20px;
-		--_titlebar-action-icon: 13px;
+		--_titlebar-action-size: 28px;
+		--_titlebar-action-circle: 28px;
+		--_titlebar-action-icon: 14px;
 		--ui-button-height: min(36px, calc(var(--_titlebar-height) - 6px));
 		display: flex;
 		flex-shrink: 0;
@@ -405,11 +411,23 @@
 		justify-content: space-between;
 		gap: 12px;
 		height: calc(var(--_titlebar-height) + var(--_titlebar-safe-top));
-		padding: var(--_titlebar-safe-top) 8px 0 14px;
-		background: var(--ui-window-header, light-dark(#eeebf2ee, #282431));
-		border-bottom: 1px solid var(--ui-border);
+		padding: var(--_titlebar-safe-top) 10px 0 15px;
+		background: var(--ui-window-header, color-mix(in srgb, var(--ui-surface) 94%, var(--ui-background)));
+		border-bottom: 1px solid color-mix(in srgb, var(--ui-border) 55%, transparent);
 		user-select: none;
 		touch-action: none;
+	}
+	.is-maximized .application-window__titlebar {
+		--_titlebar-height: var(--ui-maximized-window-titlebar-height, 38px);
+		padding: var(--_titlebar-safe-top) 12px 0 18px;
+		background: var(
+			--ui-window-header,
+			light-dark(
+				color-mix(in srgb, var(--ui-primary) 3.5%, #faf9fd),
+				color-mix(in srgb, var(--ui-primary) 6%, #1c1926)
+			)
+		);
+		border-bottom-color: color-mix(in srgb, var(--ui-border) 34%, transparent);
 	}
 	.application-window__titlebar:has(.window-tabs) {
 		--_window-tab-surface: var(--ui-surface);
@@ -419,9 +437,9 @@
 		align-items: stretch;
 		gap: 6px;
 		/* 标题栏增高时把空间留在标签上方，标签行保持贴合内容区。 */
-		padding: calc(var(--_titlebar-safe-top) + var(--_titlebar-tab-inset)) 6px 0 0;
+		padding: calc(var(--_titlebar-safe-top) + var(--_titlebar-tab-inset)) 8px 0 0;
 		border-bottom: 0;
-		background: color-mix(in srgb, var(--ui-window-header, var(--ui-surface)) 88%, var(--ui-text));
+		background: color-mix(in srgb, var(--ui-window-header, var(--ui-background)) 88%, var(--ui-text) 5%);
 	}
 	.application-window__identity {
 		display: flex;
@@ -429,14 +447,17 @@
 		gap: 8px;
 		min-width: 0;
 		font-size: 13px;
-		font-weight: 520;
+		font-weight: 600;
+		letter-spacing: -0.01em;
+		color: var(--ui-text);
 	}
 	.application-window__identity > svg {
 		box-sizing: content-box;
 		flex: none;
-		padding: 4px;
-		border-radius: 6px;
-		background: color-mix(in srgb, currentColor 10%, transparent);
+		padding: 4.5px;
+		border-radius: 8px;
+		background: color-mix(in srgb, currentColor 11%, transparent);
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 14%, transparent);
 	}
 	.application-window__identity span {
 		overflow: hidden;
@@ -451,23 +472,23 @@
 		align-items: center;
 		align-self: center;
 		flex: none;
-		gap: 2px;
+		gap: 4px;
 	}
 	.application-window__titlebar :deep(.window-titlebar-actions > [data-ui='button']) {
 		--ui-button-height: var(--_titlebar-action-size);
 		--ui-button-font-size: 12px;
 		--ui-button-radius: var(--ui-control-radius, 8px);
-		--ui-button-text: color-mix(in srgb, var(--ui-text) 76%, var(--ui-muted));
-		--ui-button-background: color-mix(in srgb, var(--ui-text) 7%, transparent);
+		--ui-button-text: color-mix(in srgb, var(--ui-text) 64%, var(--ui-muted));
+		--ui-button-background: transparent;
 		--ui-button-background-image: none;
 		--ui-button-hover-background: color-mix(
 			in srgb,
-			var(--_titlebar-action-accent, var(--ui-text)) 15%,
+			var(--_titlebar-action-accent, var(--ui-text)) 13%,
 			transparent
 		);
 		--ui-button-active-background: color-mix(
 			in srgb,
-			var(--_titlebar-action-accent, var(--ui-text)) 22%,
+			var(--_titlebar-action-accent, var(--ui-text)) 20%,
 			transparent
 		);
 		--ui-button-border: transparent;
@@ -484,7 +505,7 @@
 	.application-window__titlebar :deep(.window-titlebar-actions > [data-ui-icon-only]) {
 		--_titlebar-action-inset: calc((var(--ui-button-height) - var(--_titlebar-action-circle)) / 2);
 		--ui-button-font-size: var(--_titlebar-action-icon);
-		--ui-button-radius: 50%;
+		--ui-button-radius: 999px;
 		/* 透明边缘保留完整的点击区域。 */
 		border-width: var(--_titlebar-action-inset);
 		background-clip: padding-box;
@@ -492,7 +513,7 @@
 	.application-window__titlebar :deep(.window-titlebar-actions > [data-ui-icon-only] svg) {
 		inline-size: var(--_titlebar-action-icon);
 		block-size: var(--_titlebar-action-icon);
-		stroke-width: 1.9;
+		stroke-width: 1.85;
 	}
 	.application-window__controls > [data-ui='button'][data-tone='warning'] {
 		--_titlebar-action-accent: var(--ui-window-minimize-color, var(--ui-warning));
@@ -540,9 +561,11 @@
 	.application-window__body {
 		flex: 1;
 	}
-	/* 应用页面保持普通文档流，避免容器查询配合自动外边距时被当作 flex 项收窄。 */
+	/* 应用页面使用单列网格流：既避免容器查询配合自动外边距时被当作 flex 项收窄，也让应用背景稳定铺满整窗高度。 */
 	.application-window__body[data-scroll-mode='window'] :deep(.application-window__content) {
-		display: flow-root;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		min-block-size: 100%;
 	}
 	/* 只在独占等待时补齐高度链。普通页面仍按内容自然增高，列表和弹层的局部等待不参与。 */
 	.application-window__body[data-scroll-mode='window']
@@ -574,17 +597,53 @@
 	}
 	.is-compact .application-window__titlebar {
 		touch-action: pan-x;
-		--_titlebar-height: var(--ui-compact-window-titlebar-height, 36px);
+		--_titlebar-height: var(--ui-compact-window-titlebar-height, 44px);
 		--_titlebar-safe-top: env(safe-area-inset-top);
-		--ui-button-height: min(34px, calc(var(--_titlebar-height) - 4px));
+		--_titlebar-action-size: 32px;
+		--_titlebar-action-circle: 32px;
+		--_titlebar-action-icon: 16px;
+		--ui-button-height: 32px;
+		background: var(
+			--ui-window-header,
+			light-dark(
+				color-mix(in srgb, var(--ui-primary) 3.5%, #faf9fd),
+				color-mix(in srgb, var(--ui-primary) 6%, #1c1926)
+			)
+		);
+		border-bottom: 1px solid color-mix(in srgb, var(--ui-border) 32%, transparent);
 		padding-left: max(14px, env(safe-area-inset-left));
 		padding-right: max(10px, env(safe-area-inset-right));
 	}
+	.is-compact .application-window__identity {
+		gap: 8px;
+		font-size: 14px;
+		font-weight: 630;
+	}
+	.is-compact .application-window__identity > svg {
+		padding: 5px;
+		border-radius: 9px;
+	}
+	/* 窄屏/移动端顶栏操作按钮保持与桌面端一致的轻盈无框图标钮，去重边框胶囊负担 */
+	.is-compact .application-window__controls {
+		gap: 4px;
+	}
+	.is-compact .application-window__controls > [data-ui='button'][data-ui-icon-only] {
+		--_titlebar-action-inset: 0px;
+		inline-size: 32px;
+		block-size: 32px;
+		border-width: 0;
+		--ui-button-radius: 999px;
+		--ui-button-background: transparent;
+		--ui-button-text: color-mix(in srgb, var(--ui-text) 72%, var(--ui-muted));
+	}
 	.is-compact .application-window__titlebar:has(.window-tabs) {
-		--_window-tab-close-height: min(28px, calc(var(--_titlebar-height) - 6px));
-		--_window-tab-top-inset: 3px;
-		gap: 3px;
-		padding-inline: max(3px, env(safe-area-inset-left)) max(3px, env(safe-area-inset-right));
+		--_titlebar-height: var(--ui-compact-window-titlebar-height, 42px);
+		--_window-tab-close-height: 26px;
+		--_window-tab-top-inset: 4px;
+		gap: 4px;
+		background: color-mix(in srgb, var(--ui-window-header, var(--ui-background)) 88%, var(--ui-text) 5%);
+		border-bottom: 0;
+		padding-inline: max(4px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-right));
 	}
 	.is-compact .application-window__titlebar :deep(.window-actions) {
 		max-width: 34%;

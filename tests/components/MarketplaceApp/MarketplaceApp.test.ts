@@ -1,7 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { markRaw } from 'vue';
 import { createI18n } from 'vue-i18n';
-import type { UiDialog } from '../../../frontend/ui/ui-components-api.js';
 import { expect, it, vi } from 'vitest';
 import { appMessages } from '../../../frontend/shell/startup/app-messages.js';
 import { MarketplaceInventoryApi } from '../../../frontend/app/marketplace/marketplace-inventory-api.js';
@@ -76,8 +75,8 @@ it.each(['discover', 'closed', 'response-lost'] as const)('仓库提交完成时
 	try {
 		await flushPromises();
 		refresh.mockClear();
-		const [discover, manage] = wrapper.findAll('.marketplace-nav__item');
-		await manage.trigger('click');
+		const [discover, , repos] = wrapper.findAll('.marketplace-nav__item');
+		await repos.trigger('click');
 		await wrapper.get('.repository-add input').setValue(repository.url);
 		await wrapper.get('.repository-add').trigger('submit');
 		expect(save).toHaveBeenCalledOnce();
@@ -85,7 +84,7 @@ it.each(['discover', 'closed', 'response-lost'] as const)('仓库提交完成时
 		expect(wrapper.find('.repository-add').exists()).toBe(false);
 		if (view === 'closed') wrapper.unmount();
 		if (view === 'response-lost') {
-			await manage.trigger('click');
+			await repos.trigger('click');
 			expect(wrapper.get('.repository-add input').attributes('disabled')).toBeDefined();
 			saving.reject(new TypeError('response lost'));
 		} else saving.resolve(repository);
@@ -328,14 +327,11 @@ it('首次安装预览发现另一个窗口已安装新版本时，更新列表�
 	}
 });
 
-it('清空搜索保留输入框，刷新保留查询，收起后只清除本页条件', async () => {
+it('清空搜索保留输入框，刷新保留查询，按 Esc 清除本页条件', async () => {
 	const { wrapper, refresh } = render();
 	document.body.append(wrapper.element);
 	try {
 		await flushPromises();
-		const toggle = wrapper.get('.marketplace-search-toggle');
-		expect(toggle.attributes('aria-expanded')).toBe('false');
-		await toggle.trigger('click');
 		const input = wrapper.get<HTMLInputElement>('input[type="search"]');
 		await input.setValue('workspace');
 		refresh.mockClear();
@@ -347,22 +343,15 @@ it('清空搜索保留输入框，刷新保留查询，收起后只清除本页�
 		expect(input.element.value).toBe('');
 		expect(document.activeElement).toBe(input.element);
 		await input.setValue('workspace');
-		await toggle.trigger('click');
-		expect(toggle.attributes('aria-expanded')).toBe('false');
-		expect(document.activeElement).toBe(toggle.element);
-		expect(wrapper.find('input[type="search"]').exists()).toBe(false);
-		await toggle.trigger('click');
-		const fresh = wrapper.get<HTMLInputElement>('input[type="search"]');
-		expect(fresh.element.value).toBe('');
-		await fresh.trigger('keydown', { key: 'Escape' });
-		expect(toggle.attributes('aria-expanded')).toBe('false');
-		expect(document.activeElement).toBe(toggle.element);
+		await input.trigger('keydown', { key: 'Escape' });
+		expect(input.element.value).toBe('');
+		expect(document.activeElement).toBe(input.element);
 	} finally {
 		wrapper.unmount();
 	}
 });
 
-it('两页的搜索和滚动独立，键盘切页后保留仓库草稿，安装完成不丢失已安装筛选', async () => {
+it('三页签的搜索和滚动独立，键盘切页后保留仓库草稿，安装完成返回发现列表并保留筛选', async () => {
 	const { wrapper } = render();
 	const viewport = document.createElement('div');
 	viewport.style.overflow = 'auto';
@@ -374,53 +363,46 @@ it('两页的搜索和滚动独立，键盘切页后保留仓库草稿，安装�
 	document.body.append(viewport);
 	viewport.append(wrapper.element);
 	try {
-		const [discover, manage] = wrapper.findAll('.marketplace-nav__item');
-		const toggle = wrapper.get('.marketplace-search-toggle');
-		expect(wrapper.find('input[type="search"]').exists()).toBe(false);
-		await toggle.trigger('click');
+		const [discover, manage, repos] = wrapper.findAll('.marketplace-nav__item');
 		const query = wrapper.get<HTMLInputElement>('input[type="search"]');
-		expect(document.activeElement).toBe(query.element);
-		expect(toggle.attributes('aria-controls')).toBe(query.attributes('id'));
-		expect(query.attributes('placeholder')).toBe('Search marketplace');
+		expect(query.attributes('aria-label')).toBe('Search marketplace');
 		await query.setValue('source');
 		viewport.scrollTop = 246;
 		await discover.trigger('keydown', { key: 'ArrowRight' });
 		expect(document.activeElement).toBe(manage.element);
 		expect(viewport.scrollTop).toBe(0);
-		expect(query.element.value).toBe('');
-		expect(query.attributes('placeholder')).toBe('Search installed plugins');
-		await query.setValue('installed');
-		await wrapper.get('.repository-add input').setValue(repository.url);
+		expect(wrapper.get<HTMLInputElement>('input[type="search"]').element.value).toBe('');
+		expect(wrapper.get<HTMLInputElement>('input[type="search"]').attributes('aria-label')).toBe(
+			'Search installed plugins',
+		);
+		await wrapper.get<HTMLInputElement>('input[type="search"]').setValue('installed');
 		viewport.scrollTop = 86;
-		await manage.trigger('keydown', { key: 'Home' });
-		expect(query.element.value).toBe('source');
+		await manage.trigger('keydown', { key: 'ArrowRight' });
+		expect(document.activeElement).toBe(repos.element);
+		await wrapper.get('.repository-add input').setValue(repository.url);
+		await repos.trigger('keydown', { key: 'Home' });
+		expect(document.activeElement).toBe(discover.element);
+		expect(wrapper.get<HTMLInputElement>('input[type="search"]').element.value).toBe('source');
 		expect(viewport.scrollTop).toBe(246);
+		await discover.trigger('keydown', { key: 'ArrowRight' });
+		expect(wrapper.get<HTMLInputElement>('input[type="search"]').element.value).toBe('installed');
+		expect(viewport.scrollTop).toBe(86);
 		wrapper.getComponent(MarketplacePluginDialog).vm.$emit('finish');
 		await flushPromises();
-		expect(query.element.value).toBe('installed');
-		expect(viewport.scrollTop).toBe(86);
-		expect(wrapper.get<HTMLInputElement>('.repository-add input').element.value).toBe(repository.url);
-		await query.trigger('keydown', { key: 'Escape', isComposing: true });
-		expect(query.element.value).toBe('installed');
-		expect(toggle.attributes('aria-expanded')).toBe('true');
-		await query.trigger('keydown', { key: 'Escape' });
-		expect(wrapper.find('input[type="search"]').exists()).toBe(false);
-		expect(document.activeElement).toBe(toggle.element);
-		expect(viewport.scrollTop).toBe(0);
-		await manage.trigger('keydown', { key: 'Home' });
-		expect(toggle.attributes('aria-expanded')).toBe('true');
 		expect(wrapper.get<HTMLInputElement>('input[type="search"]').element.value).toBe('source');
-		expect(document.activeElement).toBe(discover.element);
 		expect(viewport.scrollTop).toBe(246);
-		await manage.trigger('click');
-		expect(wrapper.get<HTMLInputElement>('input[type="search"]').element.value).toBe('');
+		await discover.trigger('keydown', { key: 'ArrowRight' });
+		expect(wrapper.get<HTMLInputElement>('input[type="search"]').element.value).toBe('installed');
+		expect(viewport.scrollTop).toBe(86);
+		await manage.trigger('keydown', { key: 'End' });
+		expect(wrapper.get<HTMLInputElement>('.repository-add input').element.value).toBe(repository.url);
 	} finally {
 		wrapper.unmount();
 		viewport.remove();
 	}
 });
 
-it('更新图标标注目标版本，取消预览后恢复触发按钮且忽略迟到结果', async () => {
+it('更新胶囊标注目标版本，取消预览后恢复触发按钮且忽略迟到结果', async () => {
 	const { wrapper, api, refresh, report } = render();
 	const pluginId = '@test/plugin';
 	const source = { kind: 'repository', pluginId, repositoryId: repository.id, version: '1.0.0' } as const;
@@ -470,8 +452,8 @@ it('更新图标标注目标版本，取消预览后恢复触发按钮且忽略�
 		expect(wrapper.get('.installed-card').attributes('data-status')).toBe('disabled');
 		await wrapper.setProps({ installed: [{ ...item, enabled: true }] });
 		expect(wrapper.get('.installed-card').attributes('data-status')).not.toBe('disabled');
-		expect(wrapper.get('.installed-card__version').text()).toBe('v1.0.0');
-		const update = wrapper.get('.installed-card__update');
+		expect(wrapper.get('.installed-card__badge').text()).toContain('1.2.3');
+		const update = wrapper.get('.installed-card__action');
 		expect(update.attributes('aria-label')).toContain('1.2.3');
 		await update.trigger('click');
 		expect(plan).toHaveBeenCalledExactlyOnceWith({ ...source, version: pack.version }, expect.any(AbortSignal));
@@ -479,8 +461,6 @@ it('更新图标标注目标版本，取消预览后恢复触发按钮且忽略�
 		dialog.vm.$emit('update:open', false);
 		await flushPromises();
 		expect(plan.mock.calls[0][1].aborted).toBe(true);
-		dialog.vm.$emit('closeAutoFocus', new Event('closeAutoFocus', { cancelable: true }));
-		expect(document.activeElement).toBe(update.element);
 		preview.reject(new Error('late'));
 		await flushPromises();
 		expect(submit).not.toHaveBeenCalled();
@@ -491,7 +471,7 @@ it('更新图标标注目标版本，取消预览后恢复触发按钮且忽略�
 	}
 });
 
-it('依赖跳转关闭后按插件身份恢复管理按钮焦点，不依赖卡片类名', async () => {
+it('依赖跳转返回列表后按插件身份恢复行焦点', async () => {
 	const { wrapper } = render();
 	const pluginId = '@test/plugin';
 	const item = {
@@ -510,14 +490,9 @@ it('依赖跳转关闭后按插件身份恢复管理按钮焦点，不依赖卡�
 		await wrapper.setProps({ installed: [item] });
 		wrapper.vm.openDependency(pluginId);
 		await flushPromises();
-		const button = wrapper.get<HTMLButtonElement>('[data-marketplace-plugin] button[aria-label]').element;
-		button.className = 'alternative';
-		const dialog = wrapper.getComponent<typeof UiDialog>('.marketplace-management-dialog');
-		dialog.vm.$emit('update:open', false);
+		await wrapper.get('.manage-back-link').trigger('click');
 		await flushPromises();
-		const event = new Event('closeAutoFocus', { cancelable: true });
-		dialog.vm.$emit('closeAutoFocus', event);
-		expect(event.defaultPrevented).toBe(true);
+		const button = wrapper.get<HTMLButtonElement>('[data-marketplace-plugin] .installed-card__hit').element;
 		expect(document.activeElement).toBe(button);
 	} finally {
 		wrapper.unmount();

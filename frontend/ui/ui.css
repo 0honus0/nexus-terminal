@@ -2,8 +2,22 @@
 @import './ui-scrollbar.css';
 @import './ui-controls.css';
 
+/*!
+ * Copyright 2014 The Nunito Project Authors (https://github.com/googlefonts/nunito)
+ * Licensed under the SIL Open Font License, Version 1.1 (http://scripts.sil.org/OFL)
+ */
+@font-face {
+	font-family: 'Nunito';
+	font-style: normal;
+	font-weight: 600 800;
+	font-display: swap;
+	src: url('./fonts/nunito-numerals.woff2') format('woff2');
+	unicode-range: U+0030-0039;
+}
+
 :root {
 	--ui-font-family: 'MiSans VF', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+	--ui-font-numeral: 'Nunito', var(--ui-font-family);
 	font-family: var(--ui-font-family);
 	/* MiSans VF 的原生 Regular 为 330，避免默认 400 显得偏粗。 */
 	font-weight: 330;
@@ -88,14 +102,18 @@ button svg {
 
 .ui-count {
 	box-sizing: border-box;
-	display: inline-block;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
 	flex: none;
-	min-inline-size: 26px;
-	padding: 3px 7px;
-	border-radius: 6px;
+	min-inline-size: 24px;
+	padding: 2px 8px;
+	border-radius: 999px;
+	font-family: var(--ui-font-numeral);
 	font-size: 12px;
-	font-weight: 600;
+	font-weight: 700;
 	font-variant-numeric: tabular-nums;
+	line-height: 1.35;
 	color: var(--ui-muted);
 	background: color-mix(in srgb, var(--ui-text) 6%, transparent);
 	text-align: center;

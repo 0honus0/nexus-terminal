@@ -279,6 +279,7 @@ export interface UiProgressRowProps {
 export interface UiTransitionProps {
 	preset?: 'none' | 'fade' | 'drop' | 'panel' | 'sheet' | 'context-menu';
 	appear?: boolean;
+	mode?: 'in-out' | 'out-in';
 }
 
 export interface UiLoadingTilesProps {

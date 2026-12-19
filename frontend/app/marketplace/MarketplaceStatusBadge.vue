@@ -13,6 +13,7 @@
 
 <template>
 	<UiBadge
+		class="marketplace-status-badge"
 		:class="{ 'marketplace-status-plain': plain }"
 		:tone="marketplaceStatusTones[status]"
 		:dot="!busy && !plain"
@@ -26,12 +27,16 @@
 </template>
 
 <style scoped>
+	.marketplace-status-badge {
+		min-block-size: 22px;
+	}
 	.marketplace-status-label {
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
 	.marketplace-status-plain {
+		min-block-size: 0;
 		padding: 0;
 		background: none;
 		color: inherit;
@@ -42,7 +47,10 @@
 	}
 	.marketplace-status-spinner {
 		inline-size: 14px;
-		block-size: 1.5em;
+		block-size: 14px;
+		flex: none;
+		transform-origin: center;
+		will-change: transform;
 	}
 	@media (prefers-reduced-motion: no-preference) {
 		html:not([data-ui-motion='reduced']) .marketplace-status-spinner {

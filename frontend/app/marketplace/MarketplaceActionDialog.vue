@@ -11,6 +11,7 @@
 		pluginId: string;
 		version?: string;
 		icon?: Component;
+		color?: string;
 		notice: string;
 		noticeHint?: string;
 		tone: 'warning' | 'danger';
@@ -36,7 +37,7 @@
 		:transition-preset="compact ? undefined : 'fade'"
 		:size="compact ? 'sm' : 'md'"
 	>
-		<MarketplaceOperationDetails :name="name" :plugin-id="pluginId" :version="version" :icon="icon">
+		<MarketplaceOperationDetails :name="name" :plugin-id="pluginId" :version="version" :icon="icon" :color="color">
 			<MarketplaceNotice :id="noticeId" :tone="tone" :notice="notice" :hint="noticeHint" />
 			<slot />
 		</MarketplaceOperationDetails>
@@ -47,7 +48,7 @@
 <style scoped>
 	:global(.marketplace-action-dialog--compact) {
 		--ui-dialog-width: 420px;
-		--ui-dialog-radius: 14px;
+		--ui-dialog-radius: 16px;
 		--ui-dialog-padding: 18px;
 		--ui-dialog-action-height: 36px;
 		--ui-dialog-footer-gap: 8px;
@@ -65,6 +66,6 @@
 	}
 
 	:global(.marketplace-action-dialog--compact [data-ui-part='dialog-footer'] > [data-ui='button']) {
-		--ui-button-radius: 6px;
+		--ui-button-radius: 9px;
 	}
 </style>

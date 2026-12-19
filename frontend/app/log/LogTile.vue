@@ -15,7 +15,12 @@
 			if (level === 'warn') warn++;
 			else if (level === 'error' || level === 'fatal') error++;
 		}
-		return { total: entries.length, warn, error };
+		return {
+			total: entries.length,
+			info: Math.max(0, entries.length - warn - error),
+			warn,
+			error,
+		};
 	});
 </script>
 
@@ -34,17 +39,31 @@
 	>
 		<template #summary>
 			<span class="log-tile__summary">
-				<span class="log-tile__total">
-					<strong>{{ n(counts.total) }}</strong>
-					<span class="log-tile__label">{{ t('logViewer.tile.total') }}</span>
+				<span class="log-tile__primary">
+					<span class="log-tile__total">
+						<strong>{{ n(counts.total) }}</strong>
+						<span class="log-tile__label">{{ t('logViewer.tile.total') }}</span>
+					</span>
+					<span class="log-tile__bar" aria-hidden="true">
+						<i
+							class="log-tile__bar-info"
+							:style="{ flex: Math.max(counts.info, counts.total === 0 ? 1 : 0) }"
+						/>
+						<i v-if="counts.warn > 0" class="log-tile__bar-warn" :style="{ flex: counts.warn }" />
+						<i v-if="counts.error > 0" class="log-tile__bar-error" :style="{ flex: counts.error }" />
+					</span>
 				</span>
 				<span class="log-tile__levels">
 					<span class="log-tile__metric" data-level="warn">
-						<span class="log-tile__label">{{ t('logViewer.tile.warn') }}</span>
+						<span class="log-tile__label"
+							><i class="log-tile__dot" aria-hidden="true" />{{ t('logViewer.tile.warn') }}</span
+						>
 						<strong>{{ n(counts.warn) }}</strong>
 					</span>
 					<span class="log-tile__metric" data-level="error">
-						<span class="log-tile__label">{{ t('logViewer.levels.error') }}</span>
+						<span class="log-tile__label"
+							><i class="log-tile__dot" aria-hidden="true" />{{ t('logViewer.levels.error') }}</span
+						>
 						<strong>{{ n(counts.error) }}</strong>
 					</span>
 				</span>
@@ -55,11 +74,15 @@
 
 <style scoped>
 	.log-tile {
-		--_log-tile-accent: light-dark(#387586, #5c96a8);
-		--desktop-cover-text: var(--ui-log-tile-text, light-dark(#27414a, #dcecf1));
-		--desktop-cover-muted: var(--ui-log-tile-muted, light-dark(#486670, #a2bac2));
-		--desktop-cover-art: var(--ui-log-tile-art, light-dark(#7298a4, #7ea4b1));
-		--desktop-cover-background: var(--ui-log-tile-background, light-dark(#dfecf0, #233036));
+		--_log-tile-accent: light-dark(#387586, #65a7bc);
+		--desktop-cover-text: var(--ui-log-tile-text, light-dark(#22424d, #e4f3f8));
+		--desktop-cover-muted: var(--ui-log-tile-muted, light-dark(#4a6b77, #a4c5d1));
+		--desktop-cover-art: var(--ui-log-tile-art, light-dark(#5493a6, #7cbcd2));
+		--desktop-cover-edge: var(--ui-log-tile-edge, light-dark(rgba(116, 168, 184, 0.36), rgba(130, 194, 214, 0.26)));
+		--desktop-cover-background: var(
+			--ui-log-tile-background,
+			linear-gradient(150deg, light-dark(#eaf5f9, #1f313a), light-dark(#d7eaf1, #29414d))
+		);
 	}
 	.log-tile :deep([data-desktop-part='cover-art']) {
 		inset-block-start: 36%;
@@ -78,9 +101,9 @@
 		opacity: 0.24;
 	}
 	.log-tile[data-size='1x2'] :deep([data-desktop-part='cover-art']) {
-		inset-block-start: 41%;
-		inset-inline: 3cqi auto;
-		opacity: 0.17;
+		inset-block-start: 42%;
+		inset-inline: auto -6px;
+		opacity: 0.2;
 	}
 	.log-tile[data-summary] :deep([data-desktop-part='cover-layout']) {
 		padding: clamp(4px, 6cqmin, 16px);
@@ -117,6 +140,12 @@
 		inline-size: min(100%, 420px);
 		margin-inline: auto;
 	}
+	.log-tile__primary {
+		display: grid;
+		gap: clamp(5px, 3cqb, 9px);
+		inline-size: 100%;
+		justify-items: center;
+	}
 	.log-tile__total,
 	.log-tile__metric {
 		display: flex;
@@ -126,43 +155,88 @@
 	.log-tile__total {
 		gap: clamp(4px, 5cqi, 8px);
 	}
+	.log-tile__bar {
+		display: flex;
+		gap: 3px;
+		inline-size: min(100%, 124px);
+		block-size: 5px;
+		border-radius: 999px;
+		overflow: hidden;
+		background: color-mix(in srgb, var(--desktop-cover-art) 16%, transparent);
+	}
+	.log-tile__bar i {
+		display: block;
+		border-radius: 999px;
+	}
+	.log-tile__bar-info {
+		background: color-mix(in srgb, var(--desktop-cover-art) 68%, transparent);
+	}
+	.log-tile__bar-warn {
+		background: var(--ui-warning);
+	}
+	.log-tile__bar-error {
+		background: var(--ui-danger);
+	}
 	.log-tile__summary strong {
+		font-family: var(--ui-font-numeral);
 		font-variant-numeric: tabular-nums;
-		line-height: 1.08;
+		line-height: 1;
 	}
 	.log-tile__total strong {
 		font-size: var(--log-total-size);
-		font-weight: 640;
+		font-weight: 800;
 		letter-spacing: -0.02em;
 	}
 	.log-tile__label {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
 		color: var(--desktop-cover-muted);
 		font-size: clamp(10px, 4.8cqi, 12px);
 		line-height: 1.15;
 	}
+	.log-tile__dot {
+		display: inline-block;
+		flex: none;
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: var(--ui-warning);
+	}
+	.log-tile__metric[data-level='error'] .log-tile__dot {
+		background: var(--ui-danger);
+	}
 	.log-tile__levels {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
-		row-gap: clamp(2px, 2.8cqb, 7px);
+		row-gap: clamp(3px, 2.8cqb, 7px);
 		inline-size: max-content;
 		max-inline-size: 100%;
 	}
 	.log-tile__metric {
 		justify-content: space-between;
+		align-items: center;
 		gap: var(--log-metric-gap);
 	}
 	.log-tile__metric .log-tile__label {
-		color: light-dark(#111, var(--ui-text));
+		color: var(--desktop-cover-muted);
+		font-weight: 500;
 	}
 	.log-tile__metric strong {
-		min-inline-size: 3ch;
+		min-inline-size: 2.5ch;
 		color: var(--ui-warning);
 		font-size: var(--log-level-size);
-		font-weight: 620;
+		font-weight: 800;
 		text-align: end;
 	}
 	.log-tile__metric[data-level='error'] strong {
 		color: var(--ui-danger);
+	}
+	@container (max-height: 115px) or (max-width: 82px) {
+		.log-tile__bar,
+		.log-tile__dot {
+			display: none;
+		}
 	}
 	@container (width < 72px) {
 		.log-tile__summary {

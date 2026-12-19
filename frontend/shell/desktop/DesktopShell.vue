@@ -1,6 +1,6 @@
 <script setup lang="ts">
 	import type { WindowLauncher } from '../window/window-plugin-api.js';
-	import { ChevronLeft, ChevronRight, MoveDiagonal2, Package, Plus, X } from '@lucide/vue';
+	import { ChevronLeft, ChevronRight, MoveDiagonal2, Package, Palette, Plus, X } from '@lucide/vue';
 	import { useEventListener, useResizeObserver, useTimeoutFn, useWindowSize } from '@vueuse/core';
 	import { PaginationList, PaginationListItem, PaginationRoot } from 'reka-ui';
 	import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, toValue, watch } from 'vue';
@@ -29,6 +29,8 @@
 	import DesktopGrid from './DesktopGrid.vue';
 	import DesktopTileCover from './DesktopTileCover.vue';
 	import DesktopDock from './DesktopDock.vue';
+	import DesktopStylePopover from './DesktopStylePopover.vue';
+	import { useDesktopStyle } from './desktop-style.js';
 	import { useDesktopHistory } from './desktop-history.js';
 	import { useDesktopNavigation } from './desktop-navigation.js';
 	import { useDesktopPreload } from './desktop-preload.js';
@@ -44,6 +46,8 @@
 		desktop,
 		escapeAction,
 		windowLauncher,
+		theme,
+		wallpaper,
 	} = defineProps<{
 		contributions: PluginContributionList;
 		blockedPlugins: ReadonlySet<string>;
@@ -55,10 +59,17 @@
 		desktop: DesktopApi;
 		escapeAction: 'minimize' | 'close';
 		windowLauncher: Pick<WindowLauncher, 'attach'>;
+		theme?: 'system' | 'light' | 'dark';
+		wallpaper?: 'silk' | 'grid' | 'dunes' | 'minimal';
 	}>();
 	const emit = defineEmits<{
 		blockedApplication: [pluginId: string, open: (key: string) => DesktopWindow | undefined];
+		'update:theme': [value: 'system' | 'light' | 'dark'];
+		'update:wallpaper': [value: 'silk' | 'grid' | 'dunes' | 'minimal'];
 	}>();
+	const desktopStyle = useDesktopStyle();
+	const styleOpen = ref(false);
+	const styleTrigger = ref<HTMLElement>();
 	const { t, n, locale } = useI18n({ useScope: 'global' });
 	const { width, height } = useWindowSize({ includeScrollbar: false });
 	const { play } = useUiMotion();
@@ -497,11 +508,18 @@
 		const root = element as HTMLElement;
 		root.inert = false;
 		if (!pageTurn || root.dataset.pageKey !== pageTurn.to) return done();
+		root.style.willChange = 'transform, opacity';
 		play(
 			root,
-			[{ transform: `translateX(${pageTurn.direction * 100}%)` }, { transform: 'translateX(0)' }],
-			260,
-			done,
+			[
+				{ transform: `translate3d(${pageTurn.direction * 20}%, 0, 0)`, opacity: 0 },
+				{ transform: 'translate3d(0, 0, 0)', opacity: 1 },
+			],
+			200,
+			() => {
+				root.style.willChange = '';
+				done();
+			},
 		);
 	}
 
@@ -510,11 +528,16 @@
 		const root = element as HTMLElement;
 		if (!pageTurn || root.dataset.pageKey !== pageTurn.from) return done();
 		root.inert = true;
+		root.style.willChange = 'transform, opacity';
 		finishPageExit = play(
 			root,
-			[{ transform: 'translateX(0)' }, { transform: `translateX(${-pageTurn.direction * 100}%)` }],
-			260,
+			[
+				{ transform: 'translate3d(0, 0, 0)', opacity: 1 },
+				{ transform: `translate3d(${-pageTurn.direction * 14}%, 0, 0)`, opacity: 0 },
+			],
+			170,
 			() => {
+				root.style.willChange = '';
 				finishPageExit = undefined;
 				done();
 			},
@@ -673,100 +696,132 @@
 				</TransitionGroup>
 			</div>
 			<footer ref="pagination" class="desktop-pagination" data-ui-selection="none">
-				<PaginationRoot
-					class="desktop-pages"
-					:class="{ 'desktop-pages--dots': !numberedPages }"
-					:page="currentDisplayIndex + 1"
-					:total="displayPages.length"
-					:items-per-page="1"
-					:sibling-count="numberedPages ? 1 : 2"
-					:show-edges="numberedPages"
-					:aria-label="t('desktop.pages')"
-					@update:page="(index) => turnDisplay(displayPages[index - 1]!)"
+				<div
+					class="desktop-bar"
+					:data-editing="editing || undefined"
+					:data-single-page="(displayPages.length <= 1 && !editing) || undefined"
 				>
-					<button
-						v-if="profile !== 'compact'"
-						type="button"
-						:aria-label="t('desktop.previousPage')"
-						:data-ui-tooltip="t('desktop.previousPage')"
-						:disabled="displayPages.length === 1"
-						@click="stepPage(-1)"
+					<DesktopStylePopover
+						v-model:open="styleOpen"
+						:trigger="styleTrigger"
+						:style-value="desktopStyle"
+						:theme="theme"
+						:wallpaper="wallpaper"
+						@update:style-value="(value) => (desktopStyle = value)"
+						@update:theme="emit('update:theme', $event)"
+						@update:wallpaper="emit('update:wallpaper', $event)"
+					/>
+					<PaginationRoot
+						class="desktop-pages"
+						:class="{ 'desktop-pages--dots': !numberedPages }"
+						:page="currentDisplayIndex + 1"
+						:total="displayPages.length"
+						:items-per-page="1"
+						:sibling-count="numberedPages ? 1 : 2"
+						:show-edges="numberedPages"
+						:aria-label="t('desktop.pages')"
+						@update:page="(index) => turnDisplay(displayPages[index - 1]!)"
 					>
-						<ChevronLeft :size="16" />
-					</button>
-					<PaginationList v-slot="{ items }" class="desktop-pages__list">
-						<template
-							v-for="(item, index) in items"
-							:key="item.type === 'page' ? displayPages[item.value - 1]!.key : 'ellipsis:' + index"
+						<button
+							v-if="profile !== 'compact'"
+							type="button"
+							:aria-label="t('desktop.previousPage')"
+							:data-ui-tooltip="t('desktop.previousPage')"
+							:disabled="displayPages.length === 1"
+							@click="stepPage(-1)"
 						>
-							<div
-								v-if="item.type === 'page'"
-								class="desktop-pages__item"
-								:class="{ 'is-editing': editing }"
+							<ChevronLeft :size="16" />
+						</button>
+						<PaginationList v-slot="{ items }" class="desktop-pages__list">
+							<template
+								v-for="(item, index) in items"
+								:key="item.type === 'page' ? displayPages[item.value - 1]!.key : 'ellipsis:' + index"
 							>
-								<PaginationListItem
+								<div
 									v-if="item.type === 'page'"
-									:value="item.value"
-									:aria-label="t('desktop.pageNumber', { page: item.value })"
-									:data-page-drop="
-										editing && displayPages[item.value - 1]!.pageId !== page.id
-											? displayPages[item.value - 1]!.pageId
-											: undefined
-									"
-									:data-drop-target="dropPageId === displayPages[item.value - 1]!.pageId || undefined"
-									:class="{
-										'desktop-pages__dot': !numberedPages,
-										'desktop-pages__dot--edge':
-											!numberedPages &&
-											((index === 0 && item.value > 1) ||
-												(index === items.length - 1 && item.value < displayPages.length)),
-									}"
+									class="desktop-pages__item"
+									:class="{ 'is-editing': editing }"
 								>
-									<span>{{ numberedPages ? n(item.value) : '' }}</span>
-								</PaginationListItem>
-								<button
-									v-if="editing"
-									class="desktop-pages__remove"
-									type="button"
-									:aria-label="t('desktop.removePage', { page: item.value })"
-									:data-ui-tooltip="t('desktop.removePage', { page: item.value })"
-									:disabled="pages.length === 1"
-									@click="desktop.removePage(profile, displayPages[item.value - 1]!.pageId)"
-								>
-									<span><X :size="11" /></span>
-								</button>
-							</div>
-							<span v-else class="desktop-pages__ellipsis" aria-hidden="true">…</span>
-						</template>
-					</PaginationList>
+									<PaginationListItem
+										v-if="item.type === 'page'"
+										:value="item.value"
+										:aria-label="t('desktop.pageNumber', { page: item.value })"
+										:data-page-drop="
+											editing && displayPages[item.value - 1]!.pageId !== page.id
+												? displayPages[item.value - 1]!.pageId
+												: undefined
+										"
+										:data-drop-target="
+											dropPageId === displayPages[item.value - 1]!.pageId || undefined
+										"
+										:class="{
+											'desktop-pages__dot': !numberedPages,
+											'desktop-pages__dot--edge':
+												!numberedPages &&
+												((index === 0 && item.value > 1) ||
+													(index === items.length - 1 && item.value < displayPages.length)),
+										}"
+									>
+										<span>{{ numberedPages ? n(item.value) : '' }}</span>
+									</PaginationListItem>
+									<button
+										v-if="editing"
+										class="desktop-pages__remove"
+										type="button"
+										:aria-label="t('desktop.removePage', { page: item.value })"
+										:data-ui-tooltip="t('desktop.removePage', { page: item.value })"
+										:disabled="pages.length === 1"
+										@click="desktop.removePage(profile, displayPages[item.value - 1]!.pageId)"
+									>
+										<span><X :size="11" /></span>
+									</button>
+								</div>
+								<span v-else class="desktop-pages__ellipsis" aria-hidden="true">…</span>
+							</template>
+						</PaginationList>
+						<button
+							v-if="profile !== 'compact'"
+							type="button"
+							:aria-label="t('desktop.nextPage')"
+							:data-ui-tooltip="t('desktop.nextPage')"
+							:disabled="displayPages.length === 1"
+							@click="stepPage(1)"
+						>
+							<ChevronRight :size="16" />
+						</button>
+						<UiButton
+							v-if="editing"
+							class="desktop-pages__add"
+							appearance="ghost"
+							icon-only
+							:aria-label="t('desktop.addPage')"
+							@click="desktop.addPage(profile)"
+							><Plus :size="15"
+						/></UiButton>
+						<span
+							class="desktop-pages__summary"
+							role="status"
+							:aria-label="
+								t('desktop.pageStatus', { page: currentDisplayIndex + 1, total: displayPages.length })
+							"
+						>
+							{{ n(currentDisplayIndex + 1) }} / {{ n(displayPages.length) }}
+						</span>
+					</PaginationRoot>
+					<span class="desktop-bar__sep" aria-hidden="true" />
 					<button
-						v-if="profile !== 'compact'"
+						ref="styleTrigger"
 						type="button"
-						:aria-label="t('desktop.nextPage')"
-						:data-ui-tooltip="t('desktop.nextPage')"
-						:disabled="displayPages.length === 1"
-						@click="stepPage(1)"
+						class="desktop-bar__style-btn"
+						:aria-expanded="styleOpen"
+						:aria-label="t('desktop.styleButton')"
+						:data-ui-tooltip="t('desktop.styleButton')"
+						@click="styleOpen = !styleOpen"
 					>
-						<ChevronRight :size="16" />
+						<Palette :size="16" :stroke-width="1.8" aria-hidden="true" />
+						<span class="desktop-bar__style-dot" :data-style="desktopStyle" aria-hidden="true" />
 					</button>
-					<UiButton
-						v-if="editing"
-						appearance="ghost"
-						icon-only
-						:aria-label="t('desktop.addPage')"
-						@click="desktop.addPage(profile)"
-						><Plus :size="16"
-					/></UiButton>
-					<span
-						class="desktop-pages__summary"
-						role="status"
-						:aria-label="
-							t('desktop.pageStatus', { page: currentDisplayIndex + 1, total: displayPages.length })
-						"
-					>
-						{{ n(currentDisplayIndex + 1) }} / {{ n(displayPages.length) }}
-					</span>
-				</PaginationRoot>
+				</div>
 			</footer>
 		</main>
 		<WindowLayer :profile="profile" :windows="windows" :log="log" :escape-action="escapeAction">
@@ -814,11 +869,25 @@
 <style scoped>
 	.desktop-shell {
 		position: relative;
+		isolation: isolate;
 		height: 100dvh;
 		overflow: hidden;
+		background: var(--ui-background);
+	}
+	/* 复杂多层渐进壁纸提升到独立静态合成层，悬停、翻页和工具栏滑动不再触发整屏重绘。 */
+	.desktop-shell::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		z-index: 0;
 		background: var(--ui-desktop-background, light-dark(#e9e3ee, #211a2c));
+		contain: strict;
+		transform: translateZ(0);
+		pointer-events: none;
 	}
 	.desktop-main {
+		position: relative;
+		z-index: 1;
 		--desktop-top-inset: 28px;
 		display: flex;
 		flex-direction: column;
@@ -849,6 +918,7 @@
 		position: absolute;
 		inset: 0;
 		min-width: 0;
+		contain: layout style;
 	}
 	.desktop-grid-frame[data-dragging],
 	.desktop-grid-frame[data-dragging] > .desktop-grid-page {
@@ -938,16 +1008,21 @@
 		outline-offset: -3px;
 	}
 	.desktop-tile__remove {
-		right: 7px;
+		right: 8px;
+		top: 8px;
+		border-radius: 50%;
+		border-color: color-mix(in srgb, var(--ui-danger) 24%, var(--ui-border));
+		background: var(--ui-surface);
+		box-shadow: 0 3px 10px rgba(0, 0, 0, 0.12);
 		cursor: pointer;
 		color: var(--ui-danger);
 	}
 	.desktop-tile.is-editing {
-		outline: 1px dashed color-mix(in srgb, var(--ui-primary) 45%, transparent);
-		outline-offset: -1px;
+		outline: 1.5px dashed color-mix(in srgb, var(--ui-primary) 54%, transparent);
+		outline-offset: -1.5px;
 	}
 	.desktop-tile.is-editing:has(.desktop-tile__content) {
-		background: color-mix(in srgb, var(--ui-surface) 54%, transparent);
+		background: color-mix(in srgb, var(--ui-surface) 44%, transparent);
 	}
 	.desktop-tile__resize {
 		position: absolute;
@@ -955,15 +1030,18 @@
 		display: grid;
 		place-items: center;
 		padding: 0;
-		border: 0;
-		color: var(--ui-muted);
+		border: 1px solid color-mix(in srgb, var(--ui-border) 75%, transparent);
+		color: var(--ui-primary);
 		cursor: nwse-resize;
-		width: 40px;
-		height: 40px;
-		right: 3px;
-		bottom: 3px;
-		border-radius: 10px;
-		background-color: color-mix(in srgb, var(--ui-surface) 90%, transparent);
+		width: 36px;
+		height: 36px;
+		right: 6px;
+		bottom: 6px;
+		border-radius: 12px;
+		background: var(--ui-surface);
+		box-shadow:
+			0 4px 12px -3px light-dark(rgba(40, 30, 72, 0.16), rgba(0, 0, 0, 0.42)),
+			inset 0 1px 0 var(--ui-tile-rim, rgba(255, 255, 255, 0.8));
 		transform: none;
 
 		touch-action: none;
@@ -975,48 +1053,134 @@
 		justify-content: center;
 		flex-shrink: 0;
 		min-width: 0;
-		height: 56px;
+		height: 62px;
 	}
 	@media (orientation: landscape) and (max-height: 480px) {
 		.desktop-main {
 			--desktop-top-inset: 16px;
 		}
 		.desktop-pagination {
-			height: 44px;
+			height: 48px;
 		}
+	}
+	.desktop-bar {
+		position: relative;
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		max-width: 100%;
+		padding: 4px 6px;
+		border: 1px solid var(--ui-desktop-pill-border, color-mix(in srgb, var(--ui-border) 62%, transparent));
+		border-radius: 999px;
+		background: var(--ui-desktop-pill-bg, color-mix(in srgb, var(--ui-surface) 84%, transparent));
+		box-shadow: var(--ui-desktop-pill-shadow, 0 8px 26px #33224c12);
+		backdrop-filter: var(--ui-desktop-pill-blur, blur(12px));
+		-webkit-backdrop-filter: var(--ui-desktop-pill-blur, blur(12px));
+		transition: border-color var(--ui-motion-duration);
+	}
+	.desktop-bar[data-editing] {
+		border-color: color-mix(in srgb, var(--ui-primary) 42%, var(--ui-desktop-pill-border, var(--ui-border)));
+	}
+	.desktop-bar[data-single-page] .desktop-pages :deep(button:disabled) {
+		min-width: 22px;
+		opacity: 0.22;
+	}
+	.desktop-bar__sep {
+		width: 1px;
+		height: 18px;
+		flex: none;
+		background: color-mix(in srgb, var(--ui-border) 78%, transparent);
+		margin-inline: 2px;
+	}
+	.desktop-bar__style-btn {
+		position: relative;
+		display: inline-grid;
+		place-items: center;
+		width: 34px;
+		height: 34px;
+		flex: none;
+		padding: 0;
+		border: 0;
+		border-radius: 50%;
+		background: transparent;
+		color: var(--ui-muted);
+		cursor: pointer;
+		transition:
+			background var(--ui-motion-duration),
+			color var(--ui-motion-duration),
+			transform var(--ui-motion-duration);
+	}
+	.desktop-bar__style-btn:hover,
+	.desktop-bar__style-btn[aria-expanded='true'] {
+		background: color-mix(in srgb, var(--ui-primary) 13%, transparent);
+		color: var(--ui-primary);
+	}
+	.desktop-bar__style-btn:active {
+		transform: scale3d(0.94, 0.94, 1);
+	}
+	.desktop-bar__style-dot {
+		position: absolute;
+		right: 5px;
+		bottom: 5px;
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		box-shadow: 0 0 0 1.5px var(--ui-surface);
+		background: linear-gradient(135deg, #e4b4ca, #7752b4);
+	}
+	.desktop-bar__style-dot[data-style='glass'] {
+		background: linear-gradient(135deg, #8bd8f6, #6355d4);
+	}
+	.desktop-bar__style-dot[data-style='ceramic'] {
+		background: linear-gradient(135deg, #dbe2f5, #5762d5);
+	}
+	.desktop-bar__style-dot[data-style='cream'] {
+		background: linear-gradient(135deg, #f3dec6, #b05c40);
 	}
 	.desktop-pages {
 		position: relative;
 		display: flex;
 		align-items: center;
-		gap: 4px;
+		gap: 2px;
 		min-width: 0;
 		max-width: 100%;
 		color: var(--ui-muted);
-		padding: 0 6px;
-		border: 1px solid color-mix(in srgb, var(--ui-border) 52%, transparent);
-		border-radius: 999px;
-		background: color-mix(in srgb, var(--ui-surface) 72%, transparent);
-		box-shadow: 0 3px 16px #33224c08;
-		backdrop-filter: blur(16px);
 	}
 	.desktop-pages :deep(button) {
 		display: grid;
 		place-items: center;
 		flex-shrink: 0;
-		min-width: 32px;
-		height: 40px;
+		min-width: 30px;
+		height: 34px;
 		border: 0;
-		border-radius: 10px;
+		border-radius: 999px;
 		background: transparent;
 		color: inherit;
 		box-shadow: none;
 		backdrop-filter: none;
 		cursor: pointer;
+		transition:
+			background var(--ui-motion-duration),
+			color var(--ui-motion-duration);
+	}
+	.desktop-pages :deep(button):enabled:hover {
+		background: color-mix(in srgb, var(--ui-text) 6%, transparent);
+		color: var(--ui-text);
 	}
 	.desktop-pages :deep(button):disabled {
 		opacity: 0.3;
 		cursor: default;
+	}
+	.desktop-pages__add {
+		min-width: 30px;
+		height: 30px;
+		margin-inline-start: 2px;
+		border-radius: 999px;
+		color: var(--ui-primary);
+		background: color-mix(in srgb, var(--ui-primary) 12%, transparent);
+	}
+	.desktop-pages__add:hover {
+		background: color-mix(in srgb, var(--ui-primary) 20%, transparent);
 	}
 	.desktop-pages__list {
 		display: flex;
@@ -1026,10 +1190,12 @@
 	.desktop-pages__list :deep(button span) {
 		display: grid;
 		place-items: center;
-		width: 25px;
-		height: 25px;
-		border-radius: 9px;
-		font-size: 11px;
+		width: 26px;
+		height: 26px;
+		border-radius: 999px;
+		font-family: var(--ui-font-numeral);
+		font-size: 12px;
+		font-weight: 700;
 		font-variant-numeric: tabular-nums;
 	}
 	.desktop-pages__ellipsis {
@@ -1093,6 +1259,11 @@
 		width: 28px;
 		min-width: 28px;
 		height: 28px;
+		transition: opacity var(--ui-motion-duration);
+	}
+	.desktop-pages .desktop-pages__remove:disabled {
+		opacity: 0;
+		pointer-events: none;
 	}
 	.desktop-pages__list .desktop-pages__remove span {
 		display: grid;

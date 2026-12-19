@@ -30,29 +30,34 @@
 
 <style scoped>
 	.backup-tile {
-		--_backup-tile-accent: light-dark(#8f6848, #9e7759);
-		--desktop-cover-text: var(--ui-backup-tile-text, light-dark(#4c3b2c, #f0e6dc));
-		--desktop-cover-muted: var(--ui-backup-tile-muted, light-dark(#6e5846, #c4b1a0));
-		--desktop-cover-art: var(--ui-backup-tile-art, light-dark(#a88b73, #b4977f));
-		--desktop-cover-background: var(--ui-backup-tile-background, light-dark(#f0e7dd, #332b24));
+		--_backup-tile-accent: light-dark(#8f6848, #ae825f);
+		--desktop-cover-text: var(--ui-backup-tile-text, light-dark(#4a3829, #f4e9df));
+		--desktop-cover-muted: var(--ui-backup-tile-muted, light-dark(#755e4a, #c9b4a3));
+		--desktop-cover-art: var(--ui-backup-tile-art, light-dark(#a98466, #cfa584));
+		--desktop-cover-edge: var(
+			--ui-backup-tile-edge,
+			light-dark(rgba(176, 144, 114, 0.36), rgba(206, 168, 138, 0.25))
+		);
+		--desktop-cover-background: var(
+			--ui-backup-tile-background,
+			linear-gradient(150deg, light-dark(#f8f1e9, #362c25), light-dark(#ecdfd2, #463930))
+		);
 	}
 	.backup-tile :deep([data-desktop-part='cover-summary']) {
+		gap: clamp(5px, 3.2cqmin, 8px);
 		padding: 0;
 		border: 0;
 		background: transparent;
 	}
 	.backup-tile :deep([data-desktop-part='cover-summary'] .backup-tile__action + .backup-tile__action) {
-		padding-inline-start: 0;
+		padding-inline-start: clamp(7px, 4.5cqmin, 11px);
 		border-inline-start: 0;
 	}
 	.backup-tile[data-portrait] :deep([data-desktop-part='cover-art']) {
-		inset-block-start: 53%;
-		inset-inline: auto max(3px, 5cqi);
-		inline-size: min(56cqi, 31cqb, 126px);
+		inset-block-start: 48%;
+		inset-inline: auto -6px;
+		inline-size: min(64cqi, 31cqb, 122px);
 		margin-inline: 0;
-		border: 0;
-		background: transparent;
-		opacity: 0.3;
 	}
 	.backup-tile__action {
 		display: inline-flex;
@@ -60,16 +65,23 @@
 		gap: 5px;
 		min-inline-size: 0;
 		max-inline-size: 100%;
-		color: var(--desktop-cover-muted);
-		font-size: clamp(10px, 6cqi, 14px);
-		font-weight: 590;
-		line-height: 1.2;
+		padding: clamp(3px, 2.6cqmin, 5px) clamp(7px, 4.5cqmin, 11px);
+		border-radius: 999px;
+		background: var(--ui-tile-chip-bg, color-mix(in srgb, var(--desktop-cover-text) 8%, transparent));
+		box-shadow:
+			inset 0 1px 0 var(--ui-tile-rim, rgba(255, 255, 255, 0.72)),
+			inset 0 0 0 1px color-mix(in srgb, var(--desktop-cover-edge) 70%, transparent);
+		color: var(--desktop-cover-text);
+		font-size: clamp(10px, 5.4cqi, 12px);
+		font-weight: 540;
+		line-height: 1.25;
 		overflow-wrap: anywhere;
 	}
 	.backup-tile__action > svg {
 		flex: none;
 		width: 1em;
 		height: 1em;
+		color: var(--desktop-cover-art);
 	}
 	@container (width <= 109px) and (height >= 65px) {
 		.backup-tile[data-summary] :deep([data-desktop-part='cover-identity']),

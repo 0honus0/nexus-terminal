@@ -1,40 +1,381 @@
 :root {
-	--ui-tile-shadow: 0 4px 14px light-dark(#3730500e, #00000024), 0 1px 2px light-dark(#3730500a, #00000018);
+	/* 桌面圆润质感公共变量（默认：晨雾柔彩 pastel） */
+	--ui-tile-radius: 22px;
+	--ui-tile-shadow:
+		0 10px 26px -10px light-dark(rgba(48, 36, 84, 0.14), rgba(0, 0, 0, 0.44)),
+		0 2px 6px -1px light-dark(rgba(48, 36, 84, 0.06), rgba(0, 0, 0, 0.24));
+	--ui-tile-shadow-hover:
+		0 16px 34px -10px light-dark(rgba(48, 36, 84, 0.2), rgba(0, 0, 0, 0.54)),
+		0 3px 9px -2px light-dark(rgba(48, 36, 84, 0.08), rgba(0, 0, 0, 0.3));
+	--ui-tile-rim: light-dark(rgba(255, 255, 255, 0.84), rgba(255, 255, 255, 0.13));
+	--ui-tile-bloom: radial-gradient(
+		ellipse 90% 68% at 12% 0%,
+		light-dark(rgba(255, 255, 255, 0.66), rgba(255, 255, 255, 0.08)),
+		transparent 66%
+	);
+	--ui-tile-backdrop: none;
+	--ui-tile-chip-bg: light-dark(rgba(255, 255, 255, 0.56), rgba(255, 255, 255, 0.08));
+	--ui-tile-icon-bg: light-dark(rgba(255, 255, 255, 0.48), rgba(255, 255, 255, 0.09));
 
-	/* 预设 1：晨雾丝绸 — 清透温润的柔光底色，与淡紫/马卡龙桌面磁贴和谐呼应 */
+	--ui-desktop-pill-bg: light-dark(rgba(255, 255, 255, 0.84), rgba(34, 30, 48, 0.86));
+	--ui-desktop-pill-border: light-dark(rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.14));
+	--ui-desktop-pill-shadow:
+		0 10px 28px -8px light-dark(rgba(42, 30, 74, 0.15), rgba(0, 0, 0, 0.46)),
+		0 2px 5px light-dark(rgba(42, 30, 74, 0.05), rgba(0, 0, 0, 0.22)),
+		inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.12));
+	--ui-desktop-pill-blur: blur(12px) saturate(135%);
+
+	/* 内置磁贴与已安装插件磁贴的协调柔彩釉面 */
+	--ui-marketplace-tile-background: linear-gradient(
+		150deg,
+		light-dark(#faedf3, #3a2a40),
+		light-dark(#f0d8e4, #4b3352)
+	);
+	--ui-marketplace-tile-text: light-dark(#5b394d, #f5e7f8);
+	--ui-marketplace-tile-muted: light-dark(#7d586e, #cbaecc);
+	--ui-marketplace-tile-art: light-dark(#b77699, #d791be);
+	--ui-marketplace-tile-edge: light-dark(rgba(182, 128, 156, 0.36), rgba(214, 152, 202, 0.26));
+
+	--ui-settings-tile-background: linear-gradient(150deg, light-dark(#f3eefc, #2f2845), light-dark(#e5ddf6, #3d3358));
+	--ui-settings-tile-text: light-dark(#352854, #f0ebfc);
+	--ui-settings-tile-muted: light-dark(#5f5080, #bdb2d8);
+	--ui-settings-tile-art: light-dark(#896ec4, #ba9fee);
+	--ui-settings-tile-edge: light-dark(rgba(142, 122, 196, 0.36), rgba(182, 162, 236, 0.26));
+
+	--ui-log-tile-background: linear-gradient(150deg, light-dark(#eaf5f9, #1f313a), light-dark(#d7eaf1, #29414d));
+	--ui-log-tile-text: light-dark(#22424d, #e4f3f8);
+	--ui-log-tile-muted: light-dark(#4a6b77, #a4c5d1);
+	--ui-log-tile-art: light-dark(#5493a6, #7cbcd2);
+	--ui-log-tile-edge: light-dark(rgba(116, 168, 184, 0.36), rgba(130, 194, 214, 0.26));
+
+	--ui-backup-tile-background: linear-gradient(150deg, light-dark(#f8f1e9, #362c25), light-dark(#ecdfd2, #463930));
+	--ui-backup-tile-text: light-dark(#4a3829, #f4e9df);
+	--ui-backup-tile-muted: light-dark(#755e4a, #c9b4a3);
+	--ui-backup-tile-art: light-dark(#a98466, #cfa584);
+	--ui-backup-tile-edge: light-dark(rgba(176, 144, 114, 0.36), rgba(206, 168, 138, 0.25));
+
+	--ui-connections-tile-background: linear-gradient(
+		150deg,
+		light-dark(#eff7ff, #1d304e),
+		light-dark(#d9e9fc, #2b446b)
+	);
+	--ui-connections-tile-text: light-dark(#1d365c, #ebf4ff);
+	--ui-connections-tile-muted: light-dark(#46628a, #b3cae8);
+
+	/* 预设 1：晨雾丝绸 — 柔光丝带层叠褶皱 + 温润极光底色，给桌面自然景深与呼吸感 */
+	--ui-wallpaper-silk-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 900' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='s1' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%239b80e8' stop-opacity='0.24'/%3E%3Cstop offset='52%25' stop-color='%237cc3eb' stop-opacity='0.18'/%3E%3Cstop offset='100%25' stop-color='%23eaa6ca' stop-opacity='0.22'/%3E%3C/linearGradient%3E%3ClinearGradient id='s2' x1='1' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%236fbde8' stop-opacity='0.22'/%3E%3Cstop offset='55%25' stop-color='%23b596ee' stop-opacity='0.19'/%3E%3Cstop offset='100%25' stop-color='%2388d9c8' stop-opacity='0.18'/%3E%3C/linearGradient%3E%3ClinearGradient id='s3' x1='0' y1='1' x2='1' y2='0'%3E%3Cstop offset='0%25' stop-color='%23e8a4c6' stop-opacity='0.22'/%3E%3Cstop offset='60%25' stop-color='%239c82e6' stop-opacity='0.16'/%3E%3Cstop offset='100%25' stop-color='%23ffffff' stop-opacity='0.06'/%3E%3C/linearGradient%3E%3ClinearGradient id='edge' x1='0' y1='0' x2='1' y2='0'%3E%3Cstop offset='0%25' stop-color='%23ffffff' stop-opacity='0.04'/%3E%3Cstop offset='38%25' stop-color='%23ffffff' stop-opacity='0.52'/%3E%3Cstop offset='72%25' stop-color='%23ffffff' stop-opacity='0.34'/%3E%3Cstop offset='100%25' stop-color='%23ffffff' stop-opacity='0.06'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M-40 430 C 260 270, 520 560, 920 350 C 1160 225, 1320 265, 1480 210 L 1480 920 L -40 920 Z' fill='url(%23s1)'/%3E%3Cpath d='M-40 430 C 260 270, 520 560, 920 350 C 1160 225, 1320 265, 1480 210' fill='none' stroke='url(%23edge)' stroke-width='1.8'/%3E%3Cpath d='M-40 600 C 310 430, 620 695, 1020 490 C 1230 385, 1365 445, 1480 410 L 1480 920 L -40 920 Z' fill='url(%23s2)'/%3E%3Cpath d='M-40 600 C 310 430, 620 695, 1020 490 C 1230 385, 1365 445, 1480 410' fill='none' stroke='url(%23edge)' stroke-width='1.5'/%3E%3Cpath d='M-40 755 C 340 620, 740 830, 1140 675 C 1295 615, 1390 650, 1480 625 L 1480 920 L -40 920 Z' fill='url(%23s3)'/%3E%3Cpath d='M-40 755 C 340 620, 740 830, 1140 675 C 1295 615, 1390 650, 1480 625' fill='none' stroke='url(%23edge)' stroke-width='1.2'/%3E%3C/svg%3E");
 	--ui-wallpaper-silk:
-		radial-gradient(ellipse 68% 54% at 14% 14%, light-dark(#c7b8f04a, #5c3c9448), transparent 60%),
-		radial-gradient(ellipse 62% 52% at 88% 18%, light-dark(#b7dcf248, #1e567242), transparent 58%),
-		radial-gradient(ellipse 60% 54% at 78% 88%, light-dark(#f0cadc40, #6834543c), transparent 60%),
-		radial-gradient(ellipse 56% 48% at 16% 86%, light-dark(#c2e5dc38, #1c58543a), transparent 58%),
-		linear-gradient(158deg, light-dark(#f7f5fb, #14121d), light-dark(#eef1f9, #1b1828));
+		var(--ui-wallpaper-silk-svg) center / cover no-repeat,
+		radial-gradient(ellipse 70% 56% at 12% 10%, light-dark(#bfa9f478, #6b43b068), transparent 62%),
+		radial-gradient(ellipse 64% 52% at 88% 14%, light-dark(#9fd6f470, #1f688a5e), transparent 60%),
+		radial-gradient(ellipse 62% 56% at 80% 88%, light-dark(#f0b8d668, #7d366258), transparent 62%),
+		radial-gradient(ellipse 58% 50% at 14% 86%, light-dark(#a9e2d45c, #1c6b6452), transparent 60%),
+		linear-gradient(156deg, light-dark(#f4f0fa, #13111d), light-dark(#e8edf9, #1b172a));
 
-	/* 预设 2：极简点阵 — 细腻暖紫微点阵，干净克制的工作台画布 */
+	/* 预设 2：极简点阵 — 细腻工作室点阵 + 轻盈光环构图 */
+	--ui-wallpaper-grid-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 900' preserveAspectRatio='xMidYMid slice'%3E%3Ccircle cx='1160' cy='210' r='310' fill='none' stroke='%23886ec4' stroke-opacity='0.14' stroke-width='1.2'/%3E%3Ccircle cx='1160' cy='210' r='210' fill='none' stroke='%23886ec4' stroke-opacity='0.10' stroke-width='1' stroke-dasharray='4 8'/%3E%3Ccircle cx='240' cy='760' r='360' fill='none' stroke='%235aa0c4' stroke-opacity='0.13' stroke-width='1.2'/%3E%3Cpath d='M0 540 Q 720 440 1440 560' fill='none' stroke='%23886ec4' stroke-opacity='0.09' stroke-width='1.2'/%3E%3C/svg%3E");
 	--ui-wallpaper-grid:
-		radial-gradient(circle, light-dark(rgba(82, 65, 118, 0.12), rgba(196, 181, 224, 0.14)) 1px, transparent 1px) 0
-			0 / 24px 24px,
-		radial-gradient(ellipse 66% 52% at 50% 0%, light-dark(#c9baf22a, #63429a36), transparent 64%),
-		radial-gradient(ellipse 56% 46% at 88% 92%, light-dark(#b8dcf024, #2659762e), transparent 62%),
-		linear-gradient(180deg, light-dark(#f8f6fc, #14121c), light-dark(#f1eff8, #191624));
+		radial-gradient(circle, light-dark(rgba(82, 65, 118, 0.16), rgba(196, 181, 224, 0.18)) 1.1px, transparent 1.1px)
+			0 0 / 24px 24px,
+		var(--ui-wallpaper-grid-svg) center / cover no-repeat,
+		radial-gradient(ellipse 68% 54% at 18% 8%, light-dark(#c6b4f44a, #6945a446), transparent 64%),
+		radial-gradient(ellipse 58% 48% at 86% 88%, light-dark(#a8d6f042, #2660803c), transparent 62%),
+		linear-gradient(170deg, light-dark(#f6f3fc, #13111c), light-dark(#eceaf7, #191626));
 
-	/* 预设 3：柔光层峦 — 柔雅紫蓝层叠丝带曲线 */
-	--ui-wallpaper-dunes-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 900' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='g1' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%237752b4' stop-opacity='0.14'/%3E%3Cstop offset='100%25' stop-color='%239b84d4' stop-opacity='0.08'/%3E%3C/linearGradient%3E%3ClinearGradient id='g2' x1='1' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%236ea8c9' stop-opacity='0.13'/%3E%3Cstop offset='100%25' stop-color='%23b59ad6' stop-opacity='0.11'/%3E%3C/linearGradient%3E%3ClinearGradient id='g3' x1='0' y1='0' x2='1' y2='0.6'%3E%3Cstop offset='0%25' stop-color='%23c48aa8' stop-opacity='0.10'/%3E%3Cstop offset='100%25' stop-color='%237752b4' stop-opacity='0.13'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M0 530 C 310 390, 580 615, 960 445 C 1180 345, 1340 425, 1440 375 L 1440 900 L 0 900 Z' fill='url(%23g1)'/%3E%3Cpath d='M0 530 C 310 390, 580 615, 960 445 C 1180 345, 1340 425, 1440 375' fill='none' stroke='%23ffffff' stroke-opacity='0.26' stroke-width='1.5'/%3E%3Cpath d='M0 645 C 280 545, 620 715, 1020 565 C 1220 490, 1360 545, 1440 505 L 1440 900 L 0 900 Z' fill='url(%23g2)'/%3E%3Cpath d='M0 645 C 280 545, 620 715, 1020 565 C 1220 490, 1360 545, 1440 505' fill='none' stroke='%23ffffff' stroke-opacity='0.22' stroke-width='1.5'/%3E%3Cpath d='M0 765 C 360 665, 740 815, 1140 695 C 1290 650, 1380 685, 1440 665 L 1440 900 L 0 900 Z' fill='url(%23g3)'/%3E%3Cpath d='M0 765 C 360 665, 740 815, 1140 695 C 1290 650, 1380 685, 1440 665' fill='none' stroke='%23ffffff' stroke-opacity='0.18' stroke-width='1.5'/%3E%3C/svg%3E");
+	/* 预设 3：柔光层峦 — 四层远山雾霭 + 晨曦/月色脊线 */
+	--ui-wallpaper-dunes-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 900' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='g0' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%238a72cc' stop-opacity='0.16'/%3E%3Cstop offset='100%25' stop-color='%236cb2d6' stop-opacity='0.12'/%3E%3C/linearGradient%3E%3ClinearGradient id='g1' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%237752b4' stop-opacity='0.22'/%3E%3Cstop offset='100%25' stop-color='%239b84d4' stop-opacity='0.14'/%3E%3C/linearGradient%3E%3ClinearGradient id='g2' x1='1' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%235ea2c9' stop-opacity='0.22'/%3E%3Cstop offset='100%25' stop-color='%23b59ad6' stop-opacity='0.18'/%3E%3C/linearGradient%3E%3ClinearGradient id='g3' x1='0' y1='0' x2='1' y2='0.6'%3E%3Cstop offset='0%25' stop-color='%23cc86ac' stop-opacity='0.19'/%3E%3Cstop offset='100%25' stop-color='%237752b4' stop-opacity='0.22'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M0 410 C 260 320, 560 470, 900 340 C 1140 250, 1310 315, 1440 280 L 1440 900 L 0 900 Z' fill='url(%23g0)'/%3E%3Cpath d='M0 410 C 260 320, 560 470, 900 340 C 1140 250, 1310 315, 1440 280' fill='none' stroke='%23ffffff' stroke-opacity='0.34' stroke-width='1.5'/%3E%3Cpath d='M0 520 C 310 390, 580 605, 960 440 C 1180 345, 1340 420, 1440 370 L 1440 900 L 0 900 Z' fill='url(%23g1)'/%3E%3Cpath d='M0 520 C 310 390, 580 605, 960 440 C 1180 345, 1340 420, 1440 370' fill='none' stroke='%23ffffff' stroke-opacity='0.34' stroke-width='1.6'/%3E%3Cpath d='M0 640 C 280 540, 620 710, 1020 560 C 1220 485, 1360 540, 1440 500 L 1440 900 L 0 900 Z' fill='url(%23g2)'/%3E%3Cpath d='M0 640 C 280 540, 620 710, 1020 560 C 1220 485, 1360 540, 1440 500' fill='none' stroke='%23ffffff' stroke-opacity='0.28' stroke-width='1.5'/%3E%3Cpath d='M0 760 C 360 660, 740 810, 1140 690 C 1290 645, 1380 680, 1440 660 L 1440 900 L 0 900 Z' fill='url(%23g3)'/%3E%3Cpath d='M0 760 C 360 660, 740 810, 1140 690 C 1290 645, 1380 680, 1440 660' fill='none' stroke='%23ffffff' stroke-opacity='0.24' stroke-width='1.4'/%3E%3C/svg%3E");
 	--ui-wallpaper-dunes:
 		var(--ui-wallpaper-dunes-svg) center / cover no-repeat,
-		radial-gradient(ellipse 68% 50% at 22% 16%, light-dark(#c9baf22e, #63429a36), transparent 62%),
-		radial-gradient(ellipse 56% 44% at 82% 20%, light-dark(#b7dcf228, #245a7830), transparent 60%),
-		linear-gradient(165deg, light-dark(#f7f5fb, #14121d), light-dark(#efeef7, #1b1728));
+		radial-gradient(ellipse 68% 52% at 20% 14%, light-dark(#c5b2f458, #6b43a84a), transparent 62%),
+		radial-gradient(ellipse 58% 46% at 84% 18%, light-dark(#a8d6f44e, #24628442), transparent 60%),
+		linear-gradient(165deg, light-dark(#f5f2fb, #13111d), light-dark(#eae9f6, #1b1729));
 
-	/* 预设 4：纯净雾面 — 柔和工作室素色画布 */
+	/* 预设 4：纯净雾面 — 柔和穹顶天光 + 丝绒素色渐变 */
+	--ui-wallpaper-minimal:
+		radial-gradient(
+			ellipse 86% 62% at 50% -6%,
+			light-dark(rgba(255, 255, 255, 0.92), rgba(185, 155, 234, 0.14)),
+			transparent 70%
+		),
+		radial-gradient(
+			ellipse 64% 48% at 82% 96%,
+			light-dark(rgba(182, 166, 224, 0.24), rgba(124, 96, 188, 0.14)),
+			transparent 68%
+		),
+		linear-gradient(180deg, light-dark(#f6f4fb, #171521), light-dark(#eae6f4, #12101a));
+
+	--ui-desktop-background: var(--ui-wallpaper-silk);
+}
+
+/* ============================================================================
+ * 风格 2：流光冰璃 · LIQUID GLASS（圆润通透毛玻璃 + 镜面高光边 + 柔光弥散）
+ * ============================================================================ */
+:root[data-ui-desktop-style='glass']:not([data-ui-theme-mode]) {
+	--ui-primary: light-dark(#6355d4, #ada8ff);
+	--ui-primary-hover: light-dark(#5244c2, #c0bcff);
+	--ui-primary-text: light-dark(#ffffff, #13152e);
+}
+:root[data-ui-desktop-style='glass'] {
+	--ui-tile-radius: 24px;
+	--ui-tile-shadow:
+		0 14px 36px -10px light-dark(rgba(36, 48, 96, 0.16), rgba(0, 0, 0, 0.5)),
+		0 2px 6px -1px light-dark(rgba(36, 48, 96, 0.07), rgba(0, 0, 0, 0.28));
+	--ui-tile-shadow-hover:
+		0 20px 44px -10px light-dark(rgba(36, 48, 96, 0.22), rgba(0, 0, 0, 0.6)),
+		0 4px 10px -2px light-dark(rgba(36, 48, 96, 0.09), rgba(0, 0, 0, 0.34));
+	--ui-tile-rim: light-dark(rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.24));
+	--ui-tile-bloom: linear-gradient(
+		152deg,
+		light-dark(rgba(255, 255, 255, 0.56), rgba(255, 255, 255, 0.12)) 0%,
+		light-dark(rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.02)) 45%,
+		transparent 68%
+	);
+	--ui-tile-backdrop: none;
+	--ui-tile-chip-bg: light-dark(rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.1));
+	--ui-tile-icon-bg: light-dark(rgba(255, 255, 255, 0.56), rgba(255, 255, 255, 0.12));
+
+	--ui-desktop-pill-bg: light-dark(rgba(255, 255, 255, 0.7), rgba(24, 30, 54, 0.74));
+	--ui-desktop-pill-border: light-dark(rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.2));
+	--ui-desktop-pill-shadow:
+		0 14px 34px -8px light-dark(rgba(36, 46, 94, 0.17), rgba(0, 0, 0, 0.5)),
+		inset 0 1.5px 0 light-dark(rgba(255, 255, 255, 0.98), rgba(255, 255, 255, 0.22));
+	--ui-desktop-pill-blur: blur(14px) saturate(145%);
+
+	--ui-wallpaper-silk:
+		var(--ui-wallpaper-silk-svg) center / cover no-repeat,
+		radial-gradient(
+			ellipse 64% 56% at 12% 12%,
+			light-dark(rgba(164, 132, 250, 0.56), rgba(126, 90, 240, 0.48)),
+			transparent 58%
+		),
+		radial-gradient(
+			ellipse 60% 52% at 88% 16%,
+			light-dark(rgba(102, 204, 248, 0.54), rgba(28, 154, 206, 0.42)),
+			transparent 56%
+		),
+		radial-gradient(
+			ellipse 60% 54% at 76% 88%,
+			light-dark(rgba(246, 162, 208, 0.48), rgba(196, 74, 140, 0.36)),
+			transparent 58%
+		),
+		radial-gradient(
+			ellipse 56% 50% at 18% 84%,
+			light-dark(rgba(118, 224, 200, 0.46), rgba(26, 152, 130, 0.36)),
+			transparent 56%
+		),
+		linear-gradient(148deg, light-dark(#eaf0fc, #0d1222), light-dark(#e0eaf9, #15182c));
+
+	--ui-marketplace-tile-background: linear-gradient(
+		150deg,
+		light-dark(rgba(255, 238, 246, 0.58), rgba(96, 46, 86, 0.52)),
+		light-dark(rgba(244, 212, 230, 0.42), rgba(68, 34, 66, 0.46))
+	);
+	--ui-marketplace-tile-edge: light-dark(rgba(255, 255, 255, 0.88), rgba(246, 174, 218, 0.28));
+
+	--ui-settings-tile-background: linear-gradient(
+		150deg,
+		light-dark(rgba(242, 238, 255, 0.6), rgba(64, 56, 118, 0.54)),
+		light-dark(rgba(220, 212, 252, 0.44), rgba(44, 40, 88, 0.46))
+	);
+	--ui-settings-tile-edge: light-dark(rgba(255, 255, 255, 0.88), rgba(186, 178, 255, 0.28));
+
+	--ui-log-tile-background: linear-gradient(
+		150deg,
+		light-dark(rgba(230, 248, 254, 0.58), rgba(26, 76, 94, 0.52)),
+		light-dark(rgba(196, 234, 246, 0.42), rgba(20, 54, 72, 0.46))
+	);
+	--ui-log-tile-edge: light-dark(rgba(255, 255, 255, 0.88), rgba(140, 218, 242, 0.28));
+
+	--ui-backup-tile-background: linear-gradient(
+		150deg,
+		light-dark(rgba(250, 242, 232, 0.58), rgba(78, 58, 44, 0.52)),
+		light-dark(rgba(235, 218, 200, 0.44), rgba(56, 42, 32, 0.46))
+	);
+	--ui-backup-tile-edge: light-dark(rgba(255, 255, 255, 0.88), rgba(230, 190, 158, 0.26));
+
+	--ui-connections-tile-background: linear-gradient(
+		150deg,
+		light-dark(rgba(236, 248, 255, 0.58), rgba(34, 68, 122, 0.52)),
+		light-dark(rgba(202, 228, 255, 0.42), rgba(26, 52, 96, 0.46))
+	);
+}
+
+/* ============================================================================
+ * 风格 3：云石浅灰 · SOFT CERAMIC（极简圆润陶瓷白面 + 轻柔色相呼吸感）
+ * ============================================================================ */
+:root[data-ui-desktop-style='ceramic']:not([data-ui-theme-mode]) {
+	--ui-primary: light-dark(#5762d5, #9ca5ff);
+	--ui-primary-hover: light-dark(#4752c2, #b2b9ff);
+	--ui-primary-text: light-dark(#ffffff, #14172b);
+}
+:root[data-ui-desktop-style='ceramic'] {
+	--ui-tile-radius: 22px;
+	--ui-tile-shadow:
+		0 8px 24px -8px light-dark(rgba(36, 46, 74, 0.1), rgba(0, 0, 0, 0.44)),
+		0 1px 3px light-dark(rgba(36, 46, 74, 0.05), rgba(0, 0, 0, 0.24));
+	--ui-tile-shadow-hover:
+		0 14px 32px -8px light-dark(rgba(36, 46, 74, 0.15), rgba(0, 0, 0, 0.54)),
+		0 2px 6px light-dark(rgba(36, 46, 74, 0.07), rgba(0, 0, 0, 0.3));
+	--ui-tile-rim: light-dark(rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.1));
+	--ui-tile-bloom: radial-gradient(
+		ellipse 85% 60% at 15% 0%,
+		light-dark(rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.06)),
+		transparent 65%
+	);
+	--ui-tile-chip-bg: light-dark(rgba(240, 243, 250, 0.85), rgba(255, 255, 255, 0.07));
+	--ui-tile-icon-bg: light-dark(rgba(244, 246, 252, 0.9), rgba(255, 255, 255, 0.08));
+
+	--ui-desktop-pill-bg: light-dark(rgba(255, 255, 255, 0.88), rgba(28, 32, 46, 0.86));
+	--ui-desktop-pill-border: light-dark(rgba(208, 216, 232, 0.85), rgba(255, 255, 255, 0.11));
+
+	--ui-wallpaper-silk:
+		radial-gradient(circle, light-dark(rgba(92, 104, 136, 0.13), rgba(152, 166, 200, 0.15)) 1px, transparent 1px) 0
+			0 / 24px 24px,
+		var(--ui-wallpaper-grid-svg) center / cover no-repeat,
+		radial-gradient(
+			ellipse 72% 52% at 50% 0%,
+			light-dark(rgba(255, 255, 255, 0.88), rgba(120, 134, 180, 0.16)),
+			transparent 68%
+		),
+		radial-gradient(
+			ellipse 60% 50% at 84% 88%,
+			light-dark(rgba(164, 180, 224, 0.24), rgba(82, 102, 164, 0.18)),
+			transparent 64%
+		),
+		linear-gradient(180deg, light-dark(#f4f6fb, #13151e), light-dark(#e8ecf6, #181c28));
+
+	--ui-marketplace-tile-background: linear-gradient(
+		155deg,
+		light-dark(#ffffff, #212230),
+		light-dark(#fbf4f8, #2c2435)
+	);
+	--ui-marketplace-tile-text: light-dark(#2c2330, #f4eef8);
+	--ui-marketplace-tile-muted: light-dark(#6c5a6c, #b6a6c0);
+	--ui-marketplace-tile-art: light-dark(#be6b94, #d892bc);
+	--ui-marketplace-tile-edge: light-dark(rgba(208, 170, 192, 0.48), rgba(198, 146, 186, 0.26));
+
+	--ui-settings-tile-background: linear-gradient(155deg, light-dark(#ffffff, #1f2232), light-dark(#f5f5fe, #262942));
+	--ui-settings-tile-text: light-dark(#242640, #eff1fd);
+	--ui-settings-tile-muted: light-dark(#5b6082, #abb1d4);
+	--ui-settings-tile-art: light-dark(#6974dc, #9ca5ff);
+	--ui-settings-tile-edge: light-dark(rgba(168, 174, 224, 0.5), rgba(156, 165, 240, 0.28));
+
+	--ui-log-tile-background: linear-gradient(155deg, light-dark(#ffffff, #1d232e), light-dark(#f2f9fc, #1d2d37));
+	--ui-log-tile-text: light-dark(#1e2e36, #ebf5fa);
+	--ui-log-tile-muted: light-dark(#556b75, #9ab5c2);
+	--ui-log-tile-art: light-dark(#3e8ea6, #76b8d0);
+	--ui-log-tile-edge: light-dark(rgba(156, 196, 210, 0.48), rgba(118, 182, 206, 0.26));
+
+	--ui-backup-tile-background: linear-gradient(155deg, light-dark(#ffffff, #21222b), light-dark(#faf6f2, #2b2623));
+	--ui-backup-tile-text: light-dark(#2f2822, #f3ede7);
+	--ui-backup-tile-muted: light-dark(#6c5f54, #b8aba0);
+	--ui-backup-tile-art: light-dark(#a27e60, #caa383);
+	--ui-backup-tile-edge: light-dark(rgba(202, 182, 162, 0.48), rgba(196, 164, 138, 0.25));
+
+	--ui-connections-tile-background: linear-gradient(
+		155deg,
+		light-dark(#ffffff, #1d2330),
+		light-dark(#f2f7fe, #1f2b3e)
+	);
+	--ui-connections-tile-text: light-dark(#1f2b42, #edf3fc);
+	--ui-connections-tile-muted: light-dark(#556682, #9eb2cf);
+}
+
+/* ============================================================================
+ * 风格 4：暖杏手账 · CREAM LATTE（温润奶油纸感 + 有机柔和暖调）
+ * ============================================================================ */
+:root[data-ui-desktop-style='cream']:not([data-ui-theme-mode]) {
+	--ui-primary: light-dark(#b05c40, #e4a688);
+	--ui-primary-hover: light-dark(#974c33, #eeb99f);
+	--ui-primary-text: light-dark(#fffcf8, #251913);
+}
+:root[data-ui-desktop-style='cream'] {
+	--ui-tile-radius: 22px;
+	--ui-tile-shadow:
+		0 10px 26px -10px light-dark(rgba(76, 54, 34, 0.13), rgba(0, 0, 0, 0.44)),
+		0 2px 6px -1px light-dark(rgba(76, 54, 34, 0.06), rgba(0, 0, 0, 0.24));
+	--ui-tile-shadow-hover:
+		0 16px 34px -10px light-dark(rgba(76, 54, 34, 0.18), rgba(0, 0, 0, 0.54)),
+		0 3px 9px -2px light-dark(rgba(76, 54, 34, 0.08), rgba(0, 0, 0, 0.3));
+	--ui-tile-rim: light-dark(rgba(255, 253, 248, 0.88), rgba(255, 244, 232, 0.11));
+	--ui-tile-bloom: radial-gradient(
+		ellipse 90% 68% at 12% 0%,
+		light-dark(rgba(255, 252, 244, 0.7), rgba(255, 240, 224, 0.07)),
+		transparent 66%
+	);
+	--ui-tile-chip-bg: light-dark(rgba(255, 252, 246, 0.58), rgba(255, 244, 232, 0.08));
+	--ui-tile-icon-bg: light-dark(rgba(255, 252, 246, 0.52), rgba(255, 244, 232, 0.09));
+
+	--ui-desktop-pill-bg: light-dark(rgba(255, 252, 246, 0.84), rgba(40, 35, 30, 0.84));
+	--ui-desktop-pill-border: light-dark(rgba(234, 220, 202, 0.92), rgba(255, 240, 224, 0.13));
+
+	--ui-wallpaper-cream-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 900' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='c1' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23dc9b72' stop-opacity='0.22'/%3E%3Cstop offset='100%25' stop-color='%23c8b48c' stop-opacity='0.14'/%3E%3C/linearGradient%3E%3ClinearGradient id='c2' x1='1' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%2392bfa4' stop-opacity='0.18'/%3E%3Cstop offset='100%25' stop-color='%23e2a696' stop-opacity='0.18'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M-40 480 C 290 330, 580 590, 980 410 C 1210 305, 1350 355, 1480 315 L 1480 920 L -40 920 Z' fill='url(%23c1)'/%3E%3Cpath d='M-40 480 C 290 330, 580 590, 980 410 C 1210 305, 1350 355, 1480 315' fill='none' stroke='%23fffcf5' stroke-opacity='0.44' stroke-width='1.6'/%3E%3Cpath d='M-40 660 C 330 530, 680 760, 1090 595 C 1270 520, 1380 565, 1480 540 L 1480 920 L -40 920 Z' fill='url(%23c2)'/%3E%3Cpath d='M-40 660 C 330 530, 680 760, 1090 595 C 1270 520, 1380 565, 1480 540' fill='none' stroke='%23fffcf5' stroke-opacity='0.34' stroke-width='1.4'/%3E%3C/svg%3E");
+	--ui-wallpaper-silk:
+		var(--ui-wallpaper-cream-svg) center / cover no-repeat,
+		radial-gradient(
+			ellipse 68% 54% at 15% 15%,
+			light-dark(rgba(242, 202, 168, 0.54), rgba(154, 92, 60, 0.34)),
+			transparent 62%
+		),
+		radial-gradient(
+			ellipse 58% 50% at 86% 20%,
+			light-dark(rgba(186, 218, 198, 0.46), rgba(68, 118, 94, 0.3)),
+			transparent 58%
+		),
+		radial-gradient(
+			ellipse 54% 48% at 75% 86%,
+			light-dark(rgba(242, 194, 198, 0.42), rgba(138, 76, 80, 0.28)),
+			transparent 60%
+		),
+		linear-gradient(160deg, light-dark(#faf4ea, #191512), light-dark(#efe5d6, #221c18));
+	--ui-wallpaper-grid:
+		radial-gradient(circle, light-dark(rgba(130, 96, 68, 0.16), rgba(226, 198, 170, 0.16)) 1.1px, transparent 1.1px)
+			0 0 / 24px 24px,
+		var(--ui-wallpaper-grid-svg) center / cover no-repeat,
+		linear-gradient(180deg, light-dark(#faf5ec, #191512), light-dark(#eee4d4, #211c17));
 	--ui-wallpaper-minimal:
 		radial-gradient(
 			ellipse 80% 58% at 50% 0%,
-			light-dark(rgba(255, 255, 255, 0.78), rgba(185, 155, 234, 0.08)),
+			light-dark(rgba(255, 252, 246, 0.85), rgba(228, 166, 136, 0.08)),
 			transparent 70%
 		),
-		linear-gradient(180deg, light-dark(#f8f7fb, #171520), light-dark(#efecf6, #13111a));
+		linear-gradient(180deg, light-dark(#faf5ec, #1b1713), light-dark(#f0e7da, #15120f));
 
-	--ui-desktop-background: var(--ui-wallpaper-silk);
+	--ui-marketplace-tile-background: linear-gradient(
+		150deg,
+		light-dark(#fbede8, #382723),
+		light-dark(#f2dcd4, #48322c)
+	);
+	--ui-marketplace-tile-text: light-dark(#5a2e22, #fbece7);
+	--ui-marketplace-tile-muted: light-dark(#825548, #d2b1a8);
+	--ui-marketplace-tile-art: light-dark(#be6b52, #e29682);
+	--ui-marketplace-tile-edge: light-dark(rgba(202, 146, 130, 0.38), rgba(224, 152, 134, 0.26));
+
+	--ui-settings-tile-background: linear-gradient(150deg, light-dark(#f6efe9, #352923), light-dark(#eadfd5, #43342c));
+	--ui-settings-tile-text: light-dark(#473228, #f6ebe5);
+	--ui-settings-tile-muted: light-dark(#735a4e, #ccb2a5);
+	--ui-settings-tile-art: light-dark(#b0745a, #dda184);
+	--ui-settings-tile-edge: light-dark(rgba(190, 152, 132, 0.38), rgba(220, 164, 136, 0.26));
+
+	--ui-log-tile-background: linear-gradient(150deg, light-dark(#eff5f0, #22302c), light-dark(#dfe9e2, #2b3e38));
+	--ui-log-tile-text: light-dark(#273d31, #e8f4ef);
+	--ui-log-tile-muted: light-dark(#556e60, #a9c4b8);
+	--ui-log-tile-art: light-dark(#599174, #82ba9c);
+	--ui-log-tile-edge: light-dark(rgba(140, 176, 156, 0.38), rgba(134, 188, 162, 0.26));
+
+	--ui-backup-tile-background: linear-gradient(150deg, light-dark(#f5eee6, #322a24), light-dark(#e9ded2, #40352d));
+	--ui-backup-tile-text: light-dark(#47382b, #f3eae1);
+	--ui-backup-tile-muted: light-dark(#715f50, #c5b3a3);
+	--ui-backup-tile-art: light-dark(#9e8065, #c8a485);
+	--ui-backup-tile-edge: light-dark(rgba(182, 156, 132, 0.38), rgba(204, 168, 138, 0.25));
+
+	--ui-connections-tile-background: linear-gradient(
+		150deg,
+		light-dark(#f2f3f5, #222c38),
+		light-dark(#e4e8ee, #2c394a)
+	);
+	--ui-connections-tile-text: light-dark(#273444, #ecf2f9);
+	--ui-connections-tile-muted: light-dark(#5c6b7c, #b2c3d8);
 }
 
 :root[data-ui-wallpaper='silk'] {

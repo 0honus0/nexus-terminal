@@ -360,14 +360,15 @@
 
 	.ui-button__spinner {
 		box-sizing: border-box;
-		width: 1em;
-		height: 1em;
+		width: 14px;
+		height: 14px;
 		flex: none;
-		border: max(1.5px, calc(1em * 0.1)) solid color-mix(in srgb, currentColor 16%, transparent);
+		border: 1.75px solid color-mix(in srgb, currentColor 18%, transparent);
 		border-top-color: currentColor;
 		border-right-color: color-mix(in srgb, currentColor 58%, transparent);
 		border-radius: 50%;
-		box-shadow: 0 0 6px color-mix(in srgb, currentColor 14%, transparent);
+		transform-origin: center;
+		will-change: transform;
 		animation: ui-button-spin 820ms linear infinite;
 	}
 

@@ -98,6 +98,25 @@ export function marketplaceLabel(id: string): string {
 		.join(' ');
 }
 
+const marketplaceFallbackAccents: Readonly<Record<string, string>> = {
+	server: 'var(--ui-app-indigo)',
+	'square-terminal': 'var(--ui-app-violet)',
+	terminal: 'var(--ui-app-steel)',
+	wrench: 'var(--ui-app-cyan)',
+};
+
+export function marketplacePluginAccent(
+	icon?: string,
+	kind?: MarketplacePlugin['kind'],
+	resolvedColor?: string,
+): string {
+	return (
+		resolvedColor ??
+		(icon ? marketplaceFallbackAccents[icon] : undefined) ??
+		(kind === 'extension' ? 'var(--ui-app-cyan)' : 'var(--ui-primary)')
+	);
+}
+
 export function sortMarketplacePlugins(plugins: readonly MarketplaceCatalogPlugin[]): MarketplaceCatalogPlugin[] {
 	return plugins.map(({ id, versions }) => ({
 		id,

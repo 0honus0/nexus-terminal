@@ -144,9 +144,18 @@
 
 <template>
 	<div class="desktop-canvas">
-		<div ref="root" class="grid-stack desktop-grid" :style="{ marginInline: `-${margin}px` }">
+		<div
+			ref="root"
+			class="grid-stack desktop-grid"
+			:data-editing="editing || undefined"
+			:style="{ marginInline: `-${margin}px` }"
+		>
 			<div v-for="tile in page.tiles" :key="tile.key" class="grid-stack-item" :data-tile="tile.key">
-				<div class="grid-stack-item-content" @keydown.self="nudge($event, tile)">
+				<div
+					class="grid-stack-item-content"
+					:data-single-tile="(tile.w === 1 && tile.h === 1) || undefined"
+					@keydown.self="nudge($event, tile)"
+				>
 					<slot :tile="tile" :nudge="(event: KeyboardEvent) => nudge(event, tile)" />
 				</div>
 			</div>
@@ -170,7 +179,24 @@
 		display: flex;
 		min-width: 0;
 		min-height: 0;
-		border-radius: 21px;
+		border-radius: var(--ui-tile-radius, 22px);
 		overflow: hidden;
+		contain: layout style;
+		transition: transform calc(160ms * var(--ui-motion-factor, 1) / var(--ui-motion-speed, 1))
+			cubic-bezier(0.22, 1, 0.36, 1);
+	}
+	.desktop-grid:not([data-editing]) .grid-stack-item-content[data-single-tile] {
+		overflow: visible;
+	}
+	.grid-stack-item-content:not([data-single-tile]) {
+		box-shadow: var(--ui-tile-shadow);
+	}
+	@media (hover: hover) {
+		.desktop-grid:not([data-editing]) .grid-stack-item-content:not([data-single-tile]):hover {
+			transform: translate3d(0, -2px, 0);
+		}
+	}
+	.desktop-grid:not([data-editing]) .grid-stack-item-content:not([data-single-tile]):active {
+		transform: scale3d(0.986, 0.986, 1);
 	}
 </style>

@@ -262,7 +262,11 @@
 		:log="log"
 		:escape-action="settings.escapeAction"
 		:window-launcher="windowLauncher"
+		:theme="settings.theme"
+		:wallpaper="settings.wallpaper"
 		@blocked-application="recoverDependency"
+		@update:theme="(theme) => preferences.update({ theme })"
+		@update:wallpaper="(wallpaper) => preferences.update({ wallpaper })"
 		:style="{
 			'--ui-window-titlebar-height': WindowTitlebarHeights[settings.windowTitlebarSize] + 'px',
 			'--ui-compact-window-titlebar-height': CompactWindowTitlebarHeights[settings.windowTitlebarSize] + 'px',
