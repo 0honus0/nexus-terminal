@@ -1,7 +1,7 @@
 import { pruneDesktopPlugins } from '../../../frontend/shell/startup/desktop-plugins.js';
 import { PluginStatus } from '../../../frontend/plugin/runtime/plugin-state-types.js';
 import { resolvePluginStatus, type PluginStatusInfo } from '../../../frontend/plugin/runtime/plugin-status-api.js';
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import {
 	provideDismissLayers,
 	useOverlayVisibility,
@@ -12,6 +12,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
 	computeDesktopGridMetrics,
 	DesktopApi,
+	type DesktopPreferencesApi,
 	paginateDesktopPages,
 } from '../../../frontend/shell/desktop/desktop-api.js';
 import { useDesktopNavigation } from '../../../frontend/shell/desktop/desktop-navigation.js';
@@ -20,29 +21,52 @@ import type { PluginComponentEntry, PluginContextApi } from '../../../frontend/p
 import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
 import type { WindowApplication } from '../../../frontend/shell/window/window-api.js';
 
-const layoutKey = 'nexus.desktop.pages';
-const scopes: EffectScope[] = [];
+import {
+	DesktopLayoutSnapshotSchema,
+	type DesktopLayoutSnapshot,
+} from '../../../frontend/shell/layout/desktop-layout-types.js';
 
-function openDesktop() {
+const scopes: EffectScope[] = [];
+let saved: DesktopLayoutSnapshot;
+let server: DesktopPreferencesApi;
+const pins = shallowRef<string[]>([]);
+
+function openDesktop(initial: DesktopLayoutSnapshot | null = saved) {
 	const scope = effectScope();
 	scopes.push(scope);
 	const log = { report: vi.fn() };
-	return { desktop: scope.run(() => new DesktopApi(log))!, log };
-}
-
-// jsdom 不提供 Web Locks。普通模型测试立即授锁，竞争场景显式控制授锁时机。
-function installLocks(request: (name: string, commit: () => void) => Promise<void>): void {
-	Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
+	return { desktop: scope.run(() => new DesktopApi(log, server, initial))!, log };
 }
 
 beforeEach(() => {
-	installLocks(async (_name, commit) => commit());
+	saved = { revision: 0, layout: null };
+	pins.value = [];
+	server = {
+		pins,
+
+		setPins(keys, pinned) {
+			const next = new Set(pins.value);
+			for (const key of keys) {
+				if (pinned) next.add(key);
+				else next.delete(key);
+			}
+			pins.value = [...next];
+		},
+
+		async readLayout() {
+			return saved;
+		},
+
+		async saveLayout({ revision, layout }) {
+			if (saved.revision !== revision) return { conflict: true, snapshot: saved };
+			saved = DesktopLayoutSnapshotSchema.parse({ revision: revision + 1, layout });
+			return { conflict: false, snapshot: saved };
+		},
+	};
 });
 
 afterEach(() => {
-	Reflect.deleteProperty(navigator, 'locks');
 	for (const scope of scopes.splice(0)) scope.stop();
-	localStorage.clear();
 });
 
 it('横滑只翻动画布，保留部件和输入框自身的触摸操作', async () => {
@@ -152,26 +176,24 @@ it('撤销卡住的预加载后，继续预加载其他桌面应用', async () =
 
 const emptyProfile = { pages: [{ id: 'home', tiles: [] }], hidden: [], current: 'home' };
 
-it.each([
-	['损坏', '{"compact":{}}'],
-	['旧分档', JSON.stringify({ compact: emptyProfile, wide: emptyProfile })],
-])('%s布局回退到默认桌面，用户编辑后才替换原记录', async (_, invalid) => {
-	localStorage.setItem(layoutKey, invalid);
-	const { desktop, log } = openDesktop();
-	const settings = { key: 'settings', w: 2, h: 1 };
-	desktop.ensure('compact', [settings]);
-	await nextTick();
-	expect(desktop.page('compact').tiles).toEqual([{ ...settings, x: 0, y: 0 }]);
-	expect(localStorage.getItem(layoutKey)).toBe(invalid);
-	expect(log.report).toHaveBeenCalledWith(expect.objectContaining({ code: 'DESKTOP_STORAGE_UNAVAILABLE' }));
+it('不接受损坏或缺少分档的桌面快照', () => {
+	for (const layout of [{ compact: {} }, { compact: emptyProfile, wide: emptyProfile }]) {
+		expect(DesktopLayoutSnapshotSchema.safeParse({ revision: 1, layout }).success).toBe(false);
+	}
+});
 
+it('首读失败不提交自动布局，明确编辑时先回读确认', async () => {
+	const { desktop, log } = openDesktop(null);
+	const read = vi.spyOn(server, 'readLayout');
+	desktop.ensure('compact', [{ key: 'settings', w: 1, h: 1 }]);
+	await flushPromises();
+	expect(saved.layout).toBeNull();
+	expect(log.report).toHaveBeenCalledWith(expect.objectContaining({ code: 'DESKTOP_STORAGE_UNAVAILABLE' }));
 	desktop.addPage('compact');
-	desktop.setPinned(settings.key, true);
-	await nextTick();
-	const reloaded = openDesktop().desktop;
-	expect(reloaded.get('compact').pages).toEqual(desktop.get('compact').pages);
-	expect(reloaded.page('compact').id).toBe(desktop.page('compact').id);
-	expect(reloaded.pins.value).toEqual([settings.key]);
+	await flushPromises();
+	expect(read).toHaveBeenCalledOnce();
+	expect(saved.layout?.compact.pages).toHaveLength(2);
+	expect(saved.layout?.compact.pages[0]?.tiles[0]?.key).toBe('settings');
 });
 
 it('目标页满时保留全部格位，隐藏卡片和视口分档各自持久化', async () => {
@@ -298,13 +320,14 @@ it('删除一页时若只放得下部分磁贴，保留原页及已有磁贴的�
 	const extra = desktop.page('compact').id;
 	desktop.add('compact', { key: 'wide', w: 4, h: 1 });
 	desktop.add('compact', { key: 'small', w: 1, h: 1 });
-	await nextTick();
-	const before = localStorage.getItem(layoutKey);
+	await flushPromises();
+	const before = JSON.stringify(saved.layout);
 	desktop.removePage('compact', extra);
-	await nextTick();
+	await flushPromises();
 	expect(desktop.get('compact').pages).toEqual(JSON.parse(before!).compact.pages);
 	expect(desktop.page('compact').id).toBe(extra);
-	expect(localStorage.getItem(layoutKey)).toBe(before);
+	await flushPromises();
+	expect(JSON.stringify(saved.layout)).toBe(before);
 	expect(log.report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: 'DESKTOP_PAGE_FULL' }));
 
 	desktop.remove('compact', 'original');
@@ -317,14 +340,14 @@ it('布局只保存稳定键和格位，语言变化不改写布局', async () =
 	const { desktop } = openDesktop();
 	const tile = { key: 'builtin:settings', label: 'Settings', w: 1, h: 1 };
 	desktop.ensure('compact', [tile]);
-	await nextTick();
-	const stored = localStorage.getItem(layoutKey)!;
+	await flushPromises();
+	const stored = JSON.stringify(saved.layout)!;
 	expect(JSON.parse(stored).compact.pages[0].tiles).toEqual([{ key: tile.key, x: 0, y: 0, w: 1, h: 1 }]);
 	const reloaded = openDesktop();
 	tile.label = '设置';
 	reloaded.desktop.ensure('compact', [tile]);
-	await nextTick();
-	expect(localStorage.getItem(layoutKey)).toBe(stored);
+	await flushPromises();
+	expect(JSON.stringify(saved.layout)).toBe(stored);
 	expect(reloaded.log.report).not.toHaveBeenCalled();
 });
 
@@ -332,9 +355,9 @@ it('固定操作采用菜单的明确意图，并合并另一桌面已写入的�
 	const { desktop: first } = openDesktop();
 	const { desktop: second } = openDesktop();
 
-	const saved = () => JSON.parse(localStorage.getItem('nexus.desktop.pins') ?? '[]');
+	const saved = () => pins.value;
 
-	await nextTick();
+	await flushPromises();
 	first.setPinned('settings', true);
 	expect(saved()).toEqual(['settings']);
 	second.setPinned('logs', true);
@@ -347,54 +370,30 @@ it('固定操作采用菜单的明确意图，并合并另一桌面已写入的�
 });
 
 it('自动删去卸载项时保留另一页面新固定的项，以及停用但未卸载的项', async () => {
-	const key = 'nexus.desktop.pins';
-	localStorage.setItem(key, JSON.stringify(['uninstalled', 'disabled']));
+	pins.value = ['uninstalled', 'disabled'];
 	const { desktop: first } = openDesktop();
 	const { desktop: second } = openDesktop();
-	await nextTick();
+	await flushPromises();
 	first.setPinned('new', true);
 	second.pruneTiles((value) =>
 		value === 'uninstalled' ? 'uninstalled' : value === 'disabled' ? 'disabled' : undefined,
 	);
-	expect(JSON.parse(localStorage.getItem(key) ?? '[]')).toEqual(['disabled', 'new']);
+	expect(pins.value).toEqual(['disabled', 'new']);
 	expect(second.pins.value).toEqual(['disabled', 'new']);
 });
 
-it('损坏或暂不可读的工具栏存储不影响当前页面执行明确固定操作', async () => {
-	const key = 'nexus.desktop.pins';
-	localStorage.setItem(key, JSON.stringify(['settings']));
-	const { desktop } = openDesktop();
-	await nextTick();
-	localStorage.setItem(key, '{"unexpected":true}');
-	desktop.setPinned('logs', true);
-	expect(JSON.parse(localStorage.getItem(key) ?? '[]')).toEqual(['settings', 'logs']);
-	const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-		throw new DOMException('Unavailable', 'SecurityError');
-	});
-	try {
-		desktop.setPinned('settings', false);
-		expect(desktop.pins.value).toEqual(['logs']);
-	} finally {
-		get.mockRestore();
-	}
-});
-
-it('不同宽度的桌面各自保存时保留已经提交的另一分档，失效操作不会写盘', async () => {
-	localStorage.setItem(
-		layoutKey,
-		JSON.stringify({ wide: emptyProfile, medium: emptyProfile, compact: emptyProfile }),
-	);
+it('不同宽度的桌面各自保存时保留已经提交的另一分档，失效操作不会写入', async () => {
 	const { desktop: wide } = openDesktop();
 	const { desktop: medium } = openDesktop();
-	await nextTick();
+	await flushPromises();
 	wide.addPage('wide');
-	await nextTick();
-	const savedWide = localStorage.getItem(layoutKey);
+	await flushPromises();
+	const savedWide = JSON.stringify(saved.layout);
 	medium.setTiles('medium', 'home', [{ key: 'bad', x: 0, y: 6, w: 1, h: 1 }]);
-	await nextTick();
-	expect(localStorage.getItem(layoutKey)).toBe(savedWide);
+	await flushPromises();
+	expect(JSON.stringify(saved.layout)).toBe(savedWide);
 	medium.addPage('medium');
-	await nextTick();
+	await flushPromises();
 	const { desktop: reopened } = openDesktop();
 	expect(reopened.get('wide').pages).toEqual(wide.get('wide').pages);
 	expect(reopened.get('medium').pages).toEqual(medium.get('medium').pages);
@@ -402,49 +401,49 @@ it('不同宽度的桌面各自保存时保留已经提交的另一分档，失�
 	expect(medium.get('wide')).toEqual(emptyProfile);
 });
 
-it('编辑期间存储变为无效时，自动排布不抹除原始数据，明确编辑可以恢复已知布局', async () => {
-	localStorage.setItem(
-		layoutKey,
-		JSON.stringify({ wide: emptyProfile, medium: emptyProfile, compact: emptyProfile }),
-	);
-	const { desktop } = openDesktop();
-	await nextTick();
-	const invalid = '{"medium":{"pages":"not a grid"}}';
-	localStorage.setItem(layoutKey, invalid);
-	desktop.ensure('compact', [{ key: 'new', w: 2, h: 1 }]);
-	await nextTick();
-	expect(localStorage.getItem(layoutKey)).toBe(invalid);
-	desktop.addPage('medium');
-	await nextTick();
-	const { desktop: reopened } = openDesktop();
-	expect(reopened.get('medium').pages).toHaveLength(2);
-	expect(reopened.get('compact').pages[0]?.tiles[0]?.key).toBe('new');
-});
-
-it('两页同时新增同档页面，延迟授锁后保留双方页面且不改写已卸载的视图', async () => {
-	const pending: (() => void)[] = [];
-	installLocks(async (name, commit) => {
-		expect(name).toBe(layoutKey);
-		pending.push(commit);
-	});
+it('两页同时新增同档页面，延迟回应保留双方页面', async () => {
+	const release = Promise.withResolvers<void>();
+	const write = server.saveLayout;
+	server.saveLayout = async (input) => {
+		await release.promise;
+		return write(input);
+	};
 	const first = openDesktop().desktop;
 	const second = openDesktop().desktop;
 	first.addPage('wide');
 	second.addPage('wide');
 	const a = first.page('wide').id,
 		b = second.page('wide').id;
-	scopes[1]!.stop();
-	expect(localStorage.getItem(layoutKey)).toBeNull();
-	expect(pending).toHaveLength(2);
-	for (const commit of pending) commit();
 	await nextTick();
+	expect(saved.layout).toBeNull();
+	release.resolve();
+	await flushPromises();
 	const reloaded = openDesktop().desktop;
 	expect(reloaded.get('wide').pages.map((page) => page.id)).toEqual(['home', a, b]);
 	expect(reloaded.page('wide').id).toBe(b);
+});
+
+it('延迟写入返回时不改写已卸载的视图', async () => {
+	const release = Promise.withResolvers<void>();
+	const write = server.saveLayout;
+	const first = openDesktop().desktop;
+	const second = openDesktop().desktop;
+	first.addPage('wide');
+	await flushPromises();
+	server.saveLayout = async (input) => {
+		await release.promise;
+		return write(input);
+	};
+	second.addPage('wide');
+	const b = second.page('wide').id;
+	await flushPromises();
+	scopes[1]!.stop();
+	release.resolve();
+	await flushPromises();
 	expect(second.get('wide').pages.map((page) => page.id)).toEqual(['home', b]);
 });
 
-it('同页保存只合并变动磁贴，旧页翻页不撤销另一页的移动、隐藏或新增', () => {
+it('同页保存只合并变动磁贴，旧页翻页不撤销另一页的移动、隐藏或新增', async () => {
 	const first = openDesktop().desktop;
 	first.ensure('wide', [
 		{ key: 'a', w: 1, h: 1 },
@@ -454,6 +453,7 @@ it('同页保存只合并变动磁贴，旧页翻页不撤销另一页的移动�
 	first.addPage('wide');
 	const target = first.page('wide').id;
 	first.selectPage('wide', 'home');
+	await flushPromises();
 	const second = openDesktop().desktop;
 	first.remove('wide', 'c');
 	first.addPage('wide');
@@ -464,9 +464,11 @@ it('同页保存只合并变动磁贴，旧页翻页不撤销另一页的移动�
 		'home',
 		second.page('wide').tiles.map((tile) => (tile.key === 'b' ? { ...tile, y: 2 } : tile)),
 	);
+	await flushPromises();
 	expect(second.page('wide').id).toBe('home');
 	expect(openDesktop().desktop.page('wide').id).toBe(extra);
 	second.selectPage('wide', target);
+	await flushPromises();
 	const saved = openDesktop().desktop.get('wide');
 	expect(saved.pages.map((page) => page.id)).toEqual(['home', target, extra]);
 	expect(saved.pages[0]!.tiles).toEqual([{ key: 'b', x: 1, y: 2, w: 1, h: 1 }]);
@@ -477,7 +479,7 @@ it('同页保存只合并变动磁贴，旧页翻页不撤销另一页的移动�
 
 it.each(['same tile', 'same cell', 'deleted target', 'new occupant'])(
 	'同档冲突 %s 不覆盖已提交布局，恢复最新格位并提示',
-	(scenario) => {
+	async (scenario) => {
 		const first = openDesktop().desktop;
 		first.ensure('compact', [
 			{ key: 'a', w: 1, h: 1 },
@@ -486,6 +488,7 @@ it.each(['same tile', 'same cell', 'deleted target', 'new occupant'])(
 		first.addPage('compact');
 		const target = first.page('compact').id;
 		first.selectPage('compact', 'home');
+		await flushPromises();
 		const { desktop: second, log } = openDesktop();
 		if (scenario === 'deleted target') first.removePage('compact', target);
 		else if (scenario === 'new occupant') first.moveTile('compact', 'a', target);
@@ -495,7 +498,8 @@ it.each(['same tile', 'same cell', 'deleted target', 'new occupant'])(
 				'home',
 				first.page('compact').tiles.map((tile) => (tile.key === 'a' ? { ...tile, x: 0, y: 2 } : tile)),
 			);
-		const before = localStorage.getItem(layoutKey);
+		await flushPromises();
+		const before = JSON.stringify(saved.layout);
 		if (scenario === 'deleted target') second.moveTile('compact', 'a', target);
 		else if (scenario === 'new occupant') second.removePage('compact', target);
 		else
@@ -510,7 +514,8 @@ it.each(['same tile', 'same cell', 'deleted target', 'new occupant'])(
 							: tile,
 					),
 			);
-		expect(localStorage.getItem(layoutKey)).toBe(before);
+		await flushPromises();
+		expect(JSON.stringify(saved.layout)).toBe(before);
 		expect(second.get('compact').pages).toEqual(first.get('compact').pages);
 		expect(log.report).toHaveBeenCalledExactlyOnceWith(
 			expect.objectContaining({ code: 'DESKTOP_LAYOUT_CONFLICT', userVisible: true }),
@@ -518,42 +523,100 @@ it.each(['same tile', 'same cell', 'deleted target', 'new occupant'])(
 	},
 );
 
-it('锁请求被拒绝时不执行无锁写入，下一次操作仍可提交', async () => {
+it('服务端拒绝保存时撤回明确编辑，下一次操作仍可提交', async () => {
 	const { desktop, log } = openDesktop();
-	installLocks(async () => {
-		throw new DOMException('Denied', 'SecurityError');
-	});
+	vi.spyOn(server, 'saveLayout').mockRejectedValueOnce(new Error('unavailable'));
 	desktop.addPage('wide');
-	await vi.waitFor(() =>
-		expect(log.report).toHaveBeenCalledWith(
-			expect.objectContaining({ code: 'DESKTOP_STORAGE_UNAVAILABLE', userVisible: true }),
-		),
+	await flushPromises();
+	expect(log.report).toHaveBeenCalledWith(
+		expect.objectContaining({ code: 'DESKTOP_STORAGE_UNAVAILABLE', userVisible: true }),
 	);
-	expect(localStorage.getItem(layoutKey)).toBeNull();
+	expect(saved.layout).toBeNull();
 	expect(desktop.get('wide').pages).toHaveLength(1);
-	installLocks(async (_name, commit) => commit());
 	desktop.addPage('wide');
+	await flushPromises();
 	expect(openDesktop().desktop.get('wide').pages).toHaveLength(2);
 });
 
-it('两种互斥能力均不可用时保留原有布局，不执行无锁降级写入', async () => {
+it('保存已提交但响应丢失时只回读，不重放也不回滚', async () => {
 	const { desktop, log } = openDesktop();
-	desktop.ensure('compact', [{ key: 'a', w: 1, h: 1 }]);
-	const before = localStorage.getItem(layoutKey);
-	Reflect.deleteProperty(navigator, 'locks');
-	vi.stubGlobal('indexedDB', undefined);
-	try {
-		desktop.addPage('compact');
-		await vi.waitFor(() =>
-			expect(log.report).toHaveBeenCalledWith(
-				expect.objectContaining({ code: 'DESKTOP_STORAGE_UNAVAILABLE', userVisible: true }),
-			),
+	const write = server.saveLayout;
+	const read = vi.spyOn(server, 'readLayout');
+	const attempt = vi.spyOn(server, 'saveLayout').mockImplementationOnce(async (input) => {
+		await write(input);
+		throw new Error('timeout');
+	});
+	desktop.ensure('wide', [{ key: 'app', w: 1, h: 1 }]);
+	desktop.addPage('wide');
+	await flushPromises();
+	expect(attempt).toHaveBeenCalledOnce();
+	expect(read).toHaveBeenCalledOnce();
+	expect(desktop.get('wide')).toEqual(saved.layout?.wide);
+	expect(log.report).not.toHaveBeenCalled();
+});
+
+it('回读时其他设备已修改同档的另一张磁贴，仍能确认刚保存的页面和位置', async () => {
+	const { desktop, log } = openDesktop();
+	desktop.ensure('wide', [
+		{ key: 'a', w: 1, h: 1 },
+		{ key: 'b', w: 1, h: 1 },
+	]);
+	await flushPromises();
+	const write = server.saveLayout;
+	const attempts = vi.spyOn(server, 'saveLayout').mockImplementationOnce(async (input) => {
+		const { snapshot } = await write(input);
+		const layout = structuredClone(snapshot.layout!);
+		layout.wide.pages[0]!.tiles.find((tile) => tile.key === 'b')!.y = 3;
+		await write({ revision: snapshot.revision, layout });
+		throw new Error('response lost');
+	});
+	desktop.addPage('wide');
+	const destination = desktop.page('wide').id;
+	desktop.moveTile('wide', 'a', destination);
+	await flushPromises();
+	expect(attempts).toHaveBeenCalledOnce();
+	expect(desktop.page('wide').id).toBe(destination);
+	expect(desktop.page('wide').tiles[0]?.key).toBe('a');
+	expect(log.report).not.toHaveBeenCalled();
+	desktop.selectPage('wide', 'home');
+	await flushPromises();
+	expect(saved.layout?.wide.pages[0]?.tiles[0]?.y).toBe(3);
+});
+
+it('连续版本冲突达到重试上限时恢复冲突分档并明确提示', async () => {
+	const { desktop, log } = openDesktop();
+	const write = server.saveLayout;
+	const attempts = vi.spyOn(server, 'saveLayout').mockImplementation(async (input) => {
+		const current = structuredClone(
+			saved.layout ?? { compact: emptyProfile, medium: emptyProfile, wide: emptyProfile },
 		);
-		expect(localStorage.getItem(layoutKey)).toBe(before);
-		expect(desktop.get('compact').pages).toHaveLength(1);
-	} finally {
-		vi.unstubAllGlobals();
-	}
+		current.wide = { ...current.wide, hidden: ['peer-' + saved.revision] };
+		current.medium = { ...current.medium, hidden: ['other'] };
+		await write({ revision: saved.revision, layout: current });
+		return write(input);
+	});
+	desktop.addPage('wide');
+	await flushPromises();
+	expect(attempts).toHaveBeenCalledTimes(4);
+	expect(desktop.get('wide')).toEqual(saved.layout?.wide);
+	expect(desktop.get('medium')).toEqual(emptyProfile);
+	expect(log.report).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({ code: 'DESKTOP_LAYOUT_CONFLICT', userVisible: true }),
+	);
+});
+
+it('首批失败回滚时移除失败的页面，保留等待提交的新页面', async () => {
+	const { desktop } = openDesktop();
+	const failed = Promise.withResolvers<never>();
+	vi.spyOn(server, 'saveLayout').mockReturnValueOnce(failed.promise);
+	desktop.addPage('wide');
+	await nextTick();
+	desktop.addPage('wide');
+	const next = desktop.page('wide').id;
+	failed.reject(new Error('timeout'));
+	await flushPromises();
+	expect(saved.layout?.wide.pages.map((page) => page.id)).toEqual(['home', next]);
+	expect(desktop.get('wide')).toEqual(saved.layout?.wide);
 });
 
 it('浮层按组件作用域阻断桌面翻页，关闭或卸载后不续接先前手势', async () => {

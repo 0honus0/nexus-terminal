@@ -57,8 +57,8 @@ const shellMessages = {
 		notices: {
 			APP_DESKTOP_LOAD_FAILED: 'The workspace could not load. Reload to try again.',
 			PLUGIN_BACKGROUND_TASK_FAILED: 'The background operation failed.',
-			DESKTOP_LAYOUT_CONFLICT: 'Another tab changed this layout. Try again.',
-			DESKTOP_STORAGE_UNAVAILABLE: 'Desktop changes could not be saved in this browser.',
+			DESKTOP_LAYOUT_CONFLICT: 'The desktop layout changed elsewhere. Try again.',
+			DESKTOP_STORAGE_UNAVAILABLE: 'Could not sync the desktop layout with the server.',
 			DESKTOP_PAGE_FULL: 'The remaining pages have no room for these tiles.',
 			DESKTOP_PLUGIN_NOT_READY: 'The plugin is not ready yet.',
 		},
@@ -127,8 +127,8 @@ const shellMessages = {
 		notices: {
 			APP_DESKTOP_LOAD_FAILED: '未能加载工作空间，请重新加载页面。',
 			PLUGIN_BACKGROUND_TASK_FAILED: '后台操作失败。',
-			DESKTOP_LAYOUT_CONFLICT: '其他页面已修改布局，请重试。',
-			DESKTOP_STORAGE_UNAVAILABLE: '无法在此浏览器中保存桌面更改。',
+			DESKTOP_LAYOUT_CONFLICT: '桌面布局已在其他地方修改，请重试。',
+			DESKTOP_STORAGE_UNAVAILABLE: '无法与服务端同步桌面布局。',
 			DESKTOP_PAGE_FULL: '其余页面没有足够空间放置这些卡片。',
 			DESKTOP_PLUGIN_NOT_READY: '插件尚未就绪。',
 		},

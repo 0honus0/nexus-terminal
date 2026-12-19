@@ -29,7 +29,6 @@
 	import DesktopGrid from './DesktopGrid.vue';
 	import DesktopTileCover from './DesktopTileCover.vue';
 	import DesktopDock from './DesktopDock.vue';
-	import { useDesktopStyle } from '../../ui/ui-desktop-style-api.js';
 	import { useDesktopHistory } from './desktop-history.js';
 	import { useDesktopNavigation } from './desktop-navigation.js';
 	import { useDesktopPreload } from './desktop-preload.js';
@@ -60,7 +59,6 @@
 	const emit = defineEmits<{
 		blockedApplication: [pluginId: string, open: (key: string) => DesktopWindow | undefined];
 	}>();
-	useDesktopStyle();
 	const { t, n, locale } = useI18n({ useScope: 'global' });
 	const { width, height } = useWindowSize({ includeScrollbar: false });
 	const { play } = useUiMotion();

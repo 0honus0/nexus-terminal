@@ -69,11 +69,7 @@ test('升级期间保留桌面预览，激活完成后删除新版缺少的入�
 		});
 	});
 
-	const hasOldKey = () =>
-		page.evaluate(
-			(key) => localStorage.getItem('nexus.desktop.pages')?.includes(key),
-			manifest.name + ':applications:Removed',
-		);
+	const hasOldKey = () => JSON.stringify(host.layout()).includes(manifest.name + ':applications:Removed');
 
 	await page.goto('/');
 	await expect(page.getByRole('button', { name: 'Removed', exact: true })).toBeVisible();

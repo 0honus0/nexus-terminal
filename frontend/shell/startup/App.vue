@@ -11,6 +11,7 @@
 	import { SettingsPreferencesApi } from '../../app/settings/settings-preferences-api.js';
 	import {
 		CompactWindowTitlebarHeights,
+		DefaultDesktopStyle,
 		DefaultWindowThemeColor,
 		type SettingsPreferences,
 	} from '../../app/settings/settings-types.js';
@@ -20,6 +21,7 @@
 	import { provideUiMotion } from '../../ui/ui-motion-api.js';
 	import { provideUiThemes, UiThemes } from '../../ui/ui-theme-api.js';
 	import AppStartup from './AppStartup.vue';
+	import type { DesktopLayoutSnapshot } from '../layout/desktop-layout-types.js';
 	import { readDesktopPreview, type DesktopPreview } from './desktop-preview.js';
 
 	const props = defineProps<{
@@ -62,6 +64,7 @@
 	const checkingSession = computed(() => props.auth.state.value === undefined);
 
 	const desktop = shallowRef<Component>();
+	const initialLayout = shallowRef<DesktopLayoutSnapshot | null>();
 	const desktopPreview = shallowRef<DesktopPreview>();
 	const desktopFailed = ref(false);
 	const desktopReady = ref(false);
@@ -179,12 +182,20 @@
 		(active, _, onCleanup) => {
 			if (!active) {
 				desktopReady.value = false;
+				initialLayout.value = undefined;
 				return;
 			}
-			if (desktop.value) return;
-
 			const scope = new AbortController();
 			onCleanup(() => scope.abort());
+			void preferences.readLayout().then(
+				(snapshot) => {
+					if (!scope.signal.aborted) initialLayout.value = snapshot;
+				},
+				() => {
+					if (!scope.signal.aborted) initialLayout.value = null;
+				},
+			);
+			if (desktop.value) return;
 			desktopFailed.value = false;
 			void loadDesktop().catch(async (cause: unknown) => {
 				if (scope.signal.aborted) return;
@@ -237,6 +248,14 @@
 		([systemDark, mode]) => {
 			document.documentElement.dataset.uiMode =
 				mode === 'dark' || (mode === 'system' && systemDark) ? 'dark' : 'light';
+		},
+		{ immediate: true },
+	);
+
+	watch(
+		() => displayedSettings.value.desktopStyle,
+		(style) => {
+			document.documentElement.dataset.uiDesktopStyle = style ?? DefaultDesktopStyle;
 		},
 		{ immediate: true },
 	);
@@ -329,7 +348,8 @@
 	</AuthPage>
 	<component
 		:is="desktop"
-		v-if="signedIn && desktop && inventory"
+		v-if="signedIn && desktop && inventory && initialLayout !== undefined"
+		:initial-layout="initialLayout"
 		v-model:preview-speed="previewSpeed"
 		:plugins-ready="desktopPluginsReady()"
 		:preferences="preferences"

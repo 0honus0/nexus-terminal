@@ -4,6 +4,15 @@ export const AnimationSpeedSchema = z.number().min(0.5).max(2);
 
 export const DesktopWallpaperSchema = z.enum(['silk', 'grid', 'dunes', 'minimal']);
 
+export const DesktopStyleSchema = z.enum(['pastel', 'glass', 'ceramic', 'cream']);
+
+export const DefaultDesktopStyle = 'pastel';
+
+export const DockPinsSchema = z
+	.array(z.string().min(1).max(2048))
+	.max(1024)
+	.refine((keys) => new Set(keys).size === keys.length);
+
 export const TitlebarSizeSchema = z.enum(['compact', 'standard', 'comfortable']);
 
 export const DefaultTitlebarSize = 'standard';
@@ -19,6 +28,9 @@ export const SettingsPreferencesSchema = z.strictObject({
 	theme: z.enum(['system', 'light', 'dark']),
 	themeId: z.string().max(512),
 	wallpaper: DesktopWallpaperSchema,
+	// 未选择风格时使用界面默认值。
+	desktopStyle: DesktopStyleSchema.optional(),
+	dockPins: DockPinsSchema.optional(),
 	motionEffects: z.boolean(),
 	animationSpeed: AnimationSpeedSchema,
 	escapeAction: z.enum(['minimize', 'close']),
@@ -32,7 +44,7 @@ export const SettingsPreferencesSchema = z.strictObject({
 
 export type SettingsPreferences = z.infer<typeof SettingsPreferencesSchema>;
 
-export const SettingsPatchSchema = SettingsPreferencesSchema.partial();
+export const SettingsPatchSchema = SettingsPreferencesSchema.omit({ dockPins: true }).partial();
 
 export const SettingsSnapshotSchema = z.strictObject({
 	preferences: SettingsPreferencesSchema,

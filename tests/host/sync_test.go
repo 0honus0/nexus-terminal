@@ -63,6 +63,7 @@ func TestConcurrentDevices(t *testing.T) {
 		{"locale", "zh"},
 		{"theme", "dark"},
 		{"wallpaper", "grid"},
+		{"desktopStyle", "glass"},
 		{"escapeAction", "close"},
 		{"motionEffects", false},
 		{"windowTitlebarSize", "compact"},
@@ -109,6 +110,9 @@ func TestConcurrentDevices(t *testing.T) {
 		}
 	}
 	a.call(t, "GET", settingsPath, "", 401, nil)
+	a.call(t, "GET", settingsPath+"/layout", "", 401, nil)
+	a.call(t, "PUT", settingsPath+"/layout", "{}", 401, nil)
+	a.call(t, "PATCH", settingsPath+"/pins", "{}", 401, nil)
 	b.call(t, "PATCH", settingsPath, `{"theme":"light"}`, 200, nil)
 	expected["theme"] = "light"
 	for _, ws := range right {

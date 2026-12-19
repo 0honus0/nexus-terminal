@@ -3,7 +3,7 @@ package host_test
 import (
 	"context"
 	"encoding/json"
-	"maps"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -21,7 +21,8 @@ func TestRestoreAcrossRestart(t *testing.T) {
 	client.connect(t, &h, true)
 
 	var saved preferences
-	client.call(t, "PATCH", settingsPath, `{"theme":"dark","wallpaper":"dunes"}`, 200, &saved)
+	client.call(t, "PATCH", settingsPath, `{"theme":"dark","wallpaper":"dunes","desktopStyle":"cream"}`, 200, nil)
+	client.call(t, "PATCH", settingsPath+"/pins", `{"keys":["builtin:settings"],"pinned":true}`, 200, &saved)
 	const password = "fixture-archive"
 	var file json.RawMessage
 	client.call(t, "POST", backup+"/export", encode(t, map[string]string{"password": password}), 200, &file)
@@ -57,7 +58,7 @@ func TestRestoreAcrossRestart(t *testing.T) {
 	}
 	settings := client.subscribe(t, ctx, "@nexus-terminal/settings", "preferences")
 	before := snapshot[preferences](t, ctx, settings, "preferences")
-	if before.Revision != changed.Revision || !maps.Equal(before.Preferences, changed.Preferences) {
+	if before.Revision != changed.Revision || !reflect.DeepEqual(before.Preferences, changed.Preferences) {
 		t.Fatal("expired confirmation modified preferences")
 	}
 	var accepted job
@@ -72,7 +73,7 @@ func TestRestoreAcrossRestart(t *testing.T) {
 		}
 	}
 	after := snapshot[preferences](t, ctx, settings, "preferences")
-	if after.Revision != changed.Revision+1 || !maps.Equal(after.Preferences, saved.Preferences) {
+	if after.Revision != changed.Revision+1 || !reflect.DeepEqual(after.Preferences, saved.Preferences) {
 		t.Fatal("unexpected restore snapshot")
 	}
 	h.crash(t)
@@ -84,7 +85,7 @@ func TestRestoreAcrossRestart(t *testing.T) {
 	}
 	var persisted preferences
 	client.call(t, "GET", settingsPath, "", 200, &persisted)
-	if persisted.Revision != after.Revision || !maps.Equal(persisted.Preferences, saved.Preferences) {
+	if persisted.Revision != after.Revision || !reflect.DeepEqual(persisted.Preferences, saved.Preferences) {
 		t.Fatal("successful restore was lost on restart")
 	}
 }

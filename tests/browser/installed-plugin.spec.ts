@@ -25,7 +25,12 @@ import {
 	MarketplaceOperationSchema,
 	MarketplacePluginId,
 } from '../../frontend/app/marketplace/marketplace-types.js';
-import { settingsBase, SettingsSnapshotSchema } from '../../frontend/app/settings/settings-http-types.js';
+import {
+	settingsBase,
+	SettingsSnapshotSchema,
+	settingsLayoutPath,
+	DesktopLayoutSnapshotSchema,
+} from '../../frontend/app/settings/settings-http-types.js';
 import { SettingsTopic } from '../../frontend/app/settings/settings-types.js';
 import { StateCommandSchema, StateMessageSchema, stateTopicKey } from '../../frontend/platform/state/state-ws-types.js';
 import type { DesktopProfile } from '../../frontend/shell/desktop/desktop-api.js';
@@ -1382,9 +1387,9 @@ test('键盘调整动画速度或拖回原值后释放预览，接受别页写�
 	}
 });
 
-for (const fallback of [false, true]) {
+for (const compact of [false, true]) {
 	test(
-		'同档双页新增不会相互覆盖，冲突移动保留已保存的位置：' + (fallback ? 'IndexedDB' : 'Web Locks'),
+		'同档双页新增不会相互覆盖，冲突移动保留已保存的位置：' + (compact ? '小屏' : '宽屏'),
 		async ({ page, context }) => {
 			const directory = await mkdtemp(join(tmpdir(), 'nexus-concurrent-desktop-'));
 			const app = new GoHost(join(directory, 'data'));
@@ -1393,14 +1398,10 @@ for (const fallback of [false, true]) {
 			try {
 				server = await serveFrontend(app);
 				const origin = frontendOrigin(server);
-				if (fallback)
-					await context.addInitScript(() => {
-						Object.defineProperty(navigator, 'locks', { value: undefined });
-					});
 				const tabs = [page, other];
 				for (const tab of tabs) {
 					await tab.emulateMedia({ reducedMotion: 'reduce' });
-					await tab.setViewportSize({ width: fallback ? 390 : 1440, height: 844 });
+					await tab.setViewportSize({ width: compact ? 390 : 1440, height: 844 });
 					await tab.goto(origin);
 					if (tab === page) {
 						await tab.getByRole('textbox', { name: 'Username' }).fill('owner');
@@ -1412,13 +1413,10 @@ for (const fallback of [false, true]) {
 					await tab.getByRole('button', { name: 'Edit desktop', exact: true }).click();
 				}
 
-				const read = () =>
-					page.evaluate(
-						(profile) =>
-							JSON.parse(localStorage.getItem('nexus.desktop.pages') ?? 'null')?.[profile] as
-								DesktopProfile | undefined,
-						fallback ? 'compact' : 'wide',
-					);
+				const read = async (): Promise<DesktopProfile | undefined> =>
+					DesktopLayoutSnapshotSchema.parse(
+						await (await page.request.get(origin + settingsLayoutPath)).json(),
+					).layout?.[compact ? 'compact' : 'wide'];
 
 				const status = async () => (await read())?.pages.map((p) => p.id);
 
@@ -1441,7 +1439,7 @@ for (const fallback of [false, true]) {
 				const saved = await read();
 				await other.getByRole('button', { name: 'Move Settings', exact: true }).press('ArrowDown');
 				await expect(
-					other.locator('[data-ui="toast"]').filter({ hasText: 'Another tab changed this layout.' }),
+					other.locator('[data-ui="toast"]').filter({ hasText: 'The desktop layout changed elsewhere.' }),
 				).toBeVisible();
 				await other.reload();
 				await expect(other.getByRole('status', { name: 'Page 2 of 3' })).toBeAttached();
@@ -1458,3 +1456,69 @@ for (const fallback of [false, true]) {
 		},
 	);
 }
+
+test('不同浏览器实时同步桌面风格和工具栏，桌面布局只在重新加载时读取', async ({ page, browser }) => {
+	const directory = await mkdtemp(join(tmpdir(), 'nexus-desktop-sync-'));
+	const app = new GoHost(join(directory, 'data'));
+	const peer = await browser.newContext({ locale: 'en-US' });
+	let server: Awaited<ReturnType<typeof preview>> | undefined;
+	try {
+		server = await serveFrontend(app);
+		const origin = frontendOrigin(server);
+		const other = await peer.newPage();
+		for (const tab of [page, other]) {
+			await tab.emulateMedia({ reducedMotion: 'reduce' });
+			await tab.setViewportSize({ width: 1440, height: 900 });
+			await tab.goto(origin);
+			await tab.getByRole('textbox', { name: 'Username' }).fill('owner');
+			await tab.getByLabel('Password', { exact: true }).fill('desktop-sync-fixture');
+			await tab.getByRole('button', { name: tab === page ? 'Create account' : 'Sign in', exact: true }).click();
+			await expect(tab.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
+		}
+		await page.getByRole('button', { name: 'Settings', exact: true }).click();
+		await page.getByRole('button', { name: 'Resize Settings', exact: true }).press('Shift+ArrowRight');
+		await expect
+			.poll(() => page.evaluate(() => localStorage.getItem('nexus.windows.bounds')))
+			.toContain('builtin:settings');
+		await page.getByRole('button', { name: /Liquid Glass/u }).click();
+		await expect(other.locator('html')).toHaveAttribute('data-ui-desktop-style', 'glass');
+		await page.getByRole('button', { name: 'Close application', exact: true }).click();
+		const logs = page.getByRole('button', { name: 'Logs', exact: true });
+		await logs.click({ button: 'right' });
+		await page.getByRole('menuitem', { name: 'Pin to dock', exact: true }).click();
+		await expect(other.locator('.dock-app')).toHaveCount(1);
+		await page.locator('.dock-reveal').evaluate((el: HTMLElement) => el.click());
+		await page.getByRole('button', { name: 'Edit desktop', exact: true }).click();
+		await page.getByRole('button', { name: 'Add page', exact: true }).click();
+		await expect
+			.poll(
+				async () =>
+					DesktopLayoutSnapshotSchema.parse(
+						await (await page.request.get(origin + settingsLayoutPath)).json(),
+					).layout?.wide.pages.length,
+			)
+			.toBe(2);
+		await expect(other.getByRole('status', { name: 'Page 1 of 1' })).toBeAttached();
+		expect(await other.evaluate(() => localStorage.getItem('nexus.windows.bounds'))).toBeNull();
+		await other.reload();
+		await expect(other.getByRole('status', { name: 'Page 2 of 2' })).toBeAttached();
+		await expect(other.locator('html')).toHaveAttribute('data-ui-desktop-style', 'glass');
+		await expect(other.locator('.dock-app')).toHaveCount(1);
+		await other.getByRole('button', { name: 'Page 1', exact: true }).click();
+		await other.getByRole('button', { name: 'Logs', exact: true }).click({ button: 'right' });
+		await other.getByRole('menuitem', { name: 'Unpin from dock', exact: true }).click();
+		await expect(page.locator('.dock-app')).toHaveCount(0);
+		expect(
+			await page.evaluate(() =>
+				Object.keys(localStorage).filter((key) => /^nexus\.desktop\.(style|pins|pages)$/u.test(key)),
+			),
+		).toEqual([]);
+	} finally {
+		await Promise.all([page.close(), peer.close()]);
+		try {
+			await Promise.all([server?.close(), app.close()]);
+		} finally {
+			await rm(directory, { recursive: true, force: true });
+		}
+	}
+});

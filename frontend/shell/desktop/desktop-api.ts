@@ -1,12 +1,19 @@
-import { useStorage } from '@vueuse/core';
 import { onScopeDispose, shallowRef } from 'vue';
 import { v4 as uuid } from 'uuid';
-import { z } from 'zod';
+import jsonPatch from 'fast-json-patch';
+import {
+	validatePages,
+	type DesktopLayoutSnapshot,
+	type DesktopLayout,
+	type DesktopPage,
+	type DesktopTile,
+	type DesktopProfile,
+} from '../layout/desktop-layout-types.js';
 import { desktopRows, LayoutProfiles } from '../layout/layout-api.js';
 import { LayoutProfileSchema, type LayoutProfile } from '../../platform/viewport/viewport-api.js';
 import type { LogApi } from '../../platform/log/log-api.js';
 
-import { desktopLayoutKey, mergeDesktopProfile, withDesktopLock } from './desktop-layout-save.js';
+import { mergeDesktopLayout } from './desktop-layout-save.js';
 import { findDesktopPosition } from './desktop-grid-layout.js';
 
 export { computeDesktopGridMetrics, paginateDesktopPages } from './desktop-grid-layout.js';
@@ -15,31 +22,14 @@ export { default as DesktopShell } from './DesktopShell.vue';
 
 export { default as DesktopTileCover } from './DesktopTileCover.vue';
 
-const TileSchema = z.strictObject({
-	key: z.string(),
-	w: z.int().min(1).max(LayoutProfiles.wide.columns),
-	h: z.int().min(1).max(desktopRows),
-	x: z.int().nonnegative(),
-	y: z.int().nonnegative(),
-});
+export type { DesktopPage, DesktopTile, DesktopProfile } from '../layout/desktop-layout-types.js';
 
-const PageSchema = z.strictObject({ id: z.string(), tiles: z.array(TileSchema) });
-
-const ProfileSchema = z.strictObject({
-	pages: z.array(PageSchema).min(1),
-	hidden: z.array(z.string()),
-	current: z.string(),
-});
-
-const DesktopLayoutSchema = z.record(LayoutProfileSchema, ProfileSchema);
-
-export type DesktopTile = z.infer<typeof TileSchema>;
-
-export type DesktopPage = z.infer<typeof PageSchema>;
-
-type DesktopLayout = z.infer<typeof DesktopLayoutSchema>;
-
-export type DesktopProfile = DesktopLayout[LayoutProfile];
+export interface DesktopPreferencesApi {
+	readonly pins: { readonly value: readonly string[] };
+	setPins(keys: string[], pinned: boolean): void;
+	readLayout(): Promise<DesktopLayoutSnapshot>;
+	saveLayout(input: DesktopLayoutSnapshot): Promise<{ conflict: boolean; snapshot: DesktopLayoutSnapshot }>;
+}
 
 interface LayoutSave {
 	before: DesktopLayout;
@@ -57,80 +47,36 @@ function emptyLayout(): DesktopLayout {
 	return { compact: empty(), medium: empty(), wide: empty() };
 }
 
-function validatePages(pages: readonly DesktopPage[], columns: number): boolean {
-	const keys = new Set<string>();
-	const ids = new Set<string>();
-	return pages.every(({ id, tiles }) => {
-		if (ids.has(id)) return false;
-		ids.add(id);
-		return tiles.every((tile, index) => {
-			if (keys.has(tile.key) || tile.x + tile.w > columns || tile.y + tile.h > desktopRows) return false;
-			keys.add(tile.key);
-			return !tiles
-				.slice(0, index)
-				.some(
-					(other) =>
-						tile.x < other.x + other.w &&
-						other.x < tile.x + tile.w &&
-						tile.y < other.y + other.h &&
-						other.y < tile.y + tile.h,
-				);
-		});
-	});
-}
-
-/** 保存分档中的用户布局。插件暂时缺席时保留格位，视口变化不写入。 */
-function parseDesktopLayout(raw: string): DesktopLayout {
-	const layout = DesktopLayoutSchema.parse(JSON.parse(raw));
-	for (const profile of LayoutProfileSchema.options)
-		if (!validatePages(layout[profile].pages, LayoutProfiles[profile].columns))
-			throw new Error('DESKTOP_LAYOUT_INVALID');
-	return layout;
-}
-
-const dockPinsKey = 'nexus.desktop.pins';
-const DockPinsSchema = z.array(z.string());
-
 export class DesktopApi {
 	readonly rows = desktopRows;
 	readonly #layout = shallowRef(emptyLayout());
-	#saved = false;
+	readonly #preferences: DesktopPreferencesApi;
+	#saved: DesktopLayoutSnapshot | null;
+	#saving = false;
 	#pending?: LayoutSave;
 	#disposed = false;
 	readonly #report;
 	readonly pins;
 
-	constructor(log: Pick<LogApi, 'report'>) {
+	constructor(
+		log: Pick<LogApi, 'report'>,
+		preferences: DesktopPreferencesApi,
+		initial: DesktopLayoutSnapshot | null,
+	) {
 		this.#report = (code: string, userVisible = false) =>
 			log.report({ source: 'desktop', code, level: 'warn', userVisible });
 		onScopeDispose(() => {
 			this.#disposed = true;
 		});
-		try {
-			const raw = localStorage.getItem(desktopLayoutKey);
-			if (raw !== null) {
-				this.#layout.value = parseDesktopLayout(raw);
-				this.#saved = true;
-			}
-		} catch {
-			this.#report('DESKTOP_STORAGE_UNAVAILABLE');
-		}
-		this.pins = useStorage<string[]>(dockPinsKey, [], undefined, {
-			flush: 'sync',
-			writeDefaults: false,
-			listenToStorageChanges: false,
-			serializer: {
-				read: (raw) => DockPinsSchema.parse(JSON.parse(raw)),
-
-				write: JSON.stringify,
-			},
-
-			onError: () => this.#report('DESKTOP_STORAGE_UNAVAILABLE'),
-		});
+		this.#preferences = preferences;
+		this.pins = preferences.pins;
+		this.#saved = initial;
+		if (initial?.layout) this.#layout.value = initial.layout;
+		if (!initial) this.#report('DESKTOP_STORAGE_UNAVAILABLE', true);
 	}
 
 	get hasSavedLayout(): boolean {
-		return this.#saved;
+		return !!this.#saved?.layout;
 	}
 
 	get(profile: LayoutProfile) {
@@ -231,10 +177,8 @@ export class DesktopApi {
 				this.#set(profile, { ...layout, pages, hidden }, false);
 		}
 
-		const savedPins = this.#readPinsForSave();
-		const pins = savedPins.filter(keepPreference);
-		if (pins.length !== savedPins.length || this.pins.value.some((key) => !keepPreference(key)))
-			this.pins.value = pins;
+		const removed = this.pins.value.filter((key) => !keepPreference(key));
+		if (removed.length) this.#preferences.setPins(removed, false);
 	}
 
 	selectPage(profile: LayoutProfile, id: string): void {
@@ -305,88 +249,93 @@ export class DesktopApi {
 	}
 
 	setPinned(key: string, pinned: boolean): void {
-		const current = this.#readPinsForSave();
-		if (!pinned) {
-			this.pins.value = current.filter((value) => value !== key);
-			return;
-		}
-		this.pins.value = current.includes(key) ? current : [...current, key];
-	}
-
-	#readPinsForSave(): string[] {
-		try {
-			const raw = globalThis.localStorage?.getItem(dockPinsKey);
-			if (raw === null) return [];
-			if (raw !== undefined) return DockPinsSchema.parse(JSON.parse(raw));
-		} catch {
-			// Keep the usable local pins when storage cannot provide a snapshot.
-		}
-		return this.pins.value;
+		this.#preferences.setPins([key], pinned);
 	}
 
 	#set(profile: LayoutProfile, value: DesktopProfile, explicit = true): void {
 		const before = this.#layout.value;
 		this.#layout.value = { ...before, [profile]: value };
-		// 同一轮自动排布及连续交互合并为一次写入。即时呈现，授锁后再对照落盘布局。
+		// 批量排布只提交一次。首读失败时不以自动生成的默认布局覆盖远端。
+		if (!this.#saved && !explicit && !this.#pending) return;
 		if (this.#pending) {
 			if (explicit) this.#pending.rollback ??= before;
 			return;
 		}
-		const batch: LayoutSave = { before, rollback: explicit ? before : undefined };
-		this.#pending = batch;
-		void withDesktopLock(() => this.#save(batch)).catch(() => {
-			if (this.#pending !== batch) return;
-			this.#pending = undefined;
-			if (this.#disposed) return;
-			if (batch.rollback) this.#layout.value = batch.rollback;
-			this.#report('DESKTOP_STORAGE_UNAVAILABLE', !!batch.rollback);
-		});
+		this.#pending = { before, rollback: explicit ? before : undefined };
+		if (!this.#saving) queueMicrotask(() => void this.#flush());
 	}
 
-	#save(batch: LayoutSave): void {
-		const edited = this.#layout.value;
-		const raw = localStorage.getItem(desktopLayoutKey);
-		let saved = this.#saved ? emptyLayout() : batch.before;
-		if (raw !== null) {
-			try {
-				saved = parseDesktopLayout(raw);
-			} catch {
-				// 自动布局不覆盖损坏记录；只有明确编辑才能用已知布局恢复。
-				if (!batch.rollback) {
-					this.#pending = undefined;
-					return;
+	async #flush(): Promise<void> {
+		if (this.#saving || this.#disposed) return;
+		this.#saving = true;
+		try {
+			while (this.#pending && !this.#disposed) {
+				const batch = this.#pending;
+				this.#pending = undefined;
+				const edited = this.#layout.value;
+				try {
+					const { view, conflict } = await this.#commit(batch.before, edited);
+					if (this.#disposed) return;
+					this.#reconcile(edited, view);
+					if (conflict && batch.rollback) this.#report('DESKTOP_LAYOUT_CONFLICT', true);
+				} catch {
+					if (this.#disposed) return;
+					if (batch.rollback) this.#reconcile(edited, batch.rollback);
+					this.#report('DESKTOP_STORAGE_UNAVAILABLE', !!batch.rollback);
 				}
-				saved = batch.before;
+			}
+		} finally {
+			this.#saving = false;
+		}
+	}
+
+	// 请求期间产生的编辑以旧视图为基准。先合入回执或回滚结果，再提交下一批。
+	#reconcile(edited: DesktopLayout, view: DesktopLayout): void {
+		const pending = this.#pending;
+		if (!pending) {
+			this.#layout.value = view;
+			return;
+		}
+		const { result, conflict } = mergeDesktopLayout(edited, this.#layout.value, view);
+		if (conflict && pending.rollback) this.#report('DESKTOP_LAYOUT_CONFLICT', true);
+		pending.before = view;
+		if (pending.rollback) pending.rollback = mergeDesktopLayout(edited, pending.rollback, view).result;
+		this.#layout.value = result;
+	}
+
+	async #commit(before: DesktopLayout, edited: DesktopLayout) {
+		let saved = this.#saved ?? (await this.#preferences.readLayout());
+		for (let attempt = 0; ; attempt++) {
+			if (this.#disposed) throw new Error('DESKTOP_STORAGE_UNAVAILABLE');
+			const current = saved.layout ?? emptyLayout();
+			const { result, view, conflict } = mergeDesktopLayout(saved.layout ? before : current, edited, current);
+			if (!jsonPatch.compare(current, result).length) {
+				this.#saved = saved;
+				return { view, conflict };
+			}
+			if (attempt === 4) {
+				// 竞争持续时只恢复本轮改过的分档，其他分档仍等下次加载。
+				for (const profile of LayoutProfileSchema.options)
+					if (edited[profile] !== before[profile]) view[profile] = current[profile];
+				return { view, conflict: true };
+			}
+			try {
+				const next = await this.#preferences.saveLayout({ revision: saved.revision, layout: result });
+				this.#saved = saved = next.snapshot;
+				if (!next.conflict) return { view, conflict };
+			} catch (error) {
+				// 响应丢失时只回读核实。只有显式的版本冲突才允许重新合并提交。
+				if (this.#disposed) throw error;
+				const latest = await this.#preferences.readLayout();
+				this.#saved = latest;
+				if (latest.layout) {
+					// 只核对本次写入的差异，回读前其他设备可能已继续编辑。
+					const check = mergeDesktopLayout(current, result, latest.layout);
+					if (!check.conflict && !jsonPatch.compare(latest.layout, check.result).length)
+						return { view, conflict };
+				}
+				throw error;
 			}
 		}
-		const result = { ...saved };
-		const view = { ...edited };
-		let conflict = false;
-		let changed = false;
-		for (const profile of LayoutProfileSchema.options) {
-			if (edited[profile] === batch.before[profile]) continue;
-			const merged = mergeDesktopProfile(batch.before[profile], edited[profile], saved[profile]);
-			if (!merged || !validatePages(merged.pages, LayoutProfiles[profile].columns)) {
-				conflict = true;
-				view[profile] = saved[profile];
-				continue;
-			}
-			// 另一页最近选中的页面仍应在重载时打开；当前视图只在翻页或目标已删除时切换。
-			const active = saved[profile].current;
-			const keepSelection =
-				edited[profile].current === batch.before[profile].current &&
-				merged.current !== active &&
-				merged.pages.some((page) => page.id === active);
-			result[profile] = keepSelection ? { ...merged, current: active } : merged;
-			view[profile] = merged;
-			changed = true;
-		}
-		const serialized = JSON.stringify(result);
-		if (changed && serialized !== raw) localStorage.setItem(desktopLayoutKey, serialized);
-		this.#pending = undefined;
-		if (this.#disposed) return;
-		this.#saved = true;
-		this.#layout.value = view;
-		if (conflict && batch.rollback) this.#report('DESKTOP_LAYOUT_CONFLICT', true);
 	}
 }

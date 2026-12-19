@@ -2,7 +2,15 @@ import { computed, shallowRef } from 'vue';
 import type { z } from 'zod';
 import type { StateClient } from '../../platform/state/state-api.js';
 import type { LogApi } from '../../platform/log/log-api.js';
-import { settingsBase, SettingsSnapshotSchema } from './settings-http-types.js';
+import type { DesktopLayoutSnapshot } from '../../shell/layout/desktop-layout-types.js';
+import {
+	settingsBase,
+	SettingsSnapshotSchema,
+	settingsLayoutPath,
+	settingsPinsPath,
+	type DockPinsChangeSchema,
+	DesktopLayoutSnapshotSchema,
+} from './settings-http-types.js';
 import {
 	SettingsTopic,
 	defaultSettings,
@@ -13,20 +21,34 @@ import {
 
 type Patch = z.infer<typeof SettingsPatchSchema>;
 
+type PinChange = z.infer<typeof DockPinsChangeSchema>;
+
+function applyChange(current: SettingsPreferences, change: Patch | PinChange): SettingsPreferences {
+	if (!('pinned' in change)) return { ...current, ...change };
+	const pins = new Set(current.dockPins);
+	for (const key of change.keys) {
+		if (change.pinned) pins.add(key);
+		else pins.delete(key);
+	}
+	return { ...current, dockPins: [...pins] };
+}
+
 // 保存、回读和首次初始化各有独立期限，单个迟到回执不能占住整个会话的写队列。
 const settingsRequestTimeout = 5_000;
 
 /** 登录会话共用偏好。界面关闭只释放本地预览，已经提交的保存由会话继续处理。 */
 export class SettingsPreferencesApi {
 	readonly #confirmed;
-	readonly #patches = shallowRef<readonly Patch[]>([]);
+	readonly #patches = shallowRef<readonly (Patch | PinChange)[]>([]);
 	readonly #log: Pick<LogApi, 'report'>;
 	#scope: AbortController | undefined;
 	#unsubscribe: (() => void) | undefined;
 	#task = Promise.resolve();
 	#initializing: Promise<void> | undefined;
+	readonly initialized = computed(() => this.#confirmed.value.revision > 0);
+	readonly pins = computed(() => this.value.value.dockPins ?? []);
 	readonly value = computed<SettingsPreferences>(() =>
-		Object.assign({}, this.#confirmed.value.preferences, ...this.#patches.value),
+		this.#patches.value.reduce<SettingsPreferences>(applyChange, this.#confirmed.value.preferences),
 	);
 
 	constructor({ locale, log }: { locale: 'en' | 'zh'; log: Pick<LogApi, 'report'> }) {
@@ -57,16 +79,56 @@ export class SettingsPreferencesApi {
 		this.#initializing = undefined;
 		this.#patches.value = [];
 		// 登录页允许临时调整语言，不能把上一登录会话的修订号当作本次服务端确认。
-		const { preferences } = this.#confirmed.value;
+		const preferences = { ...this.#confirmed.value.preferences };
+		// 上次登录的入口不能用于新会话的展示或卸载清理。
+		delete preferences.dockPins;
 		this.#confirmed.value = { revision: 0, preferences };
 	}
 
 	update(input: Patch): void {
-		const patch = { ...input };
+		this.#enqueue({ ...input });
+	}
+
+	setPins(keys: string[], pinned: boolean): void {
+		if (keys.length) this.#enqueue({ keys: [...new Set(keys)], pinned });
+	}
+
+	async readLayout(): Promise<DesktopLayoutSnapshot> {
+		const response = await fetch(settingsLayoutPath, { signal: this.#layoutSignal() });
+		if (!response.ok) {
+			await response.body?.cancel();
+			throw new Error('DESKTOP_STORAGE_UNAVAILABLE');
+		}
+		return DesktopLayoutSnapshotSchema.parse(await response.json());
+	}
+
+	async saveLayout(input: DesktopLayoutSnapshot) {
+		const response = await fetch(settingsLayoutPath, {
+			method: 'PUT',
+			headers: { 'content-type': 'application/json' },
+			signal: this.#layoutSignal(),
+			body: JSON.stringify(input),
+		});
+		if (!response.ok && response.status !== 409) {
+			await response.body?.cancel();
+			throw new Error('DESKTOP_STORAGE_UNAVAILABLE');
+		}
+		return {
+			conflict: response.status === 409,
+			snapshot: DesktopLayoutSnapshotSchema.parse(await response.json()),
+		};
+	}
+
+	#layoutSignal(): AbortSignal {
+		if (!this.#scope) throw new Error('DESKTOP_STORAGE_UNAVAILABLE');
+		return AbortSignal.any([this.#scope.signal, AbortSignal.timeout(settingsRequestTimeout)]);
+	}
+
+	#enqueue(patch: Patch | PinChange): void {
 		const signal = this.#scope?.signal;
 		if (!signal) {
 			const snapshot = this.#confirmed.value;
-			this.#confirmed.value = { ...snapshot, preferences: { ...snapshot.preferences, ...patch } };
+			this.#confirmed.value = { ...snapshot, preferences: applyChange(snapshot.preferences, patch) };
 			return;
 		}
 		this.#patches.value = [...this.#patches.value, patch];
@@ -74,12 +136,12 @@ export class SettingsPreferencesApi {
 			let patchSent = false;
 			try {
 				signal.throwIfAborted();
-				if (this.#confirmed.value.revision === 0 && patch.locale === undefined) {
+				if (this.#confirmed.value.revision === 0 && !('locale' in patch)) {
 					await this.#initializeLocale(signal);
 					signal.throwIfAborted();
 				}
 				patchSent = true;
-				const response = await fetch(settingsBase, {
+				const response = await fetch('pinned' in patch ? settingsPinsPath : settingsBase, {
 					method: 'PATCH',
 					signal: AbortSignal.any([signal, AbortSignal.timeout(settingsRequestTimeout)]),
 					headers: { 'content-type': 'application/json' },
@@ -96,9 +158,15 @@ export class SettingsPreferencesApi {
 				if (patchSent) await this.#read(signal).catch(() => undefined);
 				if (
 					!signal.aborted &&
-					Object.entries(patch).some(
-						([key, value]) => this.#confirmed.value.preferences[key as keyof Patch] !== value,
-					)
+					('pinned' in patch
+						? patch.keys.some(
+								(key) =>
+									(this.#confirmed.value.preferences.dockPins?.includes(key) ?? false) !==
+									patch.pinned,
+							)
+						: Object.entries(patch).some(
+								([key, value]) => this.#confirmed.value.preferences[key as keyof Patch] !== value,
+							))
 				)
 					this.#log.report({
 						source: 'settings',

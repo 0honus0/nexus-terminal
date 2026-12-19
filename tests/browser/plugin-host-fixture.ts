@@ -9,7 +9,14 @@ import {
 	type MarketplaceOperation,
 } from '../../frontend/app/marketplace/marketplace-types.js';
 import { PluginRuntimeStateTopic, type PluginRuntimeInfo } from '../../frontend/plugin/runtime/plugin-state-types.js';
-import { settingsBase } from '../../frontend/app/settings/settings-http-types.js';
+import type { DesktopLayoutSnapshot, DesktopLayout } from '../../frontend/shell/layout/desktop-layout-types.js';
+import {
+	DesktopLayoutSnapshotSchema,
+	DockPinsChangeSchema,
+	settingsBase,
+	settingsLayoutPath,
+	settingsPinsPath,
+} from '../../frontend/app/settings/settings-http-types.js';
 import { defaultSettings, SettingsPatchSchema, SettingsTopic } from '../../frontend/app/settings/settings-types.js';
 import { StateCommandSchema, stateTopicKey, type StateTopic } from '../../frontend/platform/state/state-ws-types.js';
 import manifest from '../fixtures/plugins/test/package.json' with { type: 'json' };
@@ -18,6 +25,10 @@ import { testPluginEntry } from './frontend-fixture.js';
 export { expect } from '@playwright/test';
 
 interface HostFixture {
+	setLayout(value: unknown): void;
+	layout(): DesktopLayout | null;
+	setPins(pins: string[]): void;
+	pins(): string[];
 	setRestartRequired(value: boolean): void;
 	setPluginVersion(version: string | null): void;
 	setOperations(operations: MarketplaceOperation[]): void;
@@ -46,6 +57,7 @@ export const test = browserTest.extend<{ host: HostFixture }>({
 	async host({ page }, use) {
 		const market = '/api/plugins/' + encodeURIComponent(MarketplacePluginId);
 		const entry = marketplaceFrontendBase + '/' + encodeURIComponent(manifest.name);
+		let saved: DesktopLayoutSnapshot = { revision: 0, layout: null };
 		let preferences = { revision: 1, preferences: { ...defaultSettings } };
 		let version: string | null = manifest.version;
 		let operations: MarketplaceOperation[] = [];
@@ -84,6 +96,30 @@ export const test = browserTest.extend<{ host: HostFixture }>({
 		await page.route('**/api/auth/state', (route) =>
 			route.fulfill({ json: { initialized: true, account: { id: 'owner', username: 'test' }, methods: [] } }),
 		);
+
+		function setPins(dockPins: string[]) {
+			preferences = { revision: preferences.revision + 1, preferences: { ...preferences.preferences, dockPins } };
+			publish(SettingsTopic, preferences);
+		}
+
+		await page.route('**' + settingsLayoutPath, async (route) => {
+			if (route.request().method() === 'PUT') {
+				const input = DesktopLayoutSnapshotSchema.parse(route.request().postDataJSON());
+				if (input.revision !== saved.revision) return route.fulfill({ status: 409, json: saved });
+				saved = { revision: saved.revision + 1, layout: input.layout };
+			}
+			await route.fulfill({ json: saved });
+		});
+		await page.route('**' + settingsPinsPath, async (route) => {
+			const { keys, pinned } = DockPinsChangeSchema.parse(route.request().postDataJSON());
+			const pins = new Set(preferences.preferences.dockPins);
+			for (const key of keys) {
+				if (pinned) pins.add(key);
+				else pins.delete(key);
+			}
+			setPins([...pins]);
+			await route.fulfill({ json: preferences });
+		});
 		await page.route('**' + settingsBase, async (route) => {
 			if (route.request().method() === 'PATCH') {
 				const patch = SettingsPatchSchema.parse(route.request().postDataJSON());
@@ -132,6 +168,16 @@ export const test = browserTest.extend<{ host: HostFixture }>({
 			});
 		});
 		await use({
+			setLayout(layout) {
+				saved = DesktopLayoutSnapshotSchema.parse({ revision: saved.revision + 1, layout });
+			},
+
+			layout: () => saved.layout,
+
+			setPins,
+
+			pins: () => preferences.preferences.dockPins ?? [],
+
 			setRestartRequired(value) {
 				restartRequired = value;
 				publish(MarketplaceCleanupTopic, { restartRequired });

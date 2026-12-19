@@ -847,7 +847,7 @@ test('联动更新先预览版本变更，确认后提交目标和计划摘要�
 	await expect(preview.getByText('100%', { exact: true })).toBeVisible();
 });
 
-test('桌面首次渲染时市场卡片已有安装数量和正确尺寸', async ({ page, host: _host }) => {
+test('桌面首次渲染时市场卡片已有安装数量和正确尺寸', async ({ page, host }) => {
 	let requested = false;
 	const release = Promise.withResolvers<void>();
 	const releaseDesktop = Promise.withResolvers<void>();
@@ -860,18 +860,18 @@ test('桌面首次渲染时市场卡片已有安装数量和正确尺寸', async
 		await releaseDesktop.promise;
 		await route.continue();
 	});
+	const layout = {
+		pages: [
+			{
+				id: 'home',
+				tiles: [{ key: 'builtin:marketplace', x: 0, y: 0, w: 2, h: 1 }],
+			},
+		],
+		hidden: ['builtin:settings', 'builtin:log', 'builtin:backup'],
+		current: 'home',
+	};
+	host.setLayout({ compact: layout, medium: layout, wide: layout });
 	await page.addInitScript(() => {
-		const layout = {
-			pages: [
-				{
-					id: 'home',
-					tiles: [{ key: 'builtin:marketplace', x: 0, y: 0, w: 2, h: 1 }],
-				},
-			],
-			hidden: ['builtin:settings', 'builtin:log', 'builtin:backup'],
-			current: 'home',
-		};
-		localStorage.setItem('nexus.desktop.pages', JSON.stringify({ compact: layout, medium: layout, wide: layout }));
 		const observer = new MutationObserver(() => {
 			const tile = document.querySelector('[data-tile="builtin:marketplace"] .marketplace-tile');
 			if (!tile) return;
@@ -904,25 +904,23 @@ test('桌面首次渲染时市场卡片已有安装数量和正确尺寸', async
 	expect(firstHeight).toBeCloseTo(finalHeight, 1);
 });
 
-test('插件数量读取超时后仍显示桌面', async ({ page, host: _host }) => {
+test('插件数量读取超时后仍显示桌面', async ({ page, host }) => {
 	const release = Promise.withResolvers<void>();
 	await page.route(installedPluginsPath, async (route) => {
 		await release.promise;
 		await route.fallback();
 	});
-	await page.addInitScript(() => {
-		const layout = {
-			pages: [
-				{
-					id: 'home',
-					tiles: [{ key: 'builtin:marketplace', x: 0, y: 0, w: 2, h: 1 }],
-				},
-			],
-			hidden: ['builtin:settings', 'builtin:log', 'builtin:backup'],
-			current: 'home',
-		};
-		localStorage.setItem('nexus.desktop.pages', JSON.stringify({ compact: layout, medium: layout, wide: layout }));
-	});
+	const layout = {
+		pages: [
+			{
+				id: 'home',
+				tiles: [{ key: 'builtin:marketplace', x: 0, y: 0, w: 2, h: 1 }],
+			},
+		],
+		hidden: ['builtin:settings', 'builtin:log', 'builtin:backup'],
+		current: 'home',
+	};
+	host.setLayout({ compact: layout, medium: layout, wide: layout });
 	try {
 		await page.goto('/');
 		const loading = page.getByRole('status', { name: 'Preparing your workspace' });
@@ -934,19 +932,17 @@ test('插件数量读取超时后仍显示桌面', async ({ page, host: _host })
 	}
 });
 
-test('市场封面的安装统计在方形、竖向和横向格位都不显示内框', async ({ page, host: _host }) => {
+test('市场封面的安装统计在方形、竖向和横向格位都不显示内框', async ({ page, host }) => {
 	await page.setViewportSize({ width: 1440, height: 900 });
-	await page.addInitScript(() => {
-		const [w, h] = new URLSearchParams(location.search).get('size')!.split('x').map(Number);
+
+	for (const size of ['2x2', '3x3', '1x4', '2x3', '3x2']) {
+		const [w, h] = size.split('x').map(Number);
 		const layout = {
 			pages: [{ id: 'home', tiles: [{ key: 'builtin:marketplace', x: 0, y: 0, w, h }] }],
 			hidden: ['builtin:settings', 'builtin:log', 'builtin:backup'],
 			current: 'home',
 		};
-		localStorage.setItem('nexus.desktop.pages', JSON.stringify({ compact: layout, medium: layout, wide: layout }));
-	});
-
-	for (const size of ['2x2', '3x3', '1x4', '2x3', '3x2']) {
+		host.setLayout({ compact: layout, medium: layout, wide: layout });
 		await page.goto('/?size=' + size);
 		const tile = page.locator('[data-tile="builtin:marketplace"]');
 		const summary = tile.locator('[data-desktop-part="cover-summary"]');
@@ -960,17 +956,7 @@ test('市场封面的安装统计在方形、竖向和横向格位都不显示�
 	}
 });
 
-test('设置封面在桌面和手机的竖向格位左对齐，摘要保持平铺', async ({ page, host: _host }) => {
-	await page.addInitScript(() => {
-		const [w, h] = new URLSearchParams(location.search).get('size')!.split('x').map(Number);
-		const layout = {
-			pages: [{ id: 'home', tiles: [{ key: 'builtin:settings', x: 0, y: 0, w, h }] }],
-			hidden: ['builtin:marketplace', 'builtin:log', 'builtin:backup'],
-			current: 'home',
-		};
-		localStorage.setItem('nexus.desktop.pages', JSON.stringify({ compact: layout, medium: layout, wide: layout }));
-	});
-
+test('设置封面在桌面和手机的竖向格位左对齐，摘要保持平铺', async ({ page, host }) => {
 	const tile = page.locator('[data-tile="builtin:settings"]');
 	const identity = tile.locator('[data-desktop-part="cover-identity"]');
 	const summary = tile.locator('[data-desktop-part="cover-summary"]');
@@ -981,6 +967,13 @@ test('设置封面在桌面和手机的竖向格位左对齐，摘要保持平�
 	] as const) {
 		await page.setViewportSize({ width, height });
 		for (const size of sizes) {
+			const [w, h] = size.split('x').map(Number);
+			const layout = {
+				pages: [{ id: 'home', tiles: [{ key: 'builtin:settings', x: 0, y: 0, w, h }] }],
+				hidden: ['builtin:marketplace', 'builtin:log', 'builtin:backup'],
+				current: 'home',
+			};
+			host.setLayout({ compact: layout, medium: layout, wide: layout });
 			await page.goto('/?size=' + size);
 			await expect(tile.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
 			await expect
@@ -1013,27 +1006,9 @@ test('设置封面在桌面和手机的竖向格位左对齐，摘要保持平�
 	}
 });
 
-test('日志磁贴在 2×1、2×2、3×1 和 1×2 对齐统计，零值按日志等级着色', async ({ page, host: _host }) => {
+test('日志磁贴在 2×1、2×2、3×1 和 1×2 对齐统计，零值按日志等级着色', async ({ page, host }) => {
 	await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
-	await page.addInitScript(() => {
-		const [w, h] = new URLSearchParams(location.search).get('size')!.split('x').map(Number);
 
-		const layout = {
-			pages: [
-				{
-					id: 'home',
-					tiles: [
-						{ key: 'builtin:log', x: 0, y: 0, w, h },
-						{ key: 'builtin:marketplace', x: 0, y: h, w, h },
-						{ key: 'builtin:backup', x: 0, y: 4, w: 1, h: 1 },
-					],
-				},
-			],
-			hidden: ['builtin:settings'],
-			current: 'home',
-		};
-		localStorage.setItem('nexus.desktop.pages', JSON.stringify({ compact: layout, medium: layout, wide: layout }));
-	});
 	await page.route('**' + marketplaceFrontendBase + '/*/*/index.js', (route) =>
 		route.fulfill({
 			contentType: 'application/javascript',
@@ -1084,6 +1059,22 @@ test('日志磁贴在 2×1、2×2、3×1 和 1×2 对齐统计，零值按日志
 
 	for (const size of ['2x1', '2x2', '3x1', '1x2']) {
 		await page.setViewportSize({ width: 1440, height: 900 });
+		const [w, h] = size.split('x').map(Number);
+		const layout = {
+			pages: [
+				{
+					id: 'home',
+					tiles: [
+						{ key: 'builtin:log', x: 0, y: 0, w, h },
+						{ key: 'builtin:marketplace', x: 0, y: h, w, h },
+						{ key: 'builtin:backup', x: 0, y: 4, w: 1, h: 1 },
+					],
+				},
+			],
+			hidden: ['builtin:settings'],
+			current: 'home',
+		};
+		host.setLayout({ compact: layout, medium: layout, wide: layout });
 		await page.goto('/?size=' + size);
 		await expect(button).toBeVisible();
 		await expect(values).toHaveText(['0', '0', '0']);
@@ -1321,14 +1312,8 @@ for (const { disabling, inventoryFirst } of [
 		const pins = [app.key, 'builtin:settings'];
 		let items = [plugin];
 		await page.route(installedPluginsPath, (route) => route.fulfill({ json: { items } }));
-		await page.addInitScript(
-			({ layout, pins }) => {
-				if (localStorage.getItem('nexus.desktop.pages')) return;
-				localStorage.setItem('nexus.desktop.pages', JSON.stringify(layout));
-				localStorage.setItem('nexus.desktop.pins', JSON.stringify(pins));
-			},
-			{ layout, pins },
-		);
+		host.setLayout(layout);
+		host.setPins(pins);
 		await page.goto('/');
 		const launcher = page.getByRole('button', { name: 'Counter', exact: true });
 		const pluginTiles = page.locator(`[data-tile^="${pluginId}:"]`);
@@ -1339,18 +1324,16 @@ for (const { disabling, inventoryFirst } of [
 		const managed = market.getByRole('button', { name: 'Manage Counter', exact: true });
 		await expect(managed).toBeVisible();
 
-		const savedLayout = () =>
-			page.evaluate(() => JSON.parse(localStorage.getItem('nexus.desktop.pages')!) as typeof layout);
+		const savedLayout = () => host.layout()!;
 
-		const savedPins = () =>
-			page.evaluate(() => JSON.parse(localStorage.getItem('nexus.desktop.pins')!) as string[]);
+		const savedPins = () => host.pins();
 
-		const before = await savedLayout();
+		const before = savedLayout();
 
 		if (!inventoryFirst) {
 			host.setPluginVersion(null);
 			await expect(pluginTiles.locator('.desktop-tile__placeholder')).toHaveCount(1);
-			expect(await savedLayout()).toEqual(before);
+			expect(savedLayout()).toEqual(before);
 		}
 		items = disabling ? [{ ...plugin, enabled: false }] : [];
 		host.setOperations([
@@ -1374,28 +1357,26 @@ for (const { disabling, inventoryFirst } of [
 			await expect(
 				pluginTiles.getByRole('button', { name: 'Counter', exact: true, includeHidden: true }),
 			).toHaveCount(1);
-			expect(await savedLayout()).toEqual(before);
+			expect(savedLayout()).toEqual(before);
 			host.setPluginVersion(null);
 		}
 		await expect(pluginTiles).toHaveCount(0);
 		for (const profile of LayoutProfileSchema.options) {
 			const { current, hidden, pages } = before[profile];
-			expect((await savedLayout())[profile]).toEqual({
-				current,
-				hidden: disabling ? hidden : hidden.filter((key) => key !== app.key),
-				pages: pages.map((page) => ({
-					...page,
-					tiles: page.tiles.filter(({ key }) => key !== app.key && key !== widget.key),
-				})),
-			});
+			await expect
+				.poll(() => savedLayout()[profile])
+				.toEqual({
+					current,
+					hidden: disabling ? hidden : hidden.filter((key) => key !== app.key),
+					pages: pages.map((page) => ({
+						...page,
+						tiles: page.tiles.filter(({ key }) => key !== app.key && key !== widget.key),
+					})),
+				});
 		}
-		expect(await savedPins()).toEqual(disabling ? pins : ['builtin:settings']);
+		await expect.poll(savedPins).toEqual(disabling ? pins : ['builtin:settings']);
 		await page.setViewportSize({ width: 390, height: 780 });
-		if (disabling)
-			await page.evaluate(
-				(layout) => localStorage.setItem('nexus.desktop.pages', JSON.stringify(layout)),
-				before,
-			);
+		if (disabling) host.setLayout(before);
 		await page.reload();
 		await expect(page.locator('.desktop-shell')).toHaveAttribute('data-profile', 'compact');
 		await expect(pluginTiles).toHaveCount(0);
@@ -1415,7 +1396,7 @@ for (const { disabling, inventoryFirst } of [
 			await expect(launcher).toHaveCount(0);
 			await page.setViewportSize({ width: 1280, height: 800 });
 			await expect(launcher).toBeVisible();
-			expect(await savedPins()).toEqual(pins);
+			await expect.poll(savedPins).toEqual(pins);
 		}
 	});
 }
@@ -1810,7 +1791,7 @@ test('已安装管理页在桌面和窄屏沿用市场窗口宽度，返回按�
 	}
 });
 
-test('桌面第六行可编辑保存，旋转与缩窗保留原始格位', async ({ page, host: _host }) => {
+test('桌面第六行可编辑保存，旋转与缩窗保留原始格位', async ({ page, host }) => {
 	const saved = Object.fromEntries(
 		LayoutProfileSchema.options.map((profile) => [
 			profile,
@@ -1830,10 +1811,7 @@ test('桌面第六行可编辑保存，旋转与缩窗保留原始格位', async
 			},
 		]),
 	);
-	await page.addInitScript((value) => {
-		if (!localStorage.getItem('nexus.desktop.pages'))
-			localStorage.setItem('nexus.desktop.pages', JSON.stringify(value));
-	}, saved);
+	host.setLayout(saved);
 	await page.setViewportSize({ width: 390, height: 340 });
 	await page.goto('/');
 	const desktop = page.locator('.desktop-shell');
@@ -1878,12 +1856,7 @@ test('桌面第六行可编辑保存，旋转与缩窗保留原始格位', async
 	await moveLogs.press('ArrowDown');
 	await expect(logTile).toHaveAttribute('gs-y', '5');
 	await expect
-		.poll(() =>
-			page.evaluate(() => {
-				const layout = JSON.parse(localStorage.getItem('nexus.desktop.pages')!);
-				return layout.medium.pages[0].tiles.find((tile: { key: string }) => tile.key === 'builtin:log')?.y;
-			}),
-		)
+		.poll(() => host.layout()?.medium.pages[0]?.tiles.find((tile) => tile.key === 'builtin:log')?.y)
 		.toBe(5);
 	await page.reload();
 	await page.setViewportSize({ width: 844, height: 760 });
@@ -2086,16 +2059,17 @@ test('恢复归档桌面的分页、跨页移动和内置窗口布局', async ({
 	await expect(desktop.getByRole('button', { name: 'Remove page 1', exact: true })).toBeDisabled();
 });
 
-test('桌面编辑控件使用当前应用名称，语言切换不修改保存的格位', async ({ page, host: _host }) => {
+test('桌面编辑控件使用当前应用名称，语言切换不修改保存的格位', async ({ page, host }) => {
 	await page.goto('/');
 	const desktop = page.locator('.desktop-shell');
 	const counter = desktop.locator('[data-tile="@nexus-terminal/test:applications:counter"]');
 	await expect(counter.getByRole('button', { name: 'Counter', exact: true })).toBeVisible();
 	const settings = desktop.locator('[data-tile="builtin:settings"]');
 
-	const readLayout = () => page.evaluate(() => JSON.parse(localStorage.getItem('nexus.desktop.pages') ?? 'null'));
+	const readLayout = () => host.layout();
 
-	const layout = await readLayout();
+	await expect.poll(readLayout).not.toBeNull();
+	const layout = readLayout()!;
 	expect(layout).not.toBeNull();
 	for (const profile of LayoutProfileSchema.options)
 		for (const savedPage of layout[profile].pages)
@@ -2110,7 +2084,7 @@ test('桌面编辑控件使用当前应用名称，语言切换不修改保存�
 	await desktop.getByRole('button', { name: '编辑桌面' }).click();
 	await expect(counter.getByRole('button', { name: '移动计数器', exact: true })).toBeVisible();
 	await expect(settings.getByRole('button', { name: '移动设置', exact: true })).toBeVisible();
-	expect(await readLayout()).toEqual(layout);
+	expect(readLayout()).toEqual(layout);
 
 	// Reload resolves translated names from active contributions without rewriting the saved positions.
 	await page.reload();
@@ -2118,7 +2092,7 @@ test('桌面编辑控件使用当前应用名称，语言切换不修改保存�
 	await desktop.locator('.dock-reveal').evaluate((button: HTMLElement) => button.click());
 	await desktop.getByRole('button', { name: '编辑桌面' }).click();
 	await expect(counter.getByRole('button', { name: '移动计数器', exact: true })).toBeVisible();
-	expect(await readLayout()).toEqual(layout);
+	expect(readLayout()).toEqual(layout);
 });
 
 test('桌面页面双向滑动，磁贴可直接拖到页码并保存', async ({ page, host: _host }) => {
@@ -3716,19 +3690,16 @@ test('关闭按钮在短暂等待时保留图标，持续等待时显示圆圈',
 	}
 });
 
-test('日志在 1×1 和 3×3 格位均可从默认封面打开', async ({ page, host: _host }) => {
+test('日志在 1×1 和 3×3 格位均可从默认封面打开', async ({ page, host }) => {
 	await page.setViewportSize({ width: 320, height: 740 });
-	await page.addInitScript(() => {
-		const size = Number(new URLSearchParams(location.search).get('log-size'));
+
+	for (const size of [1, 3]) {
 		const layout = {
 			pages: [{ id: 'home', tiles: [{ key: 'builtin:log', x: 0, y: 0, w: size, h: size }] }],
 			hidden: [],
 			current: 'home',
 		};
-		localStorage.setItem('nexus.desktop.pages', JSON.stringify({ compact: layout, medium: layout, wide: layout }));
-	});
-
-	for (const size of [1, 3]) {
+		host.setLayout({ compact: layout, medium: layout, wide: layout });
 		await page.goto('/?log-size=' + size);
 		const tile = page.locator('[data-tile="builtin:log"]');
 		await expect

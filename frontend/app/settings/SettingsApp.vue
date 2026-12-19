@@ -19,11 +19,12 @@
 	import type { LogApi } from '../../platform/log/log-api.js';
 	import { UiButton, UiFormRow, UiScrollArea, UiSelect, UiSlider, UiSwitch } from '../../ui/ui-components-api.js';
 	import { finishUiMotion, useUiMotion } from '../../ui/ui-motion-api.js';
-	import { useDesktopStyle, type DesktopStyle } from '../../ui/ui-desktop-style-api.js';
 	import { useUiThemes } from '../../ui/ui-theme-api.js';
 	import {
 		AnimationSpeedSchema,
+		DefaultDesktopStyle,
 		DefaultWindowThemeColor,
+		type SettingsPreferences,
 		DesktopWallpaperSchema,
 		TitlebarSizeSchema,
 	} from './settings-types.js';
@@ -70,9 +71,9 @@
 		{ value: 'dark', icon: Moon },
 		{ value: 'system', icon: Monitor },
 	] as const;
-	const desktopStyle = useDesktopStyle();
+	const desktopStyle = computed(() => state.value.desktopStyle ?? DefaultDesktopStyle);
 	const desktopStyles: readonly {
-		id: DesktopStyle;
+		id: NonNullable<SettingsPreferences['desktopStyle']>;
 		canvas: string;
 		cardA: string;
 		cardB: string;
@@ -328,7 +329,7 @@
 									type="button"
 									class="style-option"
 									:aria-pressed="desktopStyle === item.id"
-									@click="desktopStyle = item.id"
+									@click="preferences.update({ desktopStyle: item.id })"
 								>
 									<span
 										class="style-option__thumb"

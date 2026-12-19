@@ -33,6 +33,7 @@
 	import { CompactWindowTitlebarHeights, WindowTitlebarHeights } from '../../app/settings/settings-types.js';
 	import type { AuthApi } from '../../platform/auth/auth-api.js';
 
+	import type { DesktopLayoutSnapshot } from '../layout/desktop-layout-types.js';
 	import { pruneDesktopPlugins } from './desktop-plugins.js';
 	import { saveDesktopPreview, type DesktopPreview } from './desktop-preview.js';
 
@@ -44,6 +45,7 @@
 		pluginStatuses,
 		pluginsReady,
 		inventory,
+		initialLayout,
 		startupPreview,
 		preferences,
 		auth,
@@ -56,6 +58,7 @@
 		pluginStatuses: PluginStatuses;
 		pluginsReady: boolean;
 		inventory: MarketplaceInventoryApi;
+		initialLayout: DesktopLayoutSnapshot | null;
 		startupPreview?: DesktopPreview;
 		preferences: SettingsPreferencesApi;
 		auth: AuthApi;
@@ -65,7 +68,7 @@
 	const previewSpeed = defineModel<number>('previewSpeed');
 	const settings = preferences.value;
 	const { t, locale } = useI18n({ useScope: 'global' });
-	const desktop = new DesktopApi(log);
+	const desktop = new DesktopApi(log, preferences, initialLayout);
 	const preview = desktop.hasSavedLayout ? startupPreview : undefined;
 	const backup = new BackupApi();
 	const builtins: readonly (WindowApplication & { description: () => string })[] = [
@@ -238,7 +241,7 @@
 		{ flush: 'post', immediate: true },
 	);
 	watch(
-		[startupSettled, installedById, () => pluginStatuses],
+		[startupSettled, installedById, () => pluginStatuses, preferences.initialized],
 		([isReady, records, states]) => {
 			if (!isReady || !records) return;
 			pruneDesktopPlugins(desktop, states, new Set(contributions.value.map(({ key }) => key)));

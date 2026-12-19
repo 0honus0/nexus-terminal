@@ -8,6 +8,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"reflect"
 	"regexp"
 	"sync"
 	"unicode/utf16"
@@ -62,6 +63,10 @@ func validField(key string, value any) bool {
 	case "themeId":
 		s, ok := value.(string)
 		return ok && stringLength(s) <= 512
+	case "dockPins":
+		return uniqueKeys(value) && len(value.([]any)) <= maxDockPins
+	case "desktopStyle":
+		return value == "pastel" || value == "glass" || value == "ceramic" || value == "cream"
 	case "wallpaper":
 		return value == "silk" || value == "grid" || value == "dunes" || value == "minimal"
 	case "motionEffects":
@@ -86,7 +91,7 @@ func validSettings(values map[string]any, partial bool) bool {
 		return false
 	}
 	for key, value := range values {
-		if !validField(key, value) {
+		if !validField(key, value) || partial && key == "dockPins" {
 			return false
 		}
 	}
@@ -104,6 +109,11 @@ func (s *Service) Init(ctx context.Context) error {
 	if _, err := s.DB.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS preferences (
 		id TEXT PRIMARY KEY NOT NULL CHECK(id='owner'),
 		revision INTEGER NOT NULL CHECK(revision>=0),
+		value TEXT NOT NULL
+	);
+	CREATE TABLE IF NOT EXISTS desktop_layout (
+		id TEXT PRIMARY KEY NOT NULL CHECK(id='owner'),
+		revision INTEGER NOT NULL CHECK(revision>0),
 		value TEXT NOT NULL
 	)`); err != nil {
 		return err
@@ -125,6 +135,9 @@ func (s *Service) Init(ctx context.Context) error {
 }
 
 func (s *Service) Register(mux *http.ServeMux) {
+	mux.HandleFunc("GET "+layoutPath, s.layout)
+	mux.HandleFunc("PUT "+layoutPath, s.layout)
+	mux.HandleFunc("PATCH "+settingsPath+"/pins", s.pins)
 	mux.HandleFunc("GET "+settingsPath, s.settings)
 	mux.HandleFunc("POST "+settingsPath, s.settings)
 	mux.HandleFunc("PATCH "+settingsPath, s.settings)
@@ -155,6 +168,7 @@ type change int
 const (
 	initializeLocale change = iota
 	patchSettings
+	changePins
 )
 
 func (s *Service) update(ctx context.Context, mode change, values map[string]any) (snapshot, error) {
@@ -166,8 +180,21 @@ func (s *Service) update(ctx context.Context, mode change, values map[string]any
 			return snapshot{}, err
 		}
 		next := maps.Clone(current.Preferences)
-		maps.Copy(next, values)
-		if len(values) == 0 || current.Revision != 0 && (mode == initializeLocale || maps.Equal(next, current.Preferences)) {
+		if mode == changePins {
+			currentPins, _ := current.Preferences["dockPins"].([]any)
+			pins := changedPins(currentPins, values["keys"].([]any), values["pinned"].(bool))
+			if len(pins) > maxDockPins {
+				return snapshot{}, errTooManyPins
+			}
+			if len(pins) == 0 {
+				delete(next, "dockPins")
+			} else {
+				next["dockPins"] = pins
+			}
+		} else {
+			maps.Copy(next, values)
+		}
+		if len(values) == 0 || current.Revision != 0 && (mode == initializeLocale || reflect.DeepEqual(next, current.Preferences)) {
 			return current, nil
 		}
 		raw, err := json.Marshal(next)

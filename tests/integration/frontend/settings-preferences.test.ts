@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises } from '@vue/test-utils';
 import type { PluginStateObserver } from '../../../frontend/plugin/sdk/index.js';
 import { SettingsPreferencesApi } from '../../../frontend/app/settings/settings-preferences-api.js';
+import { settingsPinsPath } from '../../../frontend/app/settings/settings-http-types.js';
 import { defaultSettings, type SettingsSnapshot } from '../../../frontend/app/settings/settings-types.js';
 
 function snapshot(revision: number, theme: SettingsSnapshot['preferences']['theme']): SettingsSnapshot {
@@ -53,6 +54,61 @@ describe('浏览器偏好', () => {
 		observer!.updated(snapshot(4, 'light'));
 		expect(preferences.value.value.theme).toBe('dark');
 		expect(unsubscribe).toHaveBeenCalledOnce();
+	});
+
+	it.each([true, false])('固定请求响应丢失后按回读结果确认，保留其他设备的变动（已提交 %s）', async (committed) => {
+		const { preferences, log } = session();
+		const pending = Promise.withResolvers<Response>();
+		const initial = snapshot(1, 'system');
+		const current = snapshot(2, 'dark');
+		current.preferences.dockPins = committed ? ['remote', 'local'] : ['remote'];
+		const request = vi
+			.fn<typeof globalThis.fetch>()
+			.mockResolvedValueOnce(Response.json(initial))
+			.mockReturnValueOnce(pending.promise)
+			.mockResolvedValueOnce(Response.json(current));
+		vi.stubGlobal('fetch', request);
+		try {
+			preferences.connect();
+			await flushPromises();
+			preferences.setPins(['local', 'local'], true);
+			expect(preferences.pins.value).toEqual(['local']);
+			await flushPromises();
+			expect(request.mock.calls[1]?.[0]).toBe(settingsPinsPath);
+			expect(JSON.parse(String(request.mock.calls[1]?.[1]?.body))).toEqual({ keys: ['local'], pinned: true });
+			pending.reject(new Error('connection lost'));
+			await flushPromises();
+			expect(request.mock.calls.map(([, options]) => options?.method ?? 'GET')).toEqual(['GET', 'PATCH', 'GET']);
+			expect(preferences.pins.value).toEqual(current.preferences.dockPins);
+			expect(preferences.value.value.theme).toBe('dark');
+			expect(log.report).toHaveBeenCalledTimes(committed ? 0 : 1);
+		} finally {
+			preferences.disconnect();
+		}
+	});
+
+	it('重新登录时在接收本次偏好前不展示上次会话的工具栏项', async () => {
+		const first = snapshot(1, 'dark');
+		first.preferences.dockPins = ['first'];
+		const next = Promise.withResolvers<Response>();
+		vi.stubGlobal(
+			'fetch',
+			vi
+				.fn<typeof globalThis.fetch>()
+				.mockResolvedValueOnce(Response.json(first))
+				.mockReturnValueOnce(next.promise),
+		);
+		const { preferences } = session();
+		preferences.connect();
+		await flushPromises();
+		expect(preferences.pins.value).toEqual(['first']);
+		preferences.disconnect();
+		preferences.connect();
+		expect(preferences.pins.value).toEqual([]);
+		next.resolve(Response.json(snapshot(2, 'system')));
+		await flushPromises();
+		expect(preferences.pins.value).toEqual([]);
+		preferences.disconnect();
 	});
 
 	it('首次登录持久化浏览器语言，并接收恢复后的语言', async () => {

@@ -1,37 +1,12 @@
-import type { DesktopPage, DesktopProfile, DesktopTile } from './desktop-api.js';
-
-export const desktopLayoutKey = 'nexus.desktop.pages';
-
-/** 同一来源、所有分档共用一个存储键。读、合并、写必须都在同一个独占回调内。 */
-export async function withDesktopLock(commit: () => void): Promise<void> {
-	if (navigator.locks) return navigator.locks.request(desktopLayoutKey, commit);
-
-	// 非安全上下文没有 Web Locks。读写事务串行访问同一个空对象仓库，不另存布局副本。
-	return new Promise<void>((resolve, reject) => {
-		const request = indexedDB.open(desktopLayoutKey, 1);
-		request.onupgradeneeded = () => request.result.createObjectStore('guard');
-		request.onerror = () => reject(request.error);
-		request.onsuccess = () => {
-			const db = request.result;
-			try {
-				const transaction = db.transaction('guard', 'readwrite');
-				transaction.onabort = () => reject(transaction.error);
-				transaction.objectStore('guard').get(0).onsuccess = () => {
-					try {
-						commit();
-						resolve();
-					} catch (error) {
-						reject(error);
-					}
-				};
-			} catch (error) {
-				reject(error);
-			} finally {
-				db.close();
-			}
-		};
-	});
-}
+import {
+	validatePages,
+	type DesktopPage,
+	type DesktopProfile,
+	type DesktopTile,
+	type DesktopLayout,
+} from '../layout/desktop-layout-types.js';
+import { LayoutProfiles } from '../layout/layout-api.js';
+import { LayoutProfileSchema } from '../../platform/viewport/viewport-api.js';
 
 // 没有此卡片、明确隐藏、放置在某个页面是三个独立状态。
 type Placement = { page: string; tile: DesktopTile } | 'hidden' | undefined;
@@ -51,7 +26,7 @@ function same(left: Placement, right: Placement): boolean {
 }
 
 /** 只携带当前视图实际变动的页面和卡片；冲突时不猜测用户要覆盖哪一个位置。 */
-export function mergeDesktopProfile(
+function mergeDesktopProfile(
 	before: DesktopProfile,
 	edited: DesktopProfile,
 	saved: DesktopProfile,
@@ -70,8 +45,8 @@ export function mergeDesktopProfile(
 	for (const { id } of saved.pages) pages.set(id, { id, tiles: [] });
 	const previousIds = new Set(before.pages.map((page) => page.id));
 	for (const { id } of edited.pages) {
-		if (previousIds.delete(id)) continue;
-		if (pages.has(id)) return;
+		// 新增页面的 UUID 已存在时，回读的快照可能已经包含本次提交。
+		if (previousIds.delete(id) || pages.has(id)) continue;
 		pages.set(id, { id, tiles: [] });
 	}
 	for (const id of previousIds) pages.delete(id);
@@ -98,4 +73,28 @@ export function mergeDesktopProfile(
 	}
 	const current = pages.has(edited.current) ? edited.current : saved.current;
 	return { pages: [...pages.values()], hidden, current: pages.has(current) ? current : pages.keys().next().value! };
+}
+
+// 仅合并本次改过的分档。保留本机当前页，只有主动翻页才更新服务端的选择。
+export function mergeDesktopLayout(before: DesktopLayout, edited: DesktopLayout, current: DesktopLayout) {
+	const result = { ...current };
+	const view = { ...edited };
+	let conflict = false;
+	for (const profile of LayoutProfileSchema.options) {
+		if (edited[profile] === before[profile]) continue;
+		const merged = mergeDesktopProfile(before[profile], edited[profile], current[profile]);
+		if (!merged || !validatePages(merged.pages, LayoutProfiles[profile].columns)) {
+			conflict = true;
+			view[profile] = current[profile];
+			continue;
+		}
+		const active = current[profile].current;
+		const keepSelection =
+			edited[profile].current === before[profile].current &&
+			merged.current !== active &&
+			merged.pages.some((page) => page.id === active);
+		result[profile] = keepSelection ? { ...merged, current: active } : merged;
+		view[profile] = merged;
+	}
+	return { result, view, conflict };
 }

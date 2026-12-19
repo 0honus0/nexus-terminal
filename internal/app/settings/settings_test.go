@@ -110,7 +110,7 @@ func TestSettingsRequireCompleteSnapshot(t *testing.T) {
 func TestSettingsValidation(t *testing.T) {
 	_, mux := host(t, func(string, string, any) {})
 	for k, v := range map[string]any{
-		"locale": "de", "motionEffects": nil, "theme": "red", "themeId": strings.Repeat("😀", 257),
+		"desktopStyle": "unknown", "locale": "de", "motionEffects": nil, "theme": "red", "themeId": strings.Repeat("😀", 257),
 		"windowThemeColor": "#abca", "dialogTitlebarSize": nil, "animationSpeed": 2.01,
 		"escapeAction": []any{}, "wallpaper": map[string]any{}, "unknown": true,
 	} {
