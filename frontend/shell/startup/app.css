@@ -13,7 +13,6 @@
 		light-dark(rgba(255, 255, 255, 0.66), rgba(255, 255, 255, 0.08)),
 		transparent 66%
 	);
-	--ui-tile-backdrop: none;
 	--ui-tile-chip-bg: light-dark(rgba(255, 255, 255, 0.56), rgba(255, 255, 255, 0.08));
 	--ui-tile-icon-bg: light-dark(rgba(255, 255, 255, 0.48), rgba(255, 255, 255, 0.09));
 
@@ -126,7 +125,6 @@
 		light-dark(rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.02)) 45%,
 		transparent 68%
 	);
-	--ui-tile-backdrop: none;
 	--ui-tile-chip-bg: light-dark(rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.1));
 	--ui-tile-icon-bg: light-dark(rgba(255, 255, 255, 0.56), rgba(255, 255, 255, 0.12));
 

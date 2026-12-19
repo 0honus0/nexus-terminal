@@ -353,11 +353,7 @@
 						:api="item.pluginView.api"
 						:log="log"
 					/>
-					<UiLoadingTiles
-						v-else-if="item.application.plugin"
-						class="application-window__resume"
-						:label="t('desktop.reopening', { title })"
-					/>
+					<UiLoadingTiles v-else-if="item.application.plugin" :label="t('desktop.reopening', { title })" />
 					<slot v-else />
 				</UiScrollArea>
 			</div>

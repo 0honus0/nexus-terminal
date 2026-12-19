@@ -1,8 +1,6 @@
-import { SettingsPluginId, SettingsPreferencesSchema } from './settings-types.js';
+import { SettingsPluginId } from './settings-types.js';
 
-export { SettingsPatchSchema, SettingsSnapshotSchema } from './settings-types.js';
-
-export const SettingsInitialLocaleSchema = SettingsPreferencesSchema.pick({ locale: true });
+export { SettingsSnapshotSchema } from './settings-types.js';
 
 export const settingsPath = '/preferences';
 

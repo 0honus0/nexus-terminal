@@ -13,8 +13,6 @@ import {
 
 export { MarketplaceRepositorySourceSchema, type MarketplaceRepositorySource } from './marketplace-types.js';
 
-export type MarketplaceInstallSource = z.infer<typeof MarketplacePluginSourceSchema>;
-
 export const MarketplaceInstallIssueSchema = z.strictObject({
 	code: z.enum([
 		'MARKETPLACE_PLUGIN_SOURCE_NOT_FOUND',

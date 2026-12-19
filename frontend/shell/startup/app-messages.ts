@@ -7,7 +7,6 @@ const shellMessages = {
 	en: {
 		applications: 'Applications',
 		widgets: 'Widgets',
-		noApplications: 'No applications are available.',
 		closeApplication: 'Close application',
 		closeDialog: 'Close',
 		componentUnavailable: 'This view could not be loaded.',
@@ -20,7 +19,6 @@ const shellMessages = {
 			showTools: 'Show toolbar',
 			showDesktop: 'Show desktop',
 			finishEditing: 'Finish editing',
-			openWindows: 'Open windows',
 			openWindow: 'Switch to {title}',
 			title: 'My Desktop',
 			tools: 'Desktop tools',
@@ -44,7 +42,6 @@ const shellMessages = {
 			closeTab: 'Close tab {title}',
 			maximize: 'Maximize',
 			restore: 'Restore window',
-			styleButton: 'Desktop style',
 			styleTitle: 'Desktop style',
 			styles: {
 				pastel: 'Pastel Silk',
@@ -80,7 +77,6 @@ const shellMessages = {
 	zh: {
 		applications: '应用',
 		widgets: '小组件',
-		noApplications: '暂无可用应用。',
 		closeApplication: '关闭应用',
 		closeDialog: '关闭',
 		componentUnavailable: '此视图无法加载。',
@@ -93,7 +89,6 @@ const shellMessages = {
 			showTools: '显示工具栏',
 			showDesktop: '显示桌面',
 			finishEditing: '完成编辑',
-			openWindows: '已打开的窗口',
 			openWindow: '切换到{title}',
 			title: '我的桌面',
 			tools: '桌面工具',
@@ -117,7 +112,6 @@ const shellMessages = {
 			closeTab: '关闭标签页 {title}',
 			maximize: '最大化',
 			restore: '还原窗口',
-			styleButton: '桌面风格',
 			styleTitle: '桌面风格',
 			styles: {
 				pastel: '晨雾柔彩',

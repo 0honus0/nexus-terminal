@@ -38,7 +38,7 @@
 		</button>
 		<div v-if="$slots.aside || $slots.badge || $slots.actions" class="ui-card__side" data-ui-part="card-side">
 			<slot name="aside">
-				<div v-if="$slots.badge" class="ui-card__badge"><slot name="badge" /></div>
+				<div v-if="$slots.badge"><slot name="badge" /></div>
 				<div v-if="$slots.actions" class="ui-card__actions" data-ui-part="card-actions">
 					<slot name="actions" />
 				</div>

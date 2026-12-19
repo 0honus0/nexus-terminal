@@ -116,7 +116,6 @@
 		<form class="repository-add" @submit.prevent="add">
 			<UiInput
 				v-model="url"
-				class="repository-add__input"
 				type="url"
 				required
 				:aria-label="t('marketplace.repositoryURL')"

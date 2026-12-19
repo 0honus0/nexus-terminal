@@ -7,7 +7,6 @@ import {
 } from './marketplace-catalog-types.js';
 import { MarketplaceInstallPlanSchema, MarketplaceRepositorySourceSchema } from './marketplace-install-types.js';
 import {
-	MarketplaceClearDataChangeSchema,
 	MarketplaceInstallAttemptSchema,
 	MarketplaceOperationsSchema,
 	MarketplaceRetainedDataSchema,
@@ -15,7 +14,6 @@ import {
 	MarketplaceFrontendSchema,
 	MarketplacePluginSchema,
 	MarketplaceSetEnabledInputSchema,
-	validMarketplaceEnabledImpact,
 } from './marketplace-types.js';
 
 export const marketplaceFrontendPath = '/marketplace/frontends';
@@ -30,28 +28,7 @@ const MarketplacePreloginEntrySchema = MarketplaceFrontendSchema.extend({
 
 export const MarketplacePreloginSchema = z.strictObject({ items: z.array(MarketplacePreloginEntrySchema) });
 
-export type MarketplacePrelogin = z.infer<typeof MarketplacePreloginSchema>;
-
-const AssetSegmentSchema = z
-	.string()
-	.min(1)
-	.max(255)
-	.refine((value) => !value.startsWith('.') && !/[\\/\p{Cc}]/u.test(value));
-
-export const MarketplaceFrontendAssetParamsSchema = MarketplaceFrontendSchema.pick({ pluginId: true }).extend({
-	revision: z.string().regex(/^[a-f0-9]{64}$/u),
-	asset: z.array(AssetSegmentSchema).min(1),
-});
-
 export const MarketplacePluginListSchema = z.strictObject({ items: z.array(MarketplacePluginSchema) });
-
-export const MarketplacePluginParamsSchema = MarketplaceSetEnabledInputSchema.pick({ pluginId: true });
-
-export const MarketplaceSetEnabledSchema = MarketplaceSetEnabledInputSchema.extend({
-	observationId: z.uuid().optional(),
-}).refine(validMarketplaceEnabledImpact, { path: ['impactRevision'] });
-
-export const MarketplaceOperationParamsSchema = z.strictObject({ operationId: z.uuid() });
 
 export const MarketplaceOperationListSchema = z.strictObject({ items: MarketplaceOperationsSchema });
 
@@ -88,7 +65,7 @@ export const MarketplaceConfirmInstallSchema = MarketplaceInstallPlanSchema.pick
 });
 
 export const MarketplaceUninstallPlanSchema = z.strictObject({
-	pluginId: MarketplacePluginParamsSchema.shape.pluginId,
+	pluginId: MarketplaceSetEnabledInputSchema.shape.pluginId,
 	version: z.string(),
 	revision: MarketplaceUninstallChangeSchema.shape.revision,
 	dependents: z.array(z.string()),
@@ -96,14 +73,6 @@ export const MarketplaceUninstallPlanSchema = z.strictObject({
 });
 
 export const MarketplaceRuntimeImpactSchema = MarketplaceUninstallPlanSchema.omit({ required: true });
-
-export const MarketplaceUninstallSchema = MarketplaceUninstallChangeSchema.omit({ action: true }).extend({
-	observationId: z.uuid().optional(),
-});
-
-export const MarketplaceClearDataSchema = MarketplaceClearDataChangeSchema.omit({ action: true }).extend({
-	observationId: z.uuid().optional(),
-});
 
 export const MarketplaceRetainedDataListSchema = z.strictObject({ items: z.array(MarketplaceRetainedDataSchema) });
 

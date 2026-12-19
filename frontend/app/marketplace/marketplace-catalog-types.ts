@@ -1,9 +1,5 @@
 import { z } from 'zod';
-import {
-	PluginKindSchema,
-	PluginManifestSchema,
-	PluginPackageNameSchema,
-} from '../../plugin/runtime/plugin-manifest-types.js';
+import { PluginManifestSchema } from '../../plugin/runtime/plugin-manifest-types.js';
 
 export const MarketplaceRepositoryUrlSchema = z.url({ protocol: /^https?$/u }).refine((value) => {
 	const url = URL.parse(value);
@@ -41,24 +37,11 @@ export const PluginDistributionSchema = z.strictObject({
 	platform: PluginArtifactPlatformSchema.optional(),
 });
 
-export type PluginDistribution = z.infer<typeof PluginDistributionSchema>;
-
-const RepositoryCatalogVersionSchema = z.object({
+const MarketplaceCatalogVersionSchema = z.object({
 	package: PluginManifestSchema,
 	distributions: z.array(PluginDistributionSchema),
+	repositoryId: z.uuid(),
 });
-
-/** 远程目录不参与分配 repositoryId，归属由宿主写入缓存及响应。 */
-export const RepositoryCatalogSchema = z.array(
-	z.object({
-		id: PluginPackageNameSchema,
-		versions: z.array(RepositoryCatalogVersionSchema),
-	}),
-);
-
-export type RepositoryCatalog = z.infer<typeof RepositoryCatalogSchema>;
-
-const MarketplaceCatalogVersionSchema = RepositoryCatalogVersionSchema.extend({ repositoryId: z.uuid() });
 
 export const MarketplaceCatalogPluginSchema = z.object({
 	id: z.string(),
@@ -66,11 +49,3 @@ export const MarketplaceCatalogPluginSchema = z.object({
 });
 
 export type MarketplaceCatalogPlugin = z.infer<typeof MarketplaceCatalogPluginSchema>;
-
-export const MarketplaceCatalogQuerySchema = z.strictObject({
-	keyword: z.string().optional(),
-	kind: PluginKindSchema.optional(),
-	release: z.enum(['stable', 'prerelease', 'all']).optional(),
-});
-
-export type MarketplaceCatalogQuery = z.infer<typeof MarketplaceCatalogQuerySchema>;

@@ -12,8 +12,6 @@ export const authPasswordPath = '/auth/password';
 
 export const AuthAccountSchema = z.object({ id: z.literal('owner'), username: z.string().min(1) });
 
-export type AuthAccount = z.infer<typeof AuthAccountSchema>;
-
 export const AuthCredentialsSchema = z.strictObject({ username: z.string().min(1), password: z.string().min(1) });
 
 export type AuthCredentials = z.infer<typeof AuthCredentialsSchema>;

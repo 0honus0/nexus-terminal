@@ -44,9 +44,7 @@ export const MarketplacePluginSourceSchema = z.discriminatedUnion('kind', [
 	MarketplaceRepositorySourceSchema,
 ]);
 
-export type MarketplacePluginSource = z.infer<typeof MarketplacePluginSourceSchema>;
-
-export const MarketplacePluginIssueSchema = z.enum([
+const MarketplacePluginIssueSchema = z.enum([
 	'MARKETPLACE_PACKAGE_MISSING',
 	'MARKETPLACE_PACKAGE_IDENTITY_MISMATCH',
 	'MARKETPLACE_PACKAGE_INVALID',
@@ -61,8 +59,6 @@ export const MarketplacePluginIssueSchema = z.enum([
 	'MARKETPLACE_PLUGIN_DATA_CLEAR_FAILED',
 	'MARKETPLACE_PLUGIN_DATA_REFERENCED',
 ]);
-
-export type MarketplacePluginIssue = z.infer<typeof MarketplacePluginIssueSchema>;
 
 /** 启用意图持久化。运行状态和诊断来自本次宿主进程。 */
 export const MarketplacePluginSchema = z.strictObject({
@@ -97,7 +93,7 @@ export const MarketplaceSetEnabledInputSchema = z.strictObject({
 	impactRevision: z.hash('sha256').optional(),
 });
 
-export function validMarketplaceEnabledImpact({
+function validMarketplaceEnabledImpact({
 	enabled,
 	impactRevision,
 }: z.infer<typeof MarketplaceSetEnabledInputSchema>): boolean {
@@ -127,7 +123,7 @@ export const MarketplaceUninstallChangeSchema = z.strictObject({
 	revision: z.hash('sha256'),
 });
 
-export const MarketplaceClearDataChangeSchema = z.strictObject({
+const MarketplaceClearDataChangeSchema = z.strictObject({
 	action: z.literal('clear-data'),
 	pluginId: PluginPackageNameSchema,
 });

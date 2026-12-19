@@ -39,8 +39,6 @@ export type PluginStatus = (typeof PluginStatus)[keyof typeof PluginStatus];
 
 export const PluginRuntimeStateSchema = z.enum(['starting', 'running', 'stopping', 'stopped', 'failed']);
 
-export type PluginRuntimeState = z.infer<typeof PluginRuntimeStateSchema>;
-
 export const PluginRuntimeIssueSchema = z.discriminatedUnion('code', [
 	z.strictObject({
 		code: z.enum(['PLUGIN_DEPENDENCY_NOT_RUNNING', 'PLUGIN_DEPENDENCY_NOT_READY']),

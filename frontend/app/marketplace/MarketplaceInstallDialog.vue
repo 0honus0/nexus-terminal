@@ -423,7 +423,7 @@
 				</div>
 			</header>
 
-			<div class="install-stage-body">
+			<div>
 				<UiTransition preset="fade" mode="out-in" :appear="false">
 					<div
 						:key="bodyStage === 'install' && failed ? 'install-failed' : bodyStage"
@@ -508,7 +508,6 @@
 									</h3>
 									<MarketplaceNotice
 										v-if="resolutionError || (nativePackages.length && hasInstallablePlan)"
-										class="install-resolution-notice"
 										role="alert"
 										:notice="resolutionError?.title ?? t('marketplace.installFlow.nativeWarning')"
 									>
@@ -618,9 +617,9 @@
 									>
 										<table :aria-label="t('marketplace.installFlow.versionChange')">
 											<colgroup>
-												<col class="install-upgrade-plugin-column" />
 												<col />
-												<col class="install-upgrade-arrow-column" />
+												<col />
+												<col />
 												<col />
 											</colgroup>
 											<thead>
@@ -690,7 +689,7 @@
 						<div v-else class="install-panel">
 							<div class="install-progress-panel">
 								<div class="install-progress-head">
-									<div class="install-progress-head__left">
+									<div>
 										<div
 											class="install-progress-title"
 											:class="{ 'is-done': succeeded, 'is-failed': failed }"
@@ -1339,7 +1338,6 @@
 	.install-progress-item :deep([data-ui='progress-row']) {
 		flex: 1;
 		min-inline-size: 0;
-		--ui-progress-row-padding-block: 0;
 	}
 	.install-progress-item__status {
 		font-size: 12px;

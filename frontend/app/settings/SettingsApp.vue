@@ -455,7 +455,6 @@
 					</div>
 					<SettingsAccount
 						v-else-if="section.id === 'account' && openModule === section.id"
-						class="settings-account"
 						:auth="auth"
 						:log="log"
 						:signing-out="signingOut"

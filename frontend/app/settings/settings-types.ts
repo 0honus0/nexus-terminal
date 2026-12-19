@@ -4,8 +4,6 @@ export const AnimationSpeedSchema = z.number().min(0.5).max(2);
 
 export const DesktopWallpaperSchema = z.enum(['silk', 'grid', 'dunes', 'minimal']);
 
-export type DesktopWallpaper = z.infer<typeof DesktopWallpaperSchema>;
-
 export const TitlebarSizeSchema = z.enum(['compact', 'standard', 'comfortable']);
 
 export const DefaultTitlebarSize = 'standard';

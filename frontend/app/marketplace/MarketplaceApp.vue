@@ -1334,7 +1334,7 @@
 						</header>
 
 						<!-- 卸载确认卡片 -->
-						<section v-if="confirmingUninstall" class="manage-card manage-card--danger">
+						<section v-if="confirmingUninstall" class="manage-card">
 							<div class="manage-card__head">
 								<div class="manage-card__title">
 									<span class="manage-card__icon manage-card__icon--danger" aria-hidden="true">
@@ -1940,7 +1940,6 @@
 
 <style scoped>
 	.marketplace-app {
-		--marketplace-card-radius: var(--ui-card-radius, 12px);
 		--marketplace-stream-width: 1360px;
 		--_market-bg-top: light-dark(
 			color-mix(in srgb, var(--ui-primary) 4.5%, #faf9fd),
