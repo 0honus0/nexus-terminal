@@ -52,7 +52,8 @@
 	--ui-scrollbar-thumb-hover: color-mix(in srgb, var(--ui-muted) 46%, transparent);
 	--ui-scrollbar-thumb-active: color-mix(in srgb, var(--ui-muted) 64%, transparent);
 	--ui-motion-factor: 1;
-	--ui-motion-duration: calc(140ms * var(--ui-motion-factor, 1) / var(--ui-motion-speed, 1));
+	--ui-motion-scale: calc(var(--ui-motion-factor) / var(--ui-motion-speed, 1));
+	--ui-motion-duration: calc(140ms * var(--ui-motion-scale));
 }
 
 :root[data-ui-mode='dark']:not([data-ui-theme-mode='light']),
@@ -100,7 +101,7 @@ button svg {
 	flex-shrink: 0;
 }
 
-/* 壁纸固定在视口底层，模糊层不参与内容布局、滚动或点击。 */
+/* 只过滤自身壁纸。窗口移动、缩放和叠放时，浏览器可以复用背景绘制结果。 */
 [data-ui-page-background='window'] {
 	position: relative;
 }
@@ -108,7 +109,6 @@ button svg {
 [data-ui-page-background='window'],
 [data-ui-page-background='fullscreen']:fullscreen {
 	isolation: isolate;
-	background: var(--ui-page-background, var(--ui-surface));
 }
 
 [data-ui-page-background='window']::before,
@@ -118,8 +118,9 @@ button svg {
 	inset: 0;
 	z-index: -1;
 	pointer-events: none;
-	-webkit-backdrop-filter: var(--ui-page-backdrop, blur(12px));
-	backdrop-filter: var(--ui-page-backdrop, blur(12px));
+	background: var(--ui-page-background, var(--ui-surface));
+	filter: var(--ui-page-backdrop, blur(12px));
+	clip-path: inset(0);
 }
 
 .ui-count {
@@ -178,7 +179,7 @@ button svg {
 	caret-color: auto;
 }
 
-/* 装饰过渡统一读取变量；加载等状态动画保留自身语义，不按组件类名维护白名单。 */
+/* 统一缩放过渡时长。循环动画关闭时保留静态状态图标。 */
 :root[data-ui-motion='reduced'] {
 	--ui-motion-factor: 0;
 }

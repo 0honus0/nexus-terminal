@@ -297,7 +297,7 @@
 			),
 			inset 0 1px 0 var(--ui-tile-rim, rgba(255, 255, 255, 0.88)),
 			inset 0 0 0 1px color-mix(in srgb, var(--ui-primary) 18%, var(--ui-border));
-		transition: box-shadow 160ms ease;
+		transition: box-shadow calc(160ms * var(--ui-motion-scale, 1)) ease;
 	}
 	.repository-add:focus-within {
 		box-shadow:
@@ -351,7 +351,7 @@
 		padding: 13px 12px;
 		margin: 0 -12px;
 		border-radius: 16px;
-		transition: background-color 140ms ease;
+		transition: background-color var(--ui-motion-duration, 140ms) ease;
 	}
 	.repository-row::after {
 		position: absolute;
@@ -362,7 +362,7 @@
 		background: color-mix(in srgb, var(--ui-border) 50%, transparent);
 		content: '';
 		pointer-events: none;
-		transition: opacity 140ms ease;
+		transition: opacity var(--ui-motion-duration, 140ms) ease;
 	}
 	.repository-row:last-child::after,
 	.repository-row:hover::after {
@@ -527,8 +527,8 @@
 				inset 0 1px 0 var(--ui-tile-rim, rgba(255, 255, 255, 0.84)),
 				inset 0 0 0 1px color-mix(in srgb, var(--ui-primary) 18%, var(--ui-border));
 			transition:
-				box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
-				transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+				box-shadow calc(180ms * var(--ui-motion-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1),
+				transform calc(180ms * var(--ui-motion-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1);
 		}
 		.repository-row::after {
 			display: none;

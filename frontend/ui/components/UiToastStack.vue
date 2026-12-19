@@ -553,8 +553,7 @@
 		border-radius: 50%;
 		color: var(--toast-accent);
 		background: color-mix(in srgb, var(--toast-accent) 14%, transparent);
-		animation: ui-toast-icon-pop calc(340ms * var(--ui-motion-factor, 1) / var(--ui-motion-speed, 1))
-			cubic-bezier(0.22, 1, 0.36, 1) both;
+		animation: ui-toast-icon-pop calc(340ms * var(--ui-motion-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1) both;
 	}
 	.ui-toast__content {
 		min-width: 0;

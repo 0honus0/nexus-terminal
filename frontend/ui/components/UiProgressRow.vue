@@ -119,7 +119,7 @@
 			> .ui-progress-row__icon {
 			transform-origin: center;
 			will-change: transform;
-			animation: ui-progress-spin 1s linear infinite;
+			animation: ui-progress-spin calc(1s * var(--ui-motion-scale, 1)) linear infinite;
 		}
 	}
 </style>

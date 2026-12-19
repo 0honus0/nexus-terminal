@@ -398,7 +398,7 @@
 	}
 	@media (prefers-reduced-motion: no-preference) {
 		html:not([data-ui-motion='reduced']) .window-tab__spinner {
-			animation: window-tab-spin 1s linear infinite;
+			animation: window-tab-spin calc(1s * var(--ui-motion-scale, 1)) linear infinite;
 		}
 	}
 	.window-tab__trigger {

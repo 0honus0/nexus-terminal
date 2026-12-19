@@ -548,13 +548,16 @@
 		border-right-color: color-mix(in srgb, currentColor 58%, transparent);
 		border-radius: 50%;
 		transform-origin: center;
-		will-change: transform;
-		animation: ui-button-spin 820ms linear infinite;
 	}
 
-	.ui-button[data-loading-animation='icon']:not(.ui-button--icon-only) .ui-button__leading,
-	.ui-button--icon-only[data-loading-animation='icon'] .ui-button__content {
-		animation: ui-button-spin 820ms linear infinite;
+	@media (prefers-reduced-motion: no-preference) {
+		html[data-ui-motion='full'] .ui-button__spinner,
+		html[data-ui-motion='full']
+			.ui-button[data-loading-animation='icon']:not(.ui-button--icon-only)
+			.ui-button__leading,
+		html[data-ui-motion='full'] .ui-button--icon-only[data-loading-animation='icon'] .ui-button__content {
+			animation: ui-button-spin calc(820ms * var(--ui-motion-scale, 1)) linear infinite;
+		}
 	}
 
 	@keyframes ui-button-spin {
@@ -566,12 +569,6 @@
 	@media (prefers-reduced-motion: reduce) {
 		.ui-button {
 			transition: none;
-		}
-
-		.ui-button__spinner,
-		.ui-button__leading,
-		.ui-button__content {
-			animation: none;
 		}
 	}
 

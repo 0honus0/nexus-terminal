@@ -228,9 +228,8 @@
 		cursor: pointer;
 		pointer-events: auto;
 		transition:
-			opacity calc(150ms * var(--ui-motion-factor, 1) / var(--ui-motion-speed, 1)) ease,
-			transform calc(160ms * var(--ui-motion-factor, 1) / var(--ui-motion-speed, 1))
-				cubic-bezier(0.22, 1, 0.36, 1);
+			opacity calc(150ms * var(--ui-motion-scale, 1)) ease,
+			transform calc(160ms * var(--ui-motion-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1);
 	}
 	.dock-reveal__pill {
 		position: relative;
@@ -244,20 +243,19 @@
 		box-shadow:
 			0 6px 16px -4px light-dark(rgba(40, 28, 72, 0.16), rgba(0, 0, 0, 0.44)),
 			inset 0 1px 0 var(--ui-tile-rim, rgba(255, 255, 255, 0.85));
-		transition: transform calc(160ms * var(--ui-motion-factor, 1) / var(--ui-motion-speed, 1))
-			cubic-bezier(0.22, 1, 0.36, 1);
+		transition: transform calc(160ms * var(--ui-motion-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1);
 	}
 	.dock-reveal__grip {
 		width: 3px;
 		height: 20px;
 		border-radius: 999px;
 		background: color-mix(in srgb, var(--ui-primary) 42%, var(--ui-muted));
-		transition: opacity calc(120ms * var(--ui-motion-factor, 1) / var(--ui-motion-speed, 1)) ease;
+		transition: opacity calc(120ms * var(--ui-motion-scale, 1)) ease;
 	}
 	.dock-reveal__chevron {
 		position: absolute;
 		opacity: 0;
-		transition: opacity calc(120ms * var(--ui-motion-factor, 1) / var(--ui-motion-speed, 1)) ease;
+		transition: opacity calc(120ms * var(--ui-motion-scale, 1)) ease;
 	}
 	.dock-reveal__badge {
 		position: absolute;
@@ -307,10 +305,9 @@
 		transform: translate3d(-18px, 0, 0) scale3d(0.95, 0.95, 1);
 		visibility: hidden;
 		transition:
-			transform calc(180ms * var(--ui-motion-factor, 1) / var(--ui-motion-speed, 1))
-				cubic-bezier(0.22, 1, 0.36, 1),
-			opacity calc(150ms * var(--ui-motion-factor, 1) / var(--ui-motion-speed, 1)) ease,
-			visibility calc(180ms * var(--ui-motion-factor, 1) / var(--ui-motion-speed, 1));
+			transform calc(180ms * var(--ui-motion-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1),
+			opacity calc(150ms * var(--ui-motion-scale, 1)) ease,
+			visibility calc(180ms * var(--ui-motion-scale, 1));
 		pointer-events: none;
 	}
 	.is-expanded .desktop-dock {

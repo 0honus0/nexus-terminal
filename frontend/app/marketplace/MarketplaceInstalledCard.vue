@@ -195,7 +195,7 @@
 		border-radius: 16px;
 		background: transparent;
 		color: var(--ui-text);
-		transition: background-color 140ms ease;
+		transition: background-color var(--ui-motion-duration, 140ms) ease;
 	}
 	.installed-card::after {
 		position: absolute;
@@ -206,7 +206,7 @@
 		background: color-mix(in srgb, var(--ui-border) 50%, transparent);
 		content: '';
 		pointer-events: none;
-		transition: opacity 140ms ease;
+		transition: opacity var(--ui-motion-duration, 140ms) ease;
 	}
 	.installed-card-item:last-child .installed-card::after,
 	.installed-card:hover::after,
@@ -265,7 +265,7 @@
 		box-shadow:
 			0 7px 16px -7px light-dark(color-mix(in srgb, var(--_card-accent) 52%, transparent), rgba(0, 0, 0, 0.52)),
 			inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.14));
-		transition: transform 170ms cubic-bezier(0.22, 1, 0.36, 1);
+		transition: transform calc(170ms * var(--ui-motion-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1);
 	}
 	.installed-card:hover .installed-card__art {
 		transform: scale(1.03);
@@ -393,8 +393,8 @@
 				inset 0 1px 0 var(--ui-tile-rim, rgba(255, 255, 255, 0.84)),
 				inset 0 0 0 1px var(--_edge);
 			transition:
-				box-shadow 190ms cubic-bezier(0.22, 1, 0.36, 1),
-				transform 190ms cubic-bezier(0.22, 1, 0.36, 1);
+				box-shadow calc(190ms * var(--ui-motion-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1),
+				transform calc(190ms * var(--ui-motion-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1);
 		}
 		.installed-card::before {
 			content: '';

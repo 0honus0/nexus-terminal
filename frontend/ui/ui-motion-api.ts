@@ -2,12 +2,12 @@ import { animateMini, type AnimationPlaybackControls, type DOMKeyframesDefinitio
 import { computed, inject, onScopeDispose, provide, watch, type InjectionKey, type Ref } from 'vue';
 import { usePreferredReducedMotion } from '@vueuse/core';
 
-interface MotionSettings {
+export interface UiMotionSettings {
 	readonly enabled: Readonly<Ref<boolean>>;
 	readonly speed: Readonly<Ref<number>>;
 }
 
-const settingsKey: InjectionKey<MotionSettings> = Symbol('ui.motion');
+const settingsKey: InjectionKey<UiMotionSettings> = Symbol('ui.motion');
 const playing = new WeakMap<HTMLElement, { finish: () => void; properties: string[] }>();
 
 export function finishUiMotion(element: HTMLElement): void {
@@ -15,17 +15,17 @@ export function finishUiMotion(element: HTMLElement): void {
 }
 
 /** UI owns the driver; the host supplies preferences without a UI → App dependency. */
-export function provideUiMotion(settings: MotionSettings) {
-	provide(settingsKey, settings);
+export function provideUiMotion(settings: UiMotionSettings) {
+	provide(settingsKey, Object.freeze({ ...settings }));
 }
 
 function cssPropertyName(key: string) {
 	return key.startsWith('--') ? key : key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
 }
 
-/** Motion's native driver handles playback; Vue/REKA retain ownership of DOM and focus. */
-export function useUiMotion() {
-	const settings = inject(
+/** 当前生效的偏好，包含系统减少动态效果和设置页的速度预览。 */
+export function useUiMotionSettings(): UiMotionSettings {
+	return inject(
 		settingsKey,
 		() => {
 			const reduced = usePreferredReducedMotion();
@@ -36,6 +36,11 @@ export function useUiMotion() {
 		},
 		true,
 	);
+}
+
+/** Motion's native driver handles playback; Vue/REKA retain ownership of DOM and focus. */
+export function useUiMotion() {
+	const settings = useUiMotionSettings();
 	const active = new Map<AnimationPlaybackControls, () => void>();
 
 	function play(

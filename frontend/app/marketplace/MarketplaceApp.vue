@@ -72,6 +72,7 @@
 	import MarketplaceOperationButton from './MarketplaceOperationButton.vue';
 	import MarketplacePluginDialog from './MarketplacePluginDialog.vue';
 	import MarketplaceRepositories from './MarketplaceRepositories.vue';
+	import MarketplaceDetailView from './MarketplaceDetailView.vue';
 	import type { MarketplaceInstallDialogState } from './marketplace-install-dialog-types.js';
 	import {
 		isMarketplaceUpdate,
@@ -1284,10 +1285,9 @@
 				/>
 
 				<!-- 窗口内已安装插件管理视图 -->
-				<div
+				<MarketplaceDetailView
 					v-if="managedOpen && managed"
 					class="manage-view"
-					role="region"
 					:aria-label="managedName || t('marketplace.manageInstalled')"
 				>
 					<div class="manage-view__inner">
@@ -1580,13 +1580,12 @@
 							@recover="openDependency"
 						/>
 					</div>
-				</div>
+				</MarketplaceDetailView>
 
 				<!-- 窗口内本体内置应用管理视图 -->
-				<div
+				<MarketplaceDetailView
 					v-else-if="builtinOpen && managedBuiltin"
 					class="manage-view"
-					role="region"
 					:aria-label="managedBuiltin.label"
 				>
 					<div class="manage-view__inner">
@@ -1651,7 +1650,7 @@
 							</div>
 						</section>
 					</div>
-				</div>
+				</MarketplaceDetailView>
 
 				<!-- 列表态：发现 / 已安装 / 仓库 -->
 				<template v-else-if="!pluginDialogOpen">
@@ -2054,9 +2053,9 @@
 			inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.98), rgba(255, 255, 255, 0.08));
 		padding-inline: 12px 6px;
 		transition:
-			background-color 150ms ease,
-			border-color 150ms ease,
-			box-shadow 150ms ease;
+			background-color calc(150ms * var(--ui-motion-scale, 1)) ease,
+			border-color calc(150ms * var(--ui-motion-scale, 1)) ease,
+			box-shadow calc(150ms * var(--ui-motion-scale, 1)) ease;
 	}
 	.marketplace-toolbar :deep([data-ui='input']:focus-within) {
 		background: light-dark(#ffffff, var(--ui-surface));
@@ -2121,7 +2120,7 @@
 		font: inherit;
 		text-align: start;
 		cursor: pointer;
-		transition: background-color 140ms ease;
+		transition: background-color var(--ui-motion-duration, 140ms) ease;
 	}
 	.marketplace-group-toggle:hover {
 		background: color-mix(in srgb, var(--ui-text) 4.5%, transparent);
@@ -2157,7 +2156,7 @@
 		font-variant-numeric: tabular-nums;
 	}
 	.marketplace-group-toggle__chevron {
-		transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+		transition: transform calc(180ms * var(--ui-motion-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1);
 	}
 	.marketplace-group-toggle[aria-expanded='false'] .marketplace-group-toggle__chevron {
 		transform: rotate(-90deg);
@@ -2174,26 +2173,6 @@
 	}
 
 	/* 窗口内管理页（与详情安装页共享柔光产品头图 + 双卡控制中心） */
-	.manage-view {
-		width: 100%;
-		padding: 14px 0 38px;
-		animation: manage-view-in 210ms cubic-bezier(0.22, 1, 0.36, 1);
-	}
-	@keyframes manage-view-in {
-		from {
-			opacity: 0;
-			transform: translate3d(10px, 0, 0);
-		}
-		to {
-			opacity: 1;
-			transform: translate3d(0, 0, 0);
-		}
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.manage-view {
-			animation: none;
-		}
-	}
 	.manage-view__inner {
 		width: 100%;
 		max-width: 1060px;
@@ -2669,9 +2648,6 @@
 		}
 	}
 	@container (max-width: 660px) {
-		.manage-view {
-			padding: 10px 0 28px;
-		}
 		.manage-hero {
 			grid-template-columns: auto minmax(0, 1fr) auto;
 			grid-template-areas:

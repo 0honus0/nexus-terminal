@@ -13,6 +13,7 @@
 	import MarketplaceDependencyResult from './MarketplaceDependencyResult.vue';
 	import MarketplaceOperationButton from './MarketplaceOperationButton.vue';
 	import type { MarketplaceInstallIssue, MarketplaceInstallStep } from './marketplace-install-types.js';
+	import MarketplaceDetailView from './MarketplaceDetailView.vue';
 	import type { MarketplaceInstallDialogState } from './marketplace-install-dialog-types.js';
 	import {
 		marketplaceDescription,
@@ -375,7 +376,7 @@
 </script>
 
 <template>
-	<div v-if="open" class="install-view" role="region" :aria-label="targetName || t('marketplace.pluginDetails')">
+	<MarketplaceDetailView v-if="open" class="install-view" :aria-label="targetName || t('marketplace.pluginDetails')">
 		<div class="install-view__inner">
 			<UiButton appearance="link" class="install-back-link" @click="handleBack">
 				<ChevronLeft :size="16" :stroke-width="2" aria-hidden="true" />
@@ -756,30 +757,10 @@
 				</UiTransition>
 			</div>
 		</div>
-	</div>
+	</MarketplaceDetailView>
 </template>
 
 <style scoped>
-	.install-view {
-		width: 100%;
-		padding: 14px 0 38px;
-		animation: install-view-in 210ms cubic-bezier(0.22, 1, 0.36, 1);
-	}
-	@keyframes install-view-in {
-		from {
-			opacity: 0;
-			transform: translate3d(10px, 0, 0);
-		}
-		to {
-			opacity: 1;
-			transform: translate3d(0, 0, 0);
-		}
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.install-view {
-			animation: none;
-		}
-	}
 	.install-view__inner {
 		width: 100%;
 		max-width: 1060px;
@@ -947,7 +928,7 @@
 	}
 	.install-stage-view[data-replanning] {
 		opacity: 0.72;
-		transition: opacity 160ms ease;
+		transition: opacity calc(160ms * var(--ui-motion-scale, 1)) ease;
 	}
 
 	/* 统一主操作面板 */
@@ -1039,7 +1020,7 @@
 		gap: 16px;
 		padding: 14px 22px;
 		cursor: pointer;
-		transition: background-color 140ms ease;
+		transition: background-color var(--ui-motion-duration, 140ms) ease;
 	}
 	.install-option:hover {
 		background: color-mix(in srgb, var(--ui-text) 2.5%, transparent);
@@ -1084,7 +1065,7 @@
 		border-radius: 999px;
 		background: color-mix(in srgb, var(--ui-text) 18%, var(--ui-background));
 		cursor: pointer;
-		transition: background-color 160ms ease;
+		transition: background-color calc(160ms * var(--ui-motion-scale, 1)) ease;
 	}
 	.install-option-switch::after {
 		position: absolute;
@@ -1096,7 +1077,7 @@
 		background: #ffffff;
 		box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
 		content: '';
-		transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+		transition: transform calc(180ms * var(--ui-motion-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1);
 	}
 	.install-option-switch:checked {
 		background: var(--ui-primary);
@@ -1314,8 +1295,8 @@
 		border-radius: 999px;
 		background: var(--ui-primary);
 		transition:
-			width 320ms cubic-bezier(0.22, 1, 0.36, 1),
-			background-color 240ms ease;
+			width calc(320ms * var(--ui-motion-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1),
+			background-color calc(240ms * var(--ui-motion-scale, 1)) ease;
 	}
 	.install-progress-bar__fill.is-done {
 		background: var(--ui-success);
@@ -1381,9 +1362,6 @@
 	}
 
 	@container (max-width: 660px) {
-		.install-view {
-			padding: 10px 0 28px;
-		}
 		.install-hero {
 			grid-template-columns: auto minmax(0, 1fr) auto;
 			grid-template-areas:

@@ -206,7 +206,7 @@
 		font: inherit;
 		text-align: start;
 		cursor: pointer;
-		transition: background-color 140ms ease;
+		transition: background-color var(--ui-motion-duration, 140ms) ease;
 	}
 	.catalog-heading__toggle:hover {
 		background: color-mix(in srgb, var(--ui-text) 4.5%, transparent);
@@ -242,7 +242,7 @@
 		font-variant-numeric: tabular-nums;
 	}
 	.catalog-heading__chevron {
-		transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+		transition: transform calc(180ms * var(--ui-motion-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1);
 	}
 	.catalog-heading__toggle[aria-expanded='false'] .catalog-heading__chevron {
 		transform: rotate(-90deg);
@@ -305,8 +305,8 @@
 			inset 0 0 0 1px var(--_edge);
 		cursor: pointer;
 		transition:
-			transform 190ms cubic-bezier(0.22, 1, 0.36, 1),
-			box-shadow 190ms ease;
+			transform calc(190ms * var(--ui-motion-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1),
+			box-shadow calc(190ms * var(--ui-motion-scale, 1)) ease;
 	}
 	/* 桌面同源左上柔光高光晕 */
 	.catalog-card::before {
@@ -367,8 +367,8 @@
 		transform: translateY(-50%) rotate(-9deg);
 		pointer-events: none;
 		transition:
-			transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
-			opacity 180ms ease;
+			transform calc(240ms * var(--ui-motion-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1),
+			opacity calc(180ms * var(--ui-motion-scale, 1)) ease;
 	}
 	.catalog-card:hover .catalog-card__watermark {
 		transform: translateY(-50%) rotate(-5deg) scale(1.06);
@@ -396,7 +396,7 @@
 			inset 0 1px 0 var(--ui-tile-rim, rgba(255, 255, 255, 0.84)),
 			inset 0 0 0 1px color-mix(in srgb, var(--_edge) 90%, transparent);
 		color: var(--_ink);
-		transition: transform 190ms cubic-bezier(0.22, 1, 0.36, 1);
+		transition: transform calc(190ms * var(--ui-motion-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1);
 	}
 	.catalog-card:hover .catalog-card__art {
 		transform: scale(1.05);

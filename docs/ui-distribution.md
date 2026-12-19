@@ -16,7 +16,7 @@
 
 ## 应用窗口背景
 
-本体在窗口内容区绘制当前壁纸，叠加主题底色并对背景应用 12px 模糊。窗口滚动和内容自行滚动都使用这一层。页面根容器保持透明即可实时跟随设置，卡片、终端和画布仍可绘制自己的背景。
+本体在窗口内容区绘制当前壁纸，叠加主题底色并对独立壁纸层应用 12px 模糊。窗口动画只合成已有图层。窗口滚动和内容自行滚动都使用这一层。页面根容器保持透明即可实时跟随设置，卡片、终端和画布仍可绘制自己的背景。
 
 应用在 `context.contribute` 的 `applications` 项中通过可选的 `pageBackground` 声明背景。SDK 从 `nexus-terminal/browser` 导出 `PageBackground` 类型。
 
@@ -27,6 +27,14 @@
 | `{ custom: 'linear-gradient(var(--ui-background), var(--ui-surface))' }` | 使用单个 CSS `background` 值，支持引用主题变量 |
 
 声明只作用于当前应用的窗口。主题可通过 `--ui-page-overlay` 调整遮罩颜色，或通过 `--ui-page-background` 替换完整背景。主题可将 `--ui-page-backdrop` 设为 `blur(8px)` 等滤镜值或 `none`。应用指定纯色或自定义背景时自动关闭模糊。插件需要在原生全屏下延续窗口背景时，在全屏根节点添加 `data-ui-page-background="fullscreen"`，并为背景层保留 `::before`。
+
+弹窗默认使用半透明遮罩。主题可通过 `--ui-dialog-overlay` 设置颜色，或通过 `--ui-dialog-overlay-filter` 显式启用全屏滤镜。后者会增加弹窗动画的绘制开销。底部抽屉始终关闭遮罩滤镜。
+
+## 动态效果和速度
+
+在 Vue 组件的 setup 中从 `nexus-terminal/browser/ui` 调用 `useUiMotionSettings()`。只读的 `enabled.value` 综合用户开关与系统减少动态效果偏好，`speed.value` 是当前播放倍率，包含设置页预览。插件可以进一步关闭自己的装饰动画。嵌入页面由插件传递这两个值，避免重复读取或保存全局设置。
+
+CSS 过渡使用 `var(--ui-motion-duration)`，自定义时长和延迟使用 `calc(180ms * var(--ui-motion-scale, 1))`。关闭时倍率对应的时长为零。循环动画仅在 `html[data-ui-motion='full']` 下启用，关闭后保留静态图标或进度。数据刷新、操作超时和通知停留时间保持原有语义。
 
 ## 按钮外观
 

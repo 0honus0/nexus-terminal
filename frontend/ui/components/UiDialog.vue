@@ -210,7 +210,8 @@
 		inset: 0;
 		z-index: var(--ui-dialog-z-index, 100);
 		background: var(--ui-dialog-overlay, #17152b55);
-		backdrop-filter: var(--ui-dialog-overlay-filter, blur(7px));
+		/* 遮罩淡入时默认只合成颜色，主题可按需开启背景滤镜。 */
+		backdrop-filter: var(--ui-dialog-overlay-filter, none);
 	}
 	.ui-dialog-overlay[data-sheet] {
 		backdrop-filter: none;

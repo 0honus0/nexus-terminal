@@ -163,16 +163,16 @@
 	}
 	@media (prefers-reduced-motion: no-preference) {
 		html:not([data-ui-motion='reduced']) .impact-placeholder i {
-			animation: impact-skeleton-pulse 1.5s ease-in-out infinite;
+			animation: impact-skeleton-pulse calc(1.5s * var(--ui-motion-scale, 1)) ease-in-out infinite;
 		}
 		html:not([data-ui-motion='reduced']) .impact-placeholder > span:nth-child(2) i {
-			animation-delay: 140ms;
+			animation-delay: var(--ui-motion-duration, 140ms);
 		}
 		html:not([data-ui-motion='reduced']) .impact-placeholder > span:nth-child(3) i {
-			animation-delay: 280ms;
+			animation-delay: calc(280ms * var(--ui-motion-scale, 1));
 		}
 		html:not([data-ui-motion='reduced']) .impact-placeholder > span:nth-child(4) i {
-			animation-delay: 420ms;
+			animation-delay: calc(420ms * var(--ui-motion-scale, 1));
 		}
 	}
 	@keyframes impact-skeleton-pulse {

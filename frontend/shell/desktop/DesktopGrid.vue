@@ -182,8 +182,7 @@
 		border-radius: var(--ui-tile-radius, 22px);
 		overflow: hidden;
 		contain: layout style;
-		transition: transform calc(160ms * var(--ui-motion-factor, 1) / var(--ui-motion-speed, 1))
-			cubic-bezier(0.22, 1, 0.36, 1);
+		transition: transform calc(160ms * var(--ui-motion-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1);
 	}
 	.desktop-grid:not([data-editing]) .grid-stack-item-content[data-single-tile] {
 		overflow: visible;

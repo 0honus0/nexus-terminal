@@ -40,23 +40,32 @@ test('市场、设置和插件窗口实时跟随壁纸和主题，单独覆盖�
 
 	const body = (name: string) => frame(name).locator('.application-window__body');
 
-	const backdrop = (name: string) =>
-		body(name).evaluate((element) => getComputedStyle(element, '::before').backdropFilter);
+	const layer = (name: string) =>
+		body(name).evaluate((element) => {
+			const style = getComputedStyle(element, '::before');
+			return {
+				filter: style.filter,
+				backdrop: style.backdropFilter,
+				image: style.backgroundImage,
+				color: style.backgroundColor,
+			};
+		});
 
-	const image = () => body('Settings').evaluate((element) => getComputedStyle(element).backgroundImage);
+	const image = async () => (await layer('Settings')).image;
 
 	async function checkShared() {
 		const expected = await image();
 		expect(expected).not.toBe('none');
-		for (const title of ['Plugin Marketplace', 'Default sample'])
-			await expect(body(title)).toHaveCSS('background-image', expected);
 		for (const name of names) {
 			const override = name === 'Plain sample' || name === 'Custom sample';
-			expect(await backdrop(name)).toBe(override ? 'none' : 'blur(12px)');
+			const background = await layer(name);
+			expect(background.image).toBe(override ? 'none' : expected);
+			expect(background.filter).toBe(override ? 'none' : 'blur(12px)');
+			expect(background.backdrop).toBe('none');
 			await expect(body(name)).toHaveCSS('filter', 'none');
+			await expect(body(name)).toHaveCSS('background-image', 'none');
 		}
-		await expect(body('Custom sample')).toHaveCSS('background-color', 'rgb(18, 52, 86)');
-		await expect(body('Plain sample')).toHaveCSS('background-image', 'none');
+		expect((await layer('Custom sample')).color).toBe('rgb(18, 52, 86)');
 	}
 
 	await checkShared();
@@ -90,6 +99,9 @@ test('市场、设置和插件窗口实时跟随壁纸和主题，单独覆盖�
 	await page.getByRole('combobox', { name: 'Theme source' }).click();
 	await page.getByRole('option', { name: 'Test colors' }).click();
 	await expect.poll(image).toContain('rgb(171, 205, 239)');
-	await expect(body('Plain sample')).toHaveCSS('background-color', 'rgb(37, 54, 71)');
+	expect((await layer('Plain sample')).color).toBe('rgb(37, 54, 71)');
 	await checkShared();
+	await page.evaluate(() => document.documentElement.style.setProperty('--ui-page-backdrop', 'blur(8px)'));
+	expect((await layer('Default sample')).filter).toBe('blur(8px)');
+	expect((await layer('Custom sample')).filter).toBe('none');
 });

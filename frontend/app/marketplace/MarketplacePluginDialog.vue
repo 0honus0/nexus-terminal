@@ -490,9 +490,9 @@
 		white-space: nowrap;
 		cursor: pointer;
 		transition:
-			background-color 140ms ease,
-			color 140ms ease,
-			box-shadow 140ms ease;
+			background-color var(--ui-motion-duration, 140ms) ease,
+			color var(--ui-motion-duration, 140ms) ease,
+			box-shadow var(--ui-motion-duration, 140ms) ease;
 	}
 	.version-seg__btn[aria-pressed='true'] {
 		background: light-dark(#ffffff, var(--ui-surface));
@@ -584,7 +584,7 @@
 		font-size: 12px;
 		font-weight: 600;
 		cursor: pointer;
-		transition: background-color 140ms ease;
+		transition: background-color var(--ui-motion-duration, 140ms) ease;
 	}
 	.detail-deps-more:hover {
 		background: color-mix(in srgb, var(--ui-primary) 18%, transparent);

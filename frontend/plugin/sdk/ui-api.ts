@@ -71,3 +71,5 @@ export type {
 export type { UiTheme, UiThemeMode, UiThemeTokens } from '../../ui/ui-theme-types.js';
 
 export { UiErrorCode, UiErrorCodeSchema } from '../../ui/ui-error-types.js';
+
+export { useUiMotionSettings, type UiMotionSettings } from '../../ui/ui-motion-api.js';

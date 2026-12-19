@@ -51,9 +51,8 @@
 	const id = useId();
 	const speedLabel = useId();
 	const reducedMotion = usePreferredReducedMotion();
-	const motionEnabled = computed(() => state.value.motionEffects && reducedMotion.value !== 'reduce');
+	const { play, enabled: motionEnabled } = useUiMotion();
 	const previewEnabled = computed(() => motionEnabled.value && !minimized && openModule.value === 'window');
-	const { play } = useUiMotion();
 	const trial = useTemplateRef<HTMLElement[]>('trial');
 	const colorInputs = useTemplateRef<HTMLInputElement[]>('colorInput');
 	const titlebarControls = [

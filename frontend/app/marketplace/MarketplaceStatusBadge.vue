@@ -55,7 +55,7 @@
 	}
 	@media (prefers-reduced-motion: no-preference) {
 		html:not([data-ui-motion='reduced']) .marketplace-status-spinner {
-			animation: marketplace-status-spin 1s linear infinite;
+			animation: marketplace-status-spin calc(1s * var(--ui-motion-scale, 1)) linear infinite;
 		}
 	}
 	@keyframes marketplace-status-spin {
