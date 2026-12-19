@@ -40,7 +40,7 @@ for (const failure of [true, false]) {
 		await expect(card).toContainText(expected);
 		await card.getByRole('button', { name: 'Manage Test', exact: true }).filter({ hasText: 'Manage' }).click();
 		const details = page.getByRole('region', { name: 'Test', exact: true });
-		await expect(details.getByText(expected, { exact: true })).toHaveCount(2);
+		await expect(details.getByText(expected, { exact: true })).toBeVisible();
 	});
 }
 

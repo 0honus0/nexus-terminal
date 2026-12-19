@@ -60,6 +60,22 @@ test('市场、设置和插件窗口实时跟随壁纸和主题，单独覆盖�
 	}
 
 	await checkShared();
+	const sample = body('Custom sample').getByText('Sample', { exact: true });
+
+	const size = () =>
+		sample.evaluate((el) => {
+			const parent = el.parentElement!;
+			return { inset: parent.clientWidth - el.clientWidth, overflow: parent.scrollWidth - parent.clientWidth };
+		});
+
+	await sample.evaluate((el) => {
+		el.style.cssText = 'container-type: inline-size; margin-inline: auto; padding: 24px';
+	});
+	await expect.poll(size).toEqual({ inset: 0, overflow: 0 });
+	await sample.evaluate((el) => (el.style.marginInline = '16px'));
+	await expect.poll(size).toEqual({ inset: 32, overflow: 0 });
+	await sample.evaluate((el) => (el.style.inlineSize = '200px'));
+	await expect(sample).toHaveCSS('width', '200px');
 	for (const selector of ['.marketplace-app', '.settings-scroll'])
 		await expect(page.locator(selector)).toHaveCSS('background-image', 'none');
 	const initial = await image();

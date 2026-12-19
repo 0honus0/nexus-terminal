@@ -215,7 +215,12 @@
 				</div>
 			</li>
 		</ul>
-		<UiEmptyState v-else-if="searchQuery" :icon="Globe" :title="t('marketplace.noMatchingRepositories')">
+		<UiEmptyState
+			v-else-if="searchQuery"
+			class="repository-search-empty"
+			:icon="Globe"
+			:title="t('marketplace.noMatchingRepositories')"
+		>
 			<UiButton @click="emit('clearSearch')">{{ t('marketplace.clearSearch') }}</UiButton>
 		</UiEmptyState>
 		<p v-else class="repository-empty">{{ t('marketplace.noRepositories') }}</p>
@@ -261,6 +266,7 @@
 <style scoped>
 	.marketplace-repositories {
 		display: flex;
+		flex: 1;
 		flex-direction: column;
 		padding-top: 12px;
 	}
@@ -463,6 +469,10 @@
 	.repository-edit {
 		display: grid;
 		gap: 16px;
+	}
+	.repository-search-empty {
+		flex: 1;
+		padding-block: 24px 62px;
 	}
 	.repository-empty {
 		color: var(--ui-muted);

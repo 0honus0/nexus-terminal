@@ -86,11 +86,13 @@
 		</div>
 		<UiEmptyState
 			v-else-if="plugins === undefined || installed === undefined"
+			class="catalog-empty"
 			:icon="Puzzle"
 			:title="t('marketplace.catalogUnavailable')"
 		/>
 		<UiEmptyState
 			v-else-if="!groups.length"
+			class="catalog-empty"
 			:icon="Puzzle"
 			:title="t(searchQuery ? 'marketplace.noMatchingPlugins' : 'marketplace.tile.emptyCatalog')"
 		>
@@ -170,6 +172,10 @@
 		min-height: 180px;
 		display: grid;
 		place-items: center;
+	}
+	.catalog-empty {
+		flex: 1;
+		padding-block: 24px 62px;
 	}
 	.catalog-loading {
 		--ui-loading-tile-size: 40px;

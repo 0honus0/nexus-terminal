@@ -49,6 +49,8 @@
 
 在 `UiCard` 上设置 `--ui-card-icon-size` 调整 `icon` 属性提供的图标。使用 `#icon` 时由插槽内容指定尺寸。`UiTabs` 在当前选中的 `tabs-trigger` 和 `tabs-panel` 上提供 `data-ui-active`，固定面板高度时 `tabs-panels` 带有 `data-stable`。菜单触发器用 `aria-expanded="true"` 表示已展开。
 
+`UiEmptyState` 的标题、说明和操作区按容器的可用宽度自然换行。多个操作按钮直接放入默认插槽，组件负责居中和间距。使用 `raised` 将图标、文案和按钮整体上移 16px，组件总高度保持不变。
+
 `UiScrollArea` 的 `focus(options?: FocusOptions)` 与 `scrollTop()` 作用在实际滚动节点上。浮动滚动条模式允许通过 `contentClass` 为内容层指定类名，选择器无需依赖视口和内容层之间的结构。
 
 优先使用组件属性、插槽和公开的 `--ui-*` 变量。需要定位组件根节点时，使用组件已有的 `data-ui`，例如 `[data-ui='button']` 和 `[data-ui='action-card']`。纯图标按钮带有 `[data-ui-icon-only]`。`.ui-count` 是可直接应用于自有元素的全局数字样式。只有下表列出的内部部件开放 `data-ui-part`。宿主业务模块和插件都遵守这一约定，避免依赖组件私有类名、固定标签或节点层级。

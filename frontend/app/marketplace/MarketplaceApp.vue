@@ -1675,6 +1675,7 @@
 						/>
 						<UiEmptyState
 							v-if="results?.length === 0 && !builtinResults.length"
+							class="marketplace-empty"
 							:icon="Package"
 							:title="t(query.trim() ? 'marketplace.noMatchingPlugins' : 'marketplace.tile.empty')"
 						>
@@ -2093,6 +2094,10 @@
 	}
 	.marketplace-cleanup {
 		margin-block: 4px 10px;
+	}
+	.marketplace-empty {
+		flex: 1;
+		padding-block: 24px 62px;
 	}
 	.marketplace-installed-group + .marketplace-installed-group {
 		margin-top: 4px;

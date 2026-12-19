@@ -1120,7 +1120,8 @@ test('插件市场安装、并发升级、停用、启用和卸载浏览器插�
 	const market = page.getByRole('region', { name: 'Plugin Marketplace', exact: true });
 	const manage = market.getByRole('button', { name: 'Manage installed plugins', exact: true });
 	const discover = market.getByRole('button', { name: 'Discover', exact: true });
-	await manage.click();
+	const sources = market.getByRole('button', { name: 'Repositories', exact: true });
+	await sources.click();
 	const repositories = market.getByRole('region', { name: 'Repositories', exact: true });
 	await repositories.getByRole('textbox', { name: 'Repository catalog URL' }).fill(source + '/catalog.json');
 	await repositories.getByRole('button', { name: 'Add repository' }).click();
@@ -1128,41 +1129,42 @@ test('插件市场安装、并发升级、停用、启用和卸载浏览器插�
 	await discover.click();
 	const listing = market.getByRole('button', { name: 'View Lifecycle Fixture', exact: true });
 	await listing.click();
-	const pluginDetails = page.getByRole('dialog', { name: 'Plugin details', exact: true });
-	await expect(pluginDetails.getByRole('button', { name: 'Install', exact: true })).toBeEnabled();
+	const fixtureView = market.getByRole('region', { name: 'Lifecycle Fixture', exact: true });
+	await expect(fixtureView.getByRole('button', { name: 'Install now', exact: true })).toBeEnabled();
 	expect(downloads).toEqual([]);
-	await pluginDetails.getByRole('button', { name: 'Install', exact: true }).click();
-	const plan = page.getByRole('dialog', { name: 'Plugin installation' });
-	await plan.getByRole('button', { name: 'Done', exact: true }).click({ timeout: 15000 });
-	const card = page.locator(`[data-marketplace-plugin="${id}"] > article`);
-	await expect(card).toContainText('1.0.0');
+	await fixtureView.getByRole('button', { name: 'Install now', exact: true }).click();
+	await fixtureView.getByRole('button', { name: 'Done', exact: true }).click({ timeout: 15000 });
+	await expect(listing).toHaveCount(0);
+	await manage.click();
+	const card = market.locator(`[data-marketplace-plugin="${id}"] [data-status]`);
 	await expect(card.locator('.installed-card__description')).toHaveText('Installed package description for 1.0.0');
 	await expect(card).toHaveAttribute('data-status', 'available');
 	await expect(card.getByRole('status')).toHaveCount(0);
-	await discover.click();
-	await expect(listing).toHaveCount(0);
-	await manage.click();
-	const manageCard = card.getByRole('button', { name: 'Manage Lifecycle Fixture', exact: true });
+	const manageCard = card
+		.getByRole('button', { name: 'Manage Lifecycle Fixture', exact: true })
+		.and(card.locator('.installed-card__hit'));
 	await manageCard.focus();
 	await manageCard.press('Enter');
-	const management = page.getByRole('dialog', { name: 'Manage installed plugin', exact: true });
-	await expect(management).toBeVisible();
-	await management.getByRole('button', { name: 'Close application', exact: true }).click();
-	await expect(management).toHaveCount(0);
+	await expect(fixtureView.getByRole('definition').filter({ hasText: 'v1.0.0' })).toBeVisible();
+	await fixtureView.getByRole('button', { name: 'Installed', exact: true }).click();
+	await expect(fixtureView).toHaveCount(0);
 	await expect(manageCard).toBeFocused();
-	await expect(market.getByRole('searchbox')).toHaveCount(0);
+	await expect(market.getByRole('searchbox')).toHaveValue('');
 	expect(downloads).toHaveLength(2);
 	catalog = [
 		{ id: dependency, versions: [support] },
 		{ id, versions: [first, second, prerelease] },
 	];
-	await repositories.getByRole('button', { name: 'Refresh 127.0.0.1', exact: true }).click();
+	await sources.click();
+	const refresh = repositories.getByRole('button', { name: 'Refresh 127.0.0.1', exact: true });
+	await refresh.click();
+	await expect(refresh).toBeEnabled();
+	await manage.click();
 	const update = card.getByRole('button', { name: 'Update Lifecycle Fixture to 2.0.0', exact: true });
 	const updatePath = '/' + encodeURIComponent(id) + '-2.0.0.tgz';
 	rejectedPath = updatePath;
 	await update.click();
-	const upgrade = page.getByRole('dialog', { name: 'Upgrade preview', exact: true });
-	const confirmUpgrade = upgrade.getByRole('button', { name: 'Update to 2.0.0', exact: true });
+	const confirmUpgrade = fixtureView.getByRole('button', { name: 'Update to 2.0.0', exact: true });
 	await confirmUpgrade.click();
 	await expect(
 		page.locator('[data-ui="toast"]').getByText('The plugin package could not be downloaded.', { exact: true }),
@@ -1186,11 +1188,9 @@ test('插件市场安装、并发升级、停用、启用和卸载浏览器插�
 	const secondMarket = secondTab.getByRole('region', { name: 'Plugin Marketplace', exact: true });
 	await secondMarket.getByRole('button', { name: 'Manage installed plugins', exact: true }).click();
 	await secondMarket.getByRole('button', { name: 'Update Lifecycle Fixture to 2.0.0', exact: true }).click();
-	const secondPlan = secondTab.getByRole('dialog', { name: 'Plugin installation' });
-	const retry = plan.getByRole('button', { name: 'Retry installation', exact: true });
-	const secondConfirm = secondTab
-		.getByRole('dialog', { name: 'Upgrade preview', exact: true })
-		.getByRole('button', { name: 'Update to 2.0.0', exact: true });
+	const secondPlan = secondMarket.getByRole('region', { name: 'Lifecycle Fixture', exact: true });
+	const retry = fixtureView.getByRole('button', { name: 'Retry installation', exact: true });
+	const secondConfirm = secondPlan.getByRole('button', { name: 'Update to 2.0.0', exact: true });
 	await page.bringToFront();
 	await retry.click();
 	await expect(confirmUpgrade).toBeEnabled();
@@ -1218,7 +1218,7 @@ test('插件市场安装、并发升级、停用、启用和卸载浏览器插�
 					const states = await Promise.all(
 						(
 							[
-								[plan, page],
+								[fixtureView, page],
 								[secondPlan, secondTab],
 							] as const
 						).map(async ([dialog, tab]) => {
@@ -1239,12 +1239,12 @@ test('插件市场安装、并发升级、停用、启用和卸载浏览器插�
 				{ timeout: 15000 },
 			)
 			.toEqual(['stale', 'success']);
-		if (await plan.getByRole('button', { name: 'Done', exact: true }).isVisible()) {
+		if (await fixtureView.getByRole('button', { name: 'Done', exact: true }).isVisible()) {
 			await page.bringToFront();
-			await plan.getByRole('button', { name: 'Done', exact: true }).click();
+			await fixtureView.getByRole('button', { name: 'Done', exact: true }).click();
 		} else {
 			await page.bringToFront();
-			await plan.getByRole('button', { name: 'Close application', exact: true }).click();
+			await fixtureView.getByRole('button', { name: 'Installed', exact: true }).click();
 		}
 	} finally {
 		gate.resolve();
@@ -1252,21 +1252,26 @@ test('插件市场安装、并发升级、停用、启用和卸载浏览器插�
 		await page.unroute(confirmURL);
 	}
 
-	await expect(card).toContainText('2.0.0');
+	await manage.click();
 	await expect(card.locator('.installed-card__description')).toHaveText('Installed package description for 2.0.0');
 	expect(downloads).toHaveLength(3);
 
-	await market.getByRole('button', { name: 'Manage Lifecycle Support', exact: true }).click();
-	const detail = page.getByRole('dialog', { name: 'Manage installed plugin', exact: true });
-	await detail.getByRole('switch', { name: 'Enable plugin' }).click();
+	const supportCard = market.locator(`[data-marketplace-plugin="${dependency}"] [data-status]`);
+	const manageSupport = supportCard
+		.getByRole('button', { name: 'Manage Lifecycle Support', exact: true })
+		.filter({ hasText: 'Manage' });
+	await manageSupport.click();
+	const supportDetails = market.getByRole('region', { name: 'Lifecycle Support', exact: true });
+	await supportDetails.getByRole('switch', { name: 'Enable plugin' }).click();
 	const impactDialog = page.getByRole('dialog', { name: 'Disable plugin?', exact: true });
 	await expect(impactDialog.getByRole('region', { name: 'Affected plugins' }).getByRole('listitem')).toHaveText([id]);
 	await impactDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
 	await expect(impactDialog).toHaveCount(0);
-	await expect(detail.getByRole('switch', { name: 'Enable plugin' })).toBeChecked();
-	await detail.getByRole('button', { name: 'Close application' }).press('Enter');
-	await card.getByRole('button', { name: 'Manage Lifecycle Fixture', exact: true }).click();
-	const enable = detail.getByRole('switch', { name: 'Enable plugin' });
+	await expect(supportDetails.getByRole('switch', { name: 'Enable plugin' })).toBeChecked();
+	await supportDetails.getByRole('button', { name: 'Installed', exact: true }).press('Enter');
+	await manageCard.press('Enter');
+	await expect(fixtureView.getByRole('definition').filter({ hasText: 'v2.0.0' })).toBeVisible();
+	const enable = fixtureView.getByRole('switch', { name: 'Enable plugin' });
 	await enable.click();
 	const disable = page.getByRole('dialog', { name: 'Disable plugin?', exact: true });
 	await expect(disable).toBeVisible();
@@ -1276,21 +1281,23 @@ test('插件市场安装、并发升级、停用、启用和卸载浏览器插�
 	await enable.click();
 	await disable.getByRole('button', { name: 'Confirm', exact: true }).click();
 	await expect(enable).not.toBeChecked();
-	await expect(card).toHaveAttribute('data-status', 'disabled');
+	await expect(fixtureView.getByText('Disabled', { exact: true })).toBeVisible();
 	await enable.click();
 	await expect(enable).toBeChecked();
-	await expect(card).toHaveAttribute('data-status', 'available');
-	await detail.getByRole('button', { name: 'Uninstall', exact: true }).click();
-	const uninstall = page.getByRole('dialog', { name: 'Uninstall', exact: true });
+	await expect(fixtureView.getByText('Active', { exact: true })).toBeVisible();
+	await fixtureView.getByRole('button', { name: 'Uninstall', exact: true }).click();
+	const uninstall = market
+		.locator('section')
+		.filter({ has: page.getByRole('heading', { name: 'Uninstall', exact: true }) });
 	const permanent = uninstall.getByRole('switch', { name: 'Permanently clear plugin data' });
-	const confirmUninstall = uninstall.getByRole('contentinfo').getByRole('button', { name: 'Confirm', exact: true });
+	const confirmUninstall = uninstall.getByRole('button', { name: 'Confirm', exact: true });
 	await expect(permanent).toBeChecked();
 	await uninstall.getByText('Permanently clear plugin data', { exact: true }).click();
 	await expect(permanent).not.toBeChecked();
 	await uninstall.getByRole('button', { name: 'Cancel', exact: true }).click();
 	await expect(uninstall).toHaveCount(0);
-	await expect(detail).toBeVisible();
-	await detail.getByRole('button', { name: 'Uninstall', exact: true }).click();
+	await expect(fixtureView).toBeVisible();
+	await fixtureView.getByRole('button', { name: 'Uninstall', exact: true }).click();
 	await expect(permanent).toBeChecked();
 	await permanent.click();
 	await expect(permanent).not.toBeChecked();
@@ -1309,14 +1316,13 @@ test('插件市场安装、并发升级、停用、启用和卸载浏览器插�
 	await expect(clear).toHaveCount(0);
 	await expect(retained).toHaveCount(0);
 
-	const manageSupport = page.getByRole('button', { name: 'Manage Lifecycle Support', exact: true });
-	const supportCard = market.getByRole('article').filter({ has: manageSupport });
 	await expect(supportCard).toHaveAttribute('data-status', 'available');
 	await expect(supportCard.getByRole('status')).toHaveCount(0);
 	await manageSupport.click();
-	await detail.getByRole('button', { name: 'Uninstall', exact: true }).click();
+	await supportDetails.getByRole('button', { name: 'Uninstall', exact: true }).click();
 	await expect(permanent).toBeChecked();
 	await confirmUninstall.click();
+	await expect(uninstall).toHaveCount(0);
 	await expect(manageSupport).toHaveCount(0);
 });
 

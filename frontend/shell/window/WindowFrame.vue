@@ -567,11 +567,16 @@
 	.application-window__body {
 		flex: 1;
 	}
-	/* 应用页面使用单列网格流：既避免容器查询配合自动外边距时被当作 flex 项收窄，也让应用背景稳定铺满整窗高度。 */
+	/* 单列网格让应用背景铺满整窗高度。 */
 	.application-window__body[data-scroll-mode='window'] :deep(.application-window__content) {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
 		min-block-size: 100%;
+	}
+	/* 容器查询配合自动外边距时仍铺满可用空间，固定外边距计入宽度。应用可自行指定尺寸。 */
+	:global(:where(.application-window__body[data-scroll-mode='window'] .application-window__content > :only-child)) {
+		inline-size: -webkit-fill-available;
+		inline-size: stretch;
 	}
 	/* 只在独占等待时补齐高度链。普通页面仍按内容自然增高，列表和弹层的局部等待不参与。 */
 	.application-window__body[data-scroll-mode='window']

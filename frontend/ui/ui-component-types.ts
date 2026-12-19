@@ -198,6 +198,8 @@ export interface UiEmptyStateProps {
 	title: string;
 	description?: string;
 	icon?: Component;
+	/** 让整组内容略高于可用空间的中心，保留组件总高度。 */
+	raised?: boolean;
 }
 
 /** 通用条目卡片：主区域可点击；标签、右上标记和右下操作由插槽提供，不推导业务状态。 */
