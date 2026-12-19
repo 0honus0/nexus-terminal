@@ -149,10 +149,11 @@
 	);
 
 	watch(
-		[element, resizable],
+		// 切换分档后旧手势仍持有原窗口的坐标，需要解绑并重新注册。
+		[element, resizable, windows.profile],
 		([root, enabled], _, onCleanup) => {
 			if (!root || !enabled) return;
-			let changed = false;
+			// 指针在窗口外松开时可能丢失抬起事件。无按键的后续移动不能改变已调好的边界。
 			const dragHeader = '.application-window__titlebar';
 			const dragIgnored = 'button, a, input, [role=tablist]';
 			const interaction = interact(root)
@@ -169,9 +170,9 @@
 					ignoreFrom: dragIgnored,
 					listeners: {
 						move: (event) => {
+							if (event.buttons === 0) return event.interaction.end();
 							const bounds = windows.visibleBounds(item);
 							windows.updateBounds(item, { ...bounds, x: bounds.x + event.dx, y: bounds.y + event.dy });
-							changed = true;
 						},
 
 						end: commit,
@@ -187,6 +188,7 @@
 					],
 					listeners: {
 						move: (event) => {
+							if (event.buttons === 0) return event.interaction.end();
 							const bounds = windows.visibleBounds(item);
 							windows.updateBounds(item, {
 								x: bounds.x + event.deltaRect.left,
@@ -194,7 +196,6 @@
 								width: event.rect.width,
 								height: event.rect.height,
 							});
-							changed = true;
 						},
 
 						end: commit,
@@ -203,8 +204,7 @@
 			onCleanup(() => interaction.unset());
 
 			function commit(): void {
-				if (changed) windows.saveBounds(item);
-				changed = false;
+				windows.saveBounds(item);
 			}
 		},
 		{ flush: 'post' },

@@ -407,6 +407,30 @@ it('重新分档时未保存的同尺寸窗口保持错开，显式保存的位�
 	}
 });
 
+it('分档切换提交原分档的拖动，迟到的结束和普通关闭不覆盖其他页面的记录', () => {
+	const key = 'nexus.windows.bounds';
+	const scope = effectScope();
+	const windows = scope.run(() => new WindowApi({ report: vi.fn() }, () => false))!;
+	try {
+		windows.resize(1440, 900);
+		const item = windows.open(settings)!;
+		const resized = { x: 100, y: 50, width: 720, height: 480 };
+		windows.updateBounds(item, resized);
+		expect(localStorage.getItem(key)).toBeNull();
+		windows.resize(1000, 800);
+		expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ wide: { settings: resized } });
+		const other = { wide: { settings: resized }, medium: { settings: { ...resized, width: 640 } } };
+		localStorage.setItem(key, JSON.stringify(other));
+		windows.saveBounds(item);
+		windows.requestClose(item);
+		windows.finishExit(item);
+		expect(JSON.parse(localStorage.getItem(key)!)).toEqual(other);
+	} finally {
+		windows.close();
+		scope.stop();
+	}
+});
+
 it('顺序保存窗口边界只替换本次的分档和应用，不覆盖另一会话已经提交的位置', async () => {
 	const key = 'nexus.windows.bounds';
 	const medium = { x: 24, y: 30, width: 550, height: 400 };

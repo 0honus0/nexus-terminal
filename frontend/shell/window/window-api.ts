@@ -62,6 +62,7 @@ export interface DesktopWindow {
 export class WindowApi {
 	readonly #log: Pick<LogApi, 'report'>;
 	readonly #isPluginBlocked: (pluginId: string) => boolean;
+	readonly #pendingBounds = new WeakSet<DesktopWindow>();
 	readonly #closingViews = new WeakMap<DesktopWindow, Promise<void>>();
 	readonly #items = shallowRef<readonly DesktopWindow[]>([]);
 	readonly items = computed(() => this.#items.value);
@@ -97,9 +98,13 @@ export class WindowApi {
 
 	resize(width: number, height: number, profile: LayoutProfile = resolveLayoutProfile(width)): void {
 		if (width <= 0 || height <= 0) return;
-		const previous = this.profile.value;
+		const profileChanged = profile !== this.profile.value;
+		if (profileChanged) {
+			// 分档切换会重建边界，先把尚未结束的拖动记在原分档。
+			for (const item of this.#items.value) this.saveBounds(item);
+		}
 		this.#viewport.value = { width, height, profile };
-		if (this.profile.value !== previous) {
+		if (profileChanged) {
 			for (const [index, item] of this.#items.value.entries())
 				item.bounds = this.#initialBounds(item.application, index);
 		}
@@ -183,8 +188,9 @@ export class WindowApi {
 	}
 
 	updateBounds(item: DesktopWindow, bounds: WindowBounds): void {
-		if (!item.closing && !item.maximized && this.profile.value !== 'compact')
-			item.bounds = this.#fit(bounds, item.application);
+		if (item.closing || item.maximized || this.profile.value === 'compact') return;
+		item.bounds = this.#fit(bounds, item.application);
+		this.#pendingBounds.add(item);
 	}
 
 	resizeFromCorner(item: DesktopWindow, widthDelta: number, heightDelta: number): void {
@@ -198,9 +204,9 @@ export class WindowApi {
 		this.saveBounds(item);
 	}
 
-	/** 只有明确的移动或缩放提交；视口投影、焦点与关闭不会重写存储。 */
+	/** 仅提交用户移动或缩放产生的变更。关闭可能先于拖动结束，两条路径只写一次。 */
 	saveBounds(item: DesktopWindow): void {
-		if (item.closing || item.maximized || this.profile.value === 'compact') return;
+		if (!this.#pendingBounds.delete(item)) return;
 		const profile = this.profile.value;
 		const current = this.#readBoundsForSave();
 		this.#positions.value = {
@@ -225,6 +231,7 @@ export class WindowApi {
 	close(): void {
 		this.#closed = true;
 		for (const item of this.#items.value) {
+			this.saveBounds(item);
 			if (item.pluginView)
 				void item.pluginView.scope.close().catch(() => this.#report('WINDOW_CLOSE_FAILED', 'error'));
 		}
@@ -264,6 +271,7 @@ export class WindowApi {
 	}
 
 	#dismiss(item: DesktopWindow, forced: boolean): void {
+		this.saveBounds(item);
 		if (!forced && !item.minimized) item.closing = true;
 		else this.#items.value = this.#items.value.filter((current) => current !== item);
 	}

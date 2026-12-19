@@ -2309,6 +2309,55 @@ for (const input of ['键盘', '指针'] as const) {
 	});
 }
 
+for (const release of ['正常松开', '松开前关闭', '丢失抬起事件', '松开前切换分档'] as const) {
+	test(`设置窗口拖动缩放后关闭重开保留尺寸（${release}）`, async ({ page, host: _host }) => {
+		await page.setViewportSize({ width: 1440, height: 960 });
+		await page.goto('/');
+		const launcher = page.getByRole('button', { name: 'Settings', exact: true });
+		const settings = settingsWindow(page);
+		const close = settings.getByRole('button', { name: 'Close application' });
+		await launcher.click();
+		await settings.evaluate(async (root) => Promise.allSettled(root.getAnimations().map((a) => a.finished)));
+		const initial = (await settings.boundingBox())!;
+		const grip = (await settings.getByRole('button', { name: 'Resize Settings' }).boundingBox())!;
+		const x = grip.x + grip.width * 0.75;
+		const y = grip.y + grip.height * 0.75;
+		await page.mouse.move(x, y);
+		await page.mouse.down();
+		await page.mouse.move(x + 80, y - 40, { steps: 5 });
+		const resized = { ...initial, width: initial.width + 80, height: initial.height - 40 };
+		await expect.poll(() => settings.boundingBox()).toEqual(resized);
+
+		if (release === '松开前切换分档') {
+			await page.setViewportSize({ width: 1100, height: 960 });
+			await expect.poll(async () => (await settings.boundingBox())?.width).toBe(initial.width);
+			await page.mouse.move(980, y - 70);
+		}
+		if (release === '松开前关闭') await close.press('Enter');
+		if (release === '丢失抬起事件') {
+			await page.evaluate(() =>
+				window.addEventListener('pointerup', (event) => event.stopPropagation(), { capture: true, once: true }),
+			);
+		}
+		await page.mouse.up();
+		if (release === '松开前切换分档') {
+			expect((await settings.boundingBox())?.width).toBe(initial.width);
+			expect(
+				await page.evaluate(() => JSON.parse(localStorage.getItem('nexus.windows.bounds')!).medium),
+			).toBeUndefined();
+			await page.setViewportSize({ width: 1440, height: 960 });
+			await expect.poll(() => settings.boundingBox()).toEqual(resized);
+		}
+		if (release !== '松开前关闭') await close.click();
+		await expect(settings).toHaveCount(0);
+		await launcher.click();
+		await expect.poll(() => settings.boundingBox()).toEqual(resized);
+		await page.reload();
+		await launcher.click();
+		await expect.poll(() => settings.boundingBox()).toEqual(resized);
+	});
+}
+
 test('窗口尺寸、最大化、最小化和分档恢复不丢失应用状态', async ({ page, host: _host }) => {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await page.setViewportSize({ width: 1440, height: 1000 });
