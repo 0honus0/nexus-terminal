@@ -64,21 +64,28 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory ../plugin/dist/native
 - 登录扩展由 `internal/platform/policy/plugins.go` 显式授权。清单需声明匹配的 `authMethods`，插件还需通过 `auth.status` 就绪检查。公开的登录步骤通过宿主认证模块调用，挑战与浏览器绑定。配置、注册和绑定仍须登录。
 - 重定向登录的起始响应在顶层返回 `challengeId`，由 32 字节随机值按无填充 base64url 编码。完成时浏览器插件在请求体提供同一字段。宿主用它选择本次挑战的浏览器 Cookie，移除该字段后向插件传递业务参数。协议数据、回跳解析和校验由登录插件负责。宿主只在完成阶段接受认证成功。
 
-| 宿主回调                           | 输入                            | 返回                     |
-| ---------------------------------- | ------------------------------- | ------------------------ |
-| `storage.get`                      | `{key}`                         | `{value}`，缺失值为 null |
-| `storage.commit`                   | `{key,value,secret:{id,value}}` | `{}`                     |
-| `secret.get`                       | `{id}`                          | `{value}`，缺失值为 null |
-| `storage.set`、`storage.delete`    | `{key,value}` 或 `{key}`        | `{}`                     |
-| `host.uuid`                        | `{}`                            | `{id}`                   |
-| `plugin.call`                      | `{pluginId,method,input}`       | `{status,body}`          |
-| `request.cancelled`                | `{}`                            | `{cancelled}`            |
-| `upload.read`                      | `{id}`                          | `{data,done}`            |
-| `state.publish`                    | `{name,state}`                  | `{}`                     |
-| `crypto.seal`、`crypto.open`       | `{value}`                       | `{value}`                |
-| `references.get`、`references.set` | `{}` 或 `{value}`               | `{value}` 或 `{}`        |
-| `references.list`                  | `{}`                            | `{values}`               |
-| `auth.account`                     | `{}`，仅通行密钥                | `{username}`             |
+## 宿主回调
+
+[Rust SDK](../sdk/rust/README.md#宿主能力) 和 [Go SDK](../sdk/go/README.md#宿主能力) 在当前调用内封装以下能力。Go 包函数以处理函数收到的 `store` 为首个参数。上传分块在传输时使用 Base64，两端 SDK 都返回解码后的字节。SDK 入口不授予额外权限。
+
+| 宿主回调            | 输入                            | 返回                     | Rust                       | Go                     |
+| ------------------- | ------------------------------- | ------------------------ | -------------------------- | ---------------------- |
+| `storage.get`       | `{key}`                         | `{value}`，缺失值为 null | `host.storage().get`       | `store.Get`            |
+| `storage.set`       | `{key,value}`                   | `{}`                     | `host.storage().set`       | `store.Set`            |
+| `storage.delete`    | `{key}`                         | `{}`                     | `host.storage().delete`    | `nexus.Delete`         |
+| `storage.commit`    | `{key,value,secret:{id,value}}` | `{}`                     | `host.storage().commit`    | `nexus.Commit`         |
+| `secret.get`        | `{id}`                          | `{value}`，缺失值为 null | `host.secret().get`        | `nexus.GetSecret`      |
+| `host.uuid`         | `{}`                            | `{id}`                   | `host.uuid`                | `nexus.UUID`           |
+| `plugin.call`       | `{pluginId,method,input}`       | `{status,body}`          | `host.rpc().call`          | `nexus.Call`           |
+| `request.cancelled` | `{}`                            | `{cancelled}`            | `host.request().cancelled` | `nexus.Cancelled`      |
+| `upload.read`       | `{id}`                          | `{data,done}`            | `host.upload().read`       | `nexus.ReadUpload`     |
+| `state.publish`     | `{name,state}`                  | `{}`                     | `host.state().publish`     | `nexus.Publish`        |
+| `crypto.seal`       | `{value}`                       | `{value}`                | `host.crypto().seal`       | `nexus.Seal`           |
+| `crypto.open`       | `{value}`                       | `{value}`                | `host.crypto().open`       | `nexus.Open`           |
+| `references.get`    | `{}`                            | `{value}`                | `host.references().get`    | `nexus.GetReferences`  |
+| `references.set`    | `{value}`                       | `{}`                     | `host.references().set`    | `nexus.SetReferences`  |
+| `references.list`   | `{}`                            | `{values}`               | `host.references().list`   | `nexus.ListReferences` |
+| `auth.account`      | `{}`，仅通行密钥                | `{username}`             | `host.auth().account`      | `nexus.Account`        |
 
 运行时按实例绑定命名空间。普通键和独立密文的 ID 均由 1 至 128 个 ASCII 字母、数字、点、下划线或连字符组成。单次存储请求含键和值的上限为 1 MiB。`storage.commit` 在同一事务内发布普通 JSON 值并更新一个密文。内部的 `secret.value` 接受字符串或表示删除的 null。普通键的写入和删除不影响同名密文。平台用 AES-GCM 将独立密文绑定到安装、插件 ID 和记录 ID，直接复制数据目录时必须一并保护 `backend.key`。
 

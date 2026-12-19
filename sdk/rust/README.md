@@ -20,10 +20,34 @@ fn handle(_host: &dyn Host, req: Request) -> Response {
 
 - 宏注册 `http.handle`，提供插件 ID、Cargo 版本和协议版本。插件 ID 和版本必须与包清单一致。
 - 请求含方法、插件内路径、单值查询参数与 JSON 正文。无正文时为 null。业务错误使用 `Problem(HTTP 状态码, 稳定错误标识)`。
-- 在请求回调内使用 `Host::get`、`Host::set` 和 `Host::uuid`。存储键限 1 到 128 个 ASCII 字母、数字、下划线、点或连字符，缺失键返回 null。`storage.set`、`storage.commit` 和 `references.set` 按整个请求编码后的 JSON 计算大小，超过 1 MiB 时 SDK 在调用宿主前返回 413。ABI 缓冲区上限为 4 MiB。
-- 长操作在当前回调内用 `host.cancelled()` 检查请求状态。请求已取消、查询失败或返回格式有误时，停止处理并释放尚未交付的资源。
+- 在请求回调内使用 `host.storage().get(key)`、`host.storage().set(key, &value)` 和 `host.uuid()`。存储键限 1 到 128 个 ASCII 字母、数字、下划线、点或连字符，缺失键返回 null。`storage.set`、`storage.commit` 和 `references.set` 按整个请求编码后的 JSON 计算大小，超过 1 MiB 时 SDK 在调用宿主前返回 413。ABI 缓冲区上限为 4 MiB。
+- 长操作在当前回调内用 `host.request().cancelled()` 检查请求状态。请求已取消、查询失败或返回格式有误时，停止处理并释放尚未交付的资源。
 - 每个库实例串行调用处理函数。调用结束前完成所有宿主回调。SDK 按分配方释放缓冲区，关闭时清除保存的宿主回调。库映射的回收由宿主生命周期管理。
 - Rust 默认展开模式下，处理函数 panic 会终止本次调用并阻止继续使用该实例。原生插件共享宿主地址空间，进程级故障仍可能导致宿主退出。
+
+## 宿主能力
+
+处理函数从 `&dyn Host` 借用能力。只有当前调用有效，权限、直接依赖和命名空间由宿主检查。SDK 负责封装回调名、请求和回执，业务参数和业务错误由插件解释。完整对照见[宿主回调表](../../docs/native-plugins.md#宿主回调)。
+
+```rust
+use nexus_plugin::{Host, Response};
+use serde_json::json;
+
+fn read(host: &dyn Host, provider: &str, id: &str) -> Response {
+    let (status, body) = host.rpc().call(provider, "read", json!({"id": id}))?;
+    if status == 200 {
+        host.state().publish("items", json!({"id": id}))?;
+    }
+    Ok((status, body))
+}
+```
+
+- `host.rpc().call` 返回 `Result<(u16, Value), Problem>`。依赖返回的 200 至 599 状态码和正文直接交给调用方，省略正文时为 null。无效状态码返回 `INVALID_RESPONSE`，回调失败通过 `Err` 返回。
+- `host.storage().commit(key, &value, SecretChange { id, value: Some(text) })` 原子更新普通记录和密文，`None` 删除密文。用 `host.secret().get(id)?` 取得 `Option<String>`。`host.storage().delete(key)` 只删除普通记录。
+- `host.references().get()?` 读取直接调用方的引用，`set(Value::Null)` 清理该关系，`list()?` 返回指向当前插件的值列表。存储、密文和引用的读取会区分显式 null 与缺少字段。
+- `host.crypto().seal(text)?` 和 `host.crypto().open(ciphertext)?` 用于当前安装的密文。`host.auth().account()?` 返回用户名，需要宿主授权。
+
+从旧版源码迁移时，将 `host.get/set` 移到 `host.storage()`，将 `host.cancelled()` 移到 `host.request()`。测试替身只需实现 `Host::invoke`，按[宿主回调表](../../docs/native-plugins.md#宿主回调)模拟回执。C ABI 仍为 v1。
 
 ## 多事件插件
 
@@ -50,10 +74,10 @@ fn dispatch(_host: &dyn Host, method: &str, input: Value) -> Result<Value, Probl
 }
 ```
 
-- `Request` 还提供宿主传入的 origin、登录会话标识 session、已筛选的小写 headers、Base64 编码的 data 和流式上传标识 upload。用 `host.invoke(c"upload.read", json!({"id":req.upload}))` 读取分块，直到 done 为 true。声明 `stream.handle` 的插件还会通过 upload 收到超过 1 MiB 的 JSON 正文，需在回调内读取并校验。
+- `Request` 还提供宿主传入的 origin、登录会话标识 session、已筛选的小写 headers、Base64 编码的 data 和流式上传标识 upload。用 `host.upload().read(&req.upload)?` 读取分块，先处理已解码的 `chunk.data`，再检查 `chunk.done`。SDK 会拒绝无进展的空块。声明 `stream.handle` 的插件还会通过 upload 收到超过 1 MiB 的 JSON 正文，需在回调内读取并校验。
 - HTTP 返回 stream 标识后，宿主通过 `stream.handle` 发送 read 和 close 事件。每次读取返回 Base64 编码的 data 和 done。处理完毕或关闭后释放该流。
 - `ws.handle` 接收 open、message、poll 和 close 事件，按 id 跟踪连接。返回 frames 数组或 close 状态码。poll 无输出时立即返回空对象。
-- `rpc.handle` 接收 method 和 input，返回 status 与 body。调用已声明依赖的公开方法使用 `host.invoke(c"plugin.call", json!({"pluginId":id,"method":name,"input":args}))`，需检查返回的业务状态。
+- `rpc.handle` 接收 method 和 input，返回 status 与 body。调用已声明依赖的公开方法使用 `host.rpc().call(id, name, args)?`，需检查返回的业务状态。
 - `plugin.tick` 用于分步推进任务与清理过期状态。`plugin.stop` 用于清理插件持有的资源，跨插件调用仅允许关闭操作。绝不能在回调返回后保存或继续使用宿主句柄。
 
 ## 允许复用已关闭的动态库

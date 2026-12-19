@@ -188,22 +188,3 @@ func (b *backend) dispatch(method string, input []byte) []byte {
 	}
 	return raw
 }
-
-// Host performs a scoped callback. A test Storage may implement the same
-// method to supply deterministic dependencies without loading a shared object.
-func Host(s Storage, method string, input, output any) error {
-	api, ok := s.(interface{ Host(string, any, any) error })
-	if !ok {
-		return errStorage
-	}
-	return api.Host(method, input, output)
-}
-
-func Call(s Storage, pluginID, method string, input any) Response {
-	var result Response
-	err := Host(s, "plugin.call", map[string]any{"pluginId": pluginID, "method": method, "input": input}, &result)
-	if err != nil || result.Status < 200 || result.Status > 599 {
-		return Problem(503, "PLUGIN_DEPENDENCY_NOT_RUNNING")
-	}
-	return result
-}

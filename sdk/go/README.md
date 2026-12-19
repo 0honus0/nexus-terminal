@@ -10,11 +10,32 @@
 
 共享库含独立 Go 运行时，与宿主共享进程权限。只安装可信来源的代码。停用后宿主撤销调用能力，已映射的共享库需在进程重启后才能彻底释放。
 
+## 宿主能力
+
+用处理函数收到的 `store nexus.Storage` 作为首个参数。所有能力只在当前调用期间有效，宿主仍会检查授权和直接依赖。完整对照见[宿主回调表](../../docs/native-plugins.md#宿主回调)。
+
+```go
+func read(store nexus.Storage, provider, id string) nexus.Response {
+    reply := nexus.Call(store, provider, "read", map[string]string{"id": id})
+    if reply.Status == 200 {
+        if err := nexus.Publish(store, "items", map[string]string{"id": id}); err != nil {
+            return nexus.Problem(500, "HTTP_INTERNAL_ERROR")
+        }
+    }
+    return reply
+}
+```
+
+- `nexus.Commit(store, key, value, nexus.SecretChange{ID: id, Value: &text})` 原子更新普通记录和密文。传入 nil 指针删除密文。`nexus.GetSecret(store, id)` 返回 `(*string, error)`，缺失为 `nil, nil`。`nexus.Delete(store, key)` 只删除普通记录。
+- `nexus.GetReferences(store)`、`nexus.SetReferences(store, value)` 读写直接调用方的引用，传入 nil 清理。`nexus.ListReferences(store)` 返回指向当前插件的值列表。
+- `nexus.UUID(store)` 生成标识。`nexus.Cancelled(store)` 在请求取消、查询失败或回执异常时返回 true。
+- `nexus.Seal(store, text)`、`nexus.Open(store, ciphertext)` 操作当前安装的密文。`nexus.Account(store)` 读取用户名，需要宿主授权。
+
 ## 其他入口
 
-仅提供内部服务时用 `RegisterHTTP(manifest, nil)` 声明身份，并用 `RegisterRPC` 接收依赖调用。调用方在插件清单中声明直接依赖，通过 `nexus.Call(store, pluginID, method, input)` 获取响应。依赖未运行或访问被拒绝时返回 503。宿主能力经 `nexus.Host(store, method, input, output)` 调用，具体参数见[插件接口](../../docs/native-plugins.md)。
+仅提供内部服务时用 `RegisterHTTP(manifest, nil)` 声明身份，并用 `RegisterRPC` 接收依赖调用。调用方在插件清单中声明直接依赖，通过 `nexus.Call(store, pluginID, method, input)` 获取响应。依赖未运行或访问被拒绝时返回 503。底层回调入口为 `nexus.Host(store, method, input, output)`，测试替身可以实现同签名的 `Host(method string, input, output any) error` 方法。
 
 - 已获授权的重定向登录插件在开始步骤中用 `Response.ChallengeID` 返回独立的 32 字节随机值，按无填充 base64url 编码。浏览器完成时提交同一个 `challengeId`。宿主用它选择挑战并在转发前移除此字段。插件自行校验协议参数，仅在完成步骤通过后设置 `Response.Authenticated`。
 - `RegisterWS` 处理 open、message、poll、close，通过 `SocketResponse` 返回有序帧和可选关闭码。空轮询且不关闭时可用 `PollAfterMS` 建议下次轮询间隔。宿主将正数限制在 4 至 1000 毫秒，零值沿用默认退避。
-- `RegisterStream` 以 `Response.Stream` 标识已打开的数据流，按 read、close 事件读取或释放。请求的二进制正文使用 `Request.Data` 或 `Request.Upload`，后者通过 `upload.read` 逐块读取。注册流处理后，超过 1 MiB 的 JSON 也走 `Request.Upload`，由插件读取并校验。
+- `RegisterStream` 以 `Response.Stream` 标识已打开的数据流，按 read、close 事件读取或释放。请求的二进制正文使用 `Request.Data` 或 `Request.Upload`，后者通过 `data, done, err := nexus.ReadUpload(store, req.Upload)` 逐块读取。成功时先处理已解码的 data，再检查 done。注册流处理后，超过 1 MiB 的 JSON 也走 `Request.Upload`，由插件读取并校验。
 - `RegisterTick` 注册定时处理。停用时 `OnStop` 可以关闭依赖持有的资源，随后 `OnShutdown` 释放本地资源。后台协程不能保留已结束请求的存储或回调。

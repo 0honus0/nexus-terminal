@@ -4,7 +4,7 @@
 pub mod ffi;
 
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 #[derive(Default, Deserialize)]
@@ -33,49 +33,13 @@ pub struct Problem(pub u16, pub &'static str);
 
 pub const INVALID: Problem = Problem(400, "HTTP_INVALID_REQUEST");
 pub const NOT_FOUND: Problem = Problem(404, "HTTP_NOT_FOUND");
+pub const INVALID_RESPONSE: Problem = Problem(502, "PLUGIN_RESPONSE_INVALID");
 pub const INTERNAL: Problem = Problem(500, "HTTP_INTERNAL_ERROR");
 
 pub type Response = Result<(u16, Value), Problem>;
 
-/// Callbacks are scoped to the calling plugin. A missing key returns JSON null.
-pub trait Host {
-    fn invoke(&self, method: &std::ffi::CStr, input: Value) -> Result<Value, Problem>;
-    fn get(&self, key: &str) -> Result<Value, Problem>;
-    fn set(&self, key: &str, value: &Value) -> Result<(), Problem>;
-    fn uuid(&self) -> Result<String, Problem>;
-
-    /// Continue work only if the host confirms this request is still active.
-    fn cancelled(&self) -> bool {
-        !self
-            .invoke(c"request.cancelled", json!({}))
-            .is_ok_and(|reply| reply["cancelled"] == false)
-    }
-}
-
-impl Host for ffi::Callbacks {
-    fn invoke(&self, method: &std::ffi::CStr, input: Value) -> Result<Value, Problem> {
-        self.call(method, input)
-    }
-
-    fn get(&self, key: &str) -> Result<Value, Problem> {
-        self.call(c"storage.get", json!({"key":key}))?
-            .get_mut("value")
-            .map(Value::take)
-            .ok_or(INTERNAL)
-    }
-
-    fn set(&self, key: &str, value: &Value) -> Result<(), Problem> {
-        self.call(c"storage.set", json!({"key":key,"value":value}))?;
-        Ok(())
-    }
-
-    fn uuid(&self) -> Result<String, Problem> {
-        self.call(c"host.uuid", json!({}))?["id"]
-            .as_str()
-            .map(str::to_owned)
-            .ok_or(INTERNAL)
-    }
-}
+pub mod host;
+pub use host::{Host, SecretChange, UploadChunk};
 
 /// Export one HTTP backend from a cdylib, using its Cargo package version.
 #[macro_export]

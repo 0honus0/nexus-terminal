@@ -93,22 +93,6 @@ func (s *storage) invoke(method string, raw []byte, readReply bool) ([]byte, err
 	return C.GoBytes(result.ptr, C.int(result.len)), nil
 }
 
-func (s *storage) Get(key string) (any, error) {
-	var response map[string]any
-	if err := s.Host("storage.get", map[string]string{"key": key}, &response); err != nil {
-		return nil, err
-	}
-	value, ok := response["value"]
-	if !ok {
-		return nil, errStorage
-	}
-	return value, nil
-}
-
-func (s *storage) Set(key string, value any) error {
-	return s.Host("storage.set", map[string]any{"key": key, "value": value}, nil)
-}
-
 //export nexusGoShutdown
 func nexusGoShutdown() {
 	instance.mu.Lock()
