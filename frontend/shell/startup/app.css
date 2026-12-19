@@ -54,14 +54,6 @@
 	--ui-backup-tile-art: light-dark(#a98466, #cfa584);
 	--ui-backup-tile-edge: light-dark(rgba(176, 144, 114, 0.36), rgba(206, 168, 138, 0.25));
 
-	--ui-connections-tile-background: linear-gradient(
-		150deg,
-		light-dark(#eff7ff, #1d304e),
-		light-dark(#d9e9fc, #2b446b)
-	);
-	--ui-connections-tile-text: light-dark(#1d365c, #ebf4ff);
-	--ui-connections-tile-muted: light-dark(#46628a, #b3cae8);
-
 	/* 预设 1：晨雾丝绸 — 柔光丝带层叠褶皱 + 温润极光底色，给桌面自然景深与呼吸感 */
 	--ui-wallpaper-silk-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 900' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='s1' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%239b80e8' stop-opacity='0.24'/%3E%3Cstop offset='52%25' stop-color='%237cc3eb' stop-opacity='0.18'/%3E%3Cstop offset='100%25' stop-color='%23eaa6ca' stop-opacity='0.22'/%3E%3C/linearGradient%3E%3ClinearGradient id='s2' x1='1' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%236fbde8' stop-opacity='0.22'/%3E%3Cstop offset='55%25' stop-color='%23b596ee' stop-opacity='0.19'/%3E%3Cstop offset='100%25' stop-color='%2388d9c8' stop-opacity='0.18'/%3E%3C/linearGradient%3E%3ClinearGradient id='s3' x1='0' y1='1' x2='1' y2='0'%3E%3Cstop offset='0%25' stop-color='%23e8a4c6' stop-opacity='0.22'/%3E%3Cstop offset='60%25' stop-color='%239c82e6' stop-opacity='0.16'/%3E%3Cstop offset='100%25' stop-color='%23ffffff' stop-opacity='0.06'/%3E%3C/linearGradient%3E%3ClinearGradient id='edge' x1='0' y1='0' x2='1' y2='0'%3E%3Cstop offset='0%25' stop-color='%23ffffff' stop-opacity='0.04'/%3E%3Cstop offset='38%25' stop-color='%23ffffff' stop-opacity='0.52'/%3E%3Cstop offset='72%25' stop-color='%23ffffff' stop-opacity='0.34'/%3E%3Cstop offset='100%25' stop-color='%23ffffff' stop-opacity='0.06'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M-40 430 C 260 270, 520 560, 920 350 C 1160 225, 1320 265, 1480 210 L 1480 920 L -40 920 Z' fill='url(%23s1)'/%3E%3Cpath d='M-40 430 C 260 270, 520 560, 920 350 C 1160 225, 1320 265, 1480 210' fill='none' stroke='url(%23edge)' stroke-width='1.8'/%3E%3Cpath d='M-40 600 C 310 430, 620 695, 1020 490 C 1230 385, 1365 445, 1480 410 L 1480 920 L -40 920 Z' fill='url(%23s2)'/%3E%3Cpath d='M-40 600 C 310 430, 620 695, 1020 490 C 1230 385, 1365 445, 1480 410' fill='none' stroke='url(%23edge)' stroke-width='1.5'/%3E%3Cpath d='M-40 755 C 340 620, 740 830, 1140 675 C 1295 615, 1390 650, 1480 625 L 1480 920 L -40 920 Z' fill='url(%23s3)'/%3E%3Cpath d='M-40 755 C 340 620, 740 830, 1140 675 C 1295 615, 1390 650, 1480 625' fill='none' stroke='url(%23edge)' stroke-width='1.2'/%3E%3C/svg%3E");
 	--ui-wallpaper-silk:
@@ -196,12 +188,6 @@
 		light-dark(rgba(235, 218, 200, 0.44), rgba(56, 42, 32, 0.46))
 	);
 	--ui-backup-tile-edge: light-dark(rgba(255, 255, 255, 0.88), rgba(230, 190, 158, 0.26));
-
-	--ui-connections-tile-background: linear-gradient(
-		150deg,
-		light-dark(rgba(236, 248, 255, 0.58), rgba(34, 68, 122, 0.52)),
-		light-dark(rgba(202, 228, 255, 0.42), rgba(26, 52, 96, 0.46))
-	);
 }
 
 /* ============================================================================
@@ -275,14 +261,6 @@
 	--ui-backup-tile-muted: light-dark(#6c5f54, #b8aba0);
 	--ui-backup-tile-art: light-dark(#a27e60, #caa383);
 	--ui-backup-tile-edge: light-dark(rgba(202, 182, 162, 0.48), rgba(196, 164, 138, 0.25));
-
-	--ui-connections-tile-background: linear-gradient(
-		155deg,
-		light-dark(#ffffff, #1d2330),
-		light-dark(#f2f7fe, #1f2b3e)
-	);
-	--ui-connections-tile-text: light-dark(#1f2b42, #edf3fc);
-	--ui-connections-tile-muted: light-dark(#556682, #9eb2cf);
 }
 
 /* ============================================================================
@@ -372,14 +350,6 @@
 	--ui-backup-tile-muted: light-dark(#715f50, #c5b3a3);
 	--ui-backup-tile-art: light-dark(#9e8065, #c8a485);
 	--ui-backup-tile-edge: light-dark(rgba(182, 156, 132, 0.38), rgba(204, 168, 138, 0.25));
-
-	--ui-connections-tile-background: linear-gradient(
-		150deg,
-		light-dark(#f2f3f5, #222c38),
-		light-dark(#e4e8ee, #2c394a)
-	);
-	--ui-connections-tile-text: light-dark(#273444, #ecf2f9);
-	--ui-connections-tile-muted: light-dark(#5c6b7c, #b2c3d8);
 }
 
 :root[data-ui-wallpaper='silk'] {

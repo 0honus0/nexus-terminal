@@ -28,7 +28,10 @@
 	const pageStyle = computed(() => {
 		const background = blocked ? undefined : item.application.plugin?.pageBackground;
 		if (!background || background === 'inherit') return;
-		return { '--ui-page-background': background === 'solid' ? 'var(--ui-surface)' : background.custom };
+		return {
+			'--ui-page-background': background === 'solid' ? 'var(--ui-surface)' : background.custom,
+			'--ui-page-backdrop': 'none',
+		};
 	});
 	const scrollMode = computed(() =>
 		blocked ? 'window' : (item.application.scrollMode ?? (item.application.plugin ? 'content' : 'window')),
@@ -333,6 +336,7 @@
 				<UiScrollArea
 					ref="body"
 					class="application-window__body"
+					data-ui-page-background="window"
 					:style="pageStyle"
 					content-class="application-window__content"
 					:data-scroll-mode="scrollMode"
@@ -566,7 +570,6 @@
 	}
 	.application-window__body {
 		flex: 1;
-		background: var(--ui-page-background, var(--ui-surface));
 	}
 	/* 应用页面使用单列网格流：既避免容器查询配合自动外边距时被当作 flex 项收窄，也让应用背景稳定铺满整窗高度。 */
 	.application-window__body[data-scroll-mode='window'] :deep(.application-window__content) {

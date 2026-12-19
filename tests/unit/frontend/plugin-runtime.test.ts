@@ -1,3 +1,5 @@
+import type { PluginInstallation } from '../../../frontend/plugin/runtime/plugin-status-api.js';
+import { PluginStatus } from '../../../frontend/plugin/runtime/plugin-state-types.js';
 import { WindowLauncher } from '../../../frontend/shell/window/window-plugin-api.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -14,6 +16,7 @@ import {
 	PluginRuntime,
 	type BrowserPluginTarget,
 	type PluginModuleApi,
+	type PluginSelfApi,
 } from '../../../frontend/plugin/runtime/plugin-browser-api.js';
 
 declare module 'nexus-terminal/browser' {
@@ -42,6 +45,7 @@ function setup(
 
 		onResume: () => () => {},
 	},
+	inventory?: ConstructorParameters<typeof PluginRuntime>[0]['inventory'],
 ) {
 	const events: LogInput[] = [];
 	const log = {
@@ -59,6 +63,7 @@ function setup(
 	};
 	const windows = new WindowLauncher();
 	const runtime = new PluginRuntime({
+		inventory,
 		services: {
 			lifecycle,
 			log,
@@ -1292,4 +1297,145 @@ test('切换客户端时单个状态主题登记失败不妨碍后续会话恢�
 	};
 	await nextTick();
 	assert.equal(values.at(-1), 8);
+});
+
+test('插件自身与宿主共用状态枚举，激活失败和无入口扩展的状态变化均可观察', async (t) => {
+	const { runtime } = setup();
+	t.after(() => runtime.close());
+	const id = '@test/status';
+
+	const status = () => runtime.statuses.get(id)?.status;
+
+	const states: (PluginStatus | undefined)[] = [];
+	const stop = watch(status, (value) => states.push(value), { flush: 'sync' });
+	t.after(stop);
+	let duringActivation: PluginStatus | undefined;
+	await runtime.sync([
+		fixture(id, {
+			activate(ctx) {
+				ctx.self.readiness.set({ state: 'ready' });
+				duringActivation = ctx.self.status;
+				throw new Error('failed during activation');
+			},
+		}),
+	]);
+	assert.equal(duringActivation, PluginStatus.Starting);
+	assert.equal(status(), PluginStatus.Failed);
+	assert.equal(runtime.statuses.get(id)?.failure, 'PLUGIN_START_FAILED');
+	assert.deepEqual(states, [PluginStatus.Starting, PluginStatus.Failed]);
+	const ready = Promise.withResolvers<void>();
+	let self!: PluginSelfApi;
+	const retry = runtime.sync([
+		fixture(id, {
+			async activate(ctx) {
+				self = ctx.self;
+				self.readiness.set({ state: 'pending', reason: { code: 'PLUGIN_CONFIGURATION_REQUIRED' } });
+				await ready.promise;
+			},
+		}),
+	]);
+	assert.equal(status(), PluginStatus.Starting);
+	ready.resolve();
+	await retry;
+	assert.equal(runtime.contributions.value.length, 0);
+	assert.equal(status(), PluginStatus.Configuration);
+	assert.equal(self.status, status());
+	self.readiness.set({ state: 'ready' });
+	assert.equal(status(), PluginStatus.Available);
+	assert.equal(self.status, status());
+	await runtime.sync([]);
+	assert.equal(runtime.statuses.has(id), false);
+	assert.throws(() => self.status, { code: 'PLUGIN_CONTEXT_EXPIRED' });
+	assert.deepEqual(states, [
+		PluginStatus.Starting,
+		PluginStatus.Failed,
+		PluginStatus.Starting,
+		PluginStatus.Configuration,
+		PluginStatus.Available,
+		undefined,
+	]);
+});
+
+test('浏览器激活后独立等待就绪，纯后端目标自动就绪，后端切换不重启实例', async (t) => {
+	const { runtime } = setup();
+	t.after(() => runtime.close());
+	const id = '@test/entry';
+	const target = fixture(id, {
+		activate(ctx) {
+			ctx.contribute({ applications: [{ id: 'view', label: 'View', component }] });
+		},
+	});
+	await runtime.sync([target]);
+	assert.equal(runtime.statuses.get(id)?.status, PluginStatus.Starting);
+	assert.equal(runtime.statuses.get(id)?.activated, true);
+	const backendOnly = { ...target, load: undefined };
+	await runtime.sync([backendOnly]);
+	assert.equal(runtime.statuses.get(id)?.status, PluginStatus.Available);
+	assert.equal(runtime.contributions.value.length, 0);
+	await runtime.sync([{ ...backendOnly, backend: { runtime: 'starting', readiness: { state: 'pending' } } }]);
+	assert.equal(runtime.statuses.get(id)?.status, PluginStatus.Starting);
+	await runtime.sync([{ ...backendOnly, backend: { runtime: 'running', readiness: { state: 'ready' } } }]);
+	assert.equal(runtime.statuses.get(id)?.status, PluginStatus.Available);
+	await runtime.close();
+	assert.equal(runtime.statuses.size, 0);
+});
+
+test('安装清单、后端快照和浏览器实例交错到达时，宿主和插件读取同一份状态', async (t) => {
+	const id = '@test/application';
+	const version = '1.0.0';
+	const installed = {
+		version,
+		enabled: true,
+		kind: 'application',
+		hasBackend: true,
+		runtime: null,
+		issue: null,
+	} as const;
+	const inventory = shallowRef(new Map<string, PluginInstallation>([[id, installed]]));
+	const blocks = shallowRef(new Map<string, unknown>());
+	const { runtime } = setup(undefined, () => ({ installed: inventory.value, blocks: blocks.value }));
+	t.after(() => runtime.close());
+	let self!: PluginSelfApi;
+	const live = { pluginId: id, version, runtime: 'running', readiness: { state: 'ready' }, issues: [] } as const;
+	const target = {
+		...fixture(id, {
+			activate(ctx) {
+				self = ctx.self;
+				ctx.contribute({ applications: [{ id: 'main', label: 'Main', component }] });
+				self.readiness.set({ state: 'ready' });
+			},
+		}),
+		backend: live,
+	};
+	await runtime.sync([target], new Map([[id, live]]));
+
+	const current = () => runtime.statuses.get(id)!;
+
+	const check = (expected: PluginStatus) => {
+		assert.equal(current().status, expected);
+		assert.equal(self.status, expected);
+	};
+
+	check(PluginStatus.Available);
+	assert.equal(current().entryKey, id + ':applications:main');
+	blocks.value = new Map([[id, true]]);
+	check(PluginStatus.Blocked);
+	assert.equal(current().entryKey, undefined);
+	blocks.value = new Map();
+	check(PluginStatus.Available);
+	const failed = { ...live, runtime: 'failed', issues: [{ code: 'PLUGIN_START_FAILED', pluginId: id }] } as const;
+	await runtime.sync([{ ...target, backend: failed }], new Map([[id, failed]]));
+	check(PluginStatus.Failed);
+	assert.equal(current().entryKey, undefined);
+	inventory.value = new Map([[id, { ...installed, version: '2.0.0' }]]);
+	assert.equal(current().status, PluginStatus.Unavailable);
+	// 旧实例不能读取新版的状态。
+	assert.equal(self.status, PluginStatus.Starting);
+	assert.equal(current().activated, false);
+	const next = { ...live, version: '2.0.0' };
+	await runtime.sync([{ ...target, version: next.version, backend: next }], new Map([[id, next]]));
+	check(PluginStatus.Available);
+	assert.equal(current().version, next.version);
+	await runtime.close();
+	assert.equal(runtime.statuses.size, 0);
 });

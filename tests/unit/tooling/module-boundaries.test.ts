@@ -29,6 +29,7 @@ function moduleName(path: string): string {
 test('前端根目录按模块分组，禁止恢复 browser 和 node 分层', async () => {
 	assert.ok(!(await readdir(join(frontend, '..'))).includes('src'), '宿主源码应在 frontend 下按模块组织');
 	for (const { path, directory } of entries) {
+		if (path === 'AGENTS.md' && !directory) continue;
 		assert.ok(groups.has(path.split('/')[0]), path);
 		if (!directory) {
 			const owner = moduleName(path);

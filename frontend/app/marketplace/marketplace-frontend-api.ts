@@ -1,5 +1,4 @@
 import pTimeout from 'p-timeout';
-import { shallowRef } from 'vue';
 import { CodedError } from '../../platform/errors/error-api.js';
 import type { LogApi } from '../../platform/log/log-api.js';
 import type { BrowserPluginTarget, PluginBackendState } from '../../plugin/runtime/plugin-browser-api.js';
@@ -22,7 +21,10 @@ import {
 
 interface FrontendSourceOptions {
 	readonly log: Pick<LogApi, 'report'>;
-	readonly sync: (targets: readonly BrowserPluginTarget[]) => Promise<void>;
+	readonly sync: (
+		targets: readonly BrowserPluginTarget[],
+		live: ReadonlyMap<string, PluginRuntimeInfo> | undefined,
+	) => Promise<void>;
 	readonly loadEntry: (href: string, signal: AbortSignal) => Promise<unknown>;
 }
 
@@ -34,13 +36,13 @@ interface EntryLoader {
 
 const pending: PluginBackendState = Object.freeze({ runtime: 'starting', readiness: { state: 'pending' } as const });
 
-/** 安装清单决定代码入口，运行快照只决定有后端插件的服务准入。 */
+/** 安装清单决定代码入口，运行快照与对应目标一起交给运行时。 */
 export class MarketplaceFrontendSource {
 	readonly #sync: FrontendSourceOptions['sync'];
 	readonly #log: FrontendSourceOptions['log'];
 	readonly #loadEntry: FrontendSourceOptions['loadEntry'];
 	#installed: readonly MarketplaceFrontend[] = [];
-	readonly #runtime = shallowRef<ReadonlyMap<string, PluginRuntimeInfo>>();
+	#runtime?: ReadonlyMap<string, PluginRuntimeInfo>;
 	#preloginRuntime = new Map<string, PluginBackendState & Pick<PluginRuntimeInfo, 'version'>>();
 	#loaders = new Map<string, EntryLoader>();
 
@@ -48,10 +50,6 @@ export class MarketplaceFrontendSource {
 		this.#sync = sync;
 		this.#log = log;
 		this.#loadEntry = loadEntry;
-	}
-
-	get runtime(): ReadonlyMap<string, PluginRuntimeInfo> | undefined {
-		return this.#runtime.value;
 	}
 
 	connect(state: Pick<StateClient, 'subscribe'>, onInitialSync: () => void): void {
@@ -86,14 +84,14 @@ export class MarketplaceFrontendSource {
 		});
 		state.subscribe(PluginRuntimeStateTopic, PluginRuntimeListSchema, {
 			updated: (value) => {
-				this.#runtime.value = new Map(value.map((entry) => [entry.pluginId, entry]));
+				this.#runtime = new Map(value.map((entry) => [entry.pluginId, entry]));
 				void sync();
 			},
 
 			unconfirmed: (reason) => {
 				// 断线或补丁重同步期间沿用最后确认的同版本运行状态。
 				if (reason !== 'unavailable') return;
-				this.#runtime.value = undefined;
+				this.#runtime = undefined;
 				void sync();
 			},
 		});
@@ -118,7 +116,7 @@ export class MarketplaceFrontendSource {
 	/** 撤销会话后移除所有已交付的入口。短暂断网仍保留页面和组件实例。 */
 	reset(): Promise<void> {
 		this.#installed = [];
-		this.#runtime.value = undefined;
+		this.#runtime = undefined;
 		this.#preloginRuntime.clear();
 		return this.#reconcile();
 	}
@@ -127,7 +125,7 @@ export class MarketplaceFrontendSource {
 		const loaders = new Map<string, EntryLoader>();
 		const targets: BrowserPluginTarget[] = [];
 		for (const { pluginId, version, dependsOn, optionalServices, entryURL, hasBackend } of this.#installed) {
-			const backend = (this.#runtime.value ?? this.#preloginRuntime).get(pluginId);
+			const backend = (this.#runtime ?? this.#preloginRuntime).get(pluginId);
 			if (entryURL) {
 				const url = URL.parse(entryURL, location.origin);
 				const prefix = `${marketplaceFrontendBase}/${encodeURIComponent(pluginId)}/`;
@@ -182,7 +180,7 @@ export class MarketplaceFrontendSource {
 			});
 		}
 		this.#loaders = loaders;
-		return this.#sync(targets).catch(() =>
+		return this.#sync(targets, this.#runtime).catch(() =>
 			this.#log.report({
 				source: 'marketplace',
 				level: 'error',

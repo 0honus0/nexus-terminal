@@ -1,6 +1,6 @@
 import { alg } from '@dagrejs/graphlib';
 import pTimeout from 'p-timeout';
-import { shallowRef } from 'vue';
+import { computed, shallowReactive, shallowReadonly, shallowRef, triggerRef, type ShallowRef } from 'vue';
 import { PluginBrowserLog, type PluginLogSink } from './plugin-log-api.js';
 import { PluginHttpClient } from './plugin-http-client-api.js';
 import type { LogApi } from '../../platform/log/log-api.js';
@@ -18,7 +18,15 @@ import {
 	type PluginIdentity,
 } from './plugin-dependencies.js';
 import { PluginScope } from './plugin-api.js';
-import { PluginReadinessSchema } from './plugin-state-types.js';
+import { PluginReadinessSchema, PluginStatus, type PluginRuntimeInfo } from './plugin-state-types.js';
+import {
+	pluginStatusForVersion,
+	resolvePluginStatus,
+	type BrowserPluginFailure,
+	type PluginInstallation,
+	type PluginStatuses,
+	type PluginStatusInfo,
+} from './plugin-status-api.js';
 import {
 	PluginContributionRegistry,
 	PluginContributionBatch,
@@ -35,6 +43,10 @@ export interface BrowserPluginTarget extends PluginIdentity {
 }
 
 interface PluginRuntimeOptions {
+	readonly inventory?: () => {
+		readonly installed?: ReadonlyMap<string, PluginInstallation>;
+		readonly blocks?: ReadonlyMap<string, unknown>;
+	};
 	readonly services: {
 		readonly lifecycle: PluginAppApi['lifecycle'];
 		readonly log: Pick<LogApi, 'report'> & PluginLogSink;
@@ -46,7 +58,7 @@ interface PluginRuntimeOptions {
 interface Instance {
 	readonly scope: BrowserPluginScope;
 	readonly views: PluginScope;
-	readonly owner: PluginDependencyOwner;
+	readonly owner: ShallowRef<PluginDependencyOwner>;
 	readonly context: PluginContextApi;
 	module?: PluginModuleApi;
 	stopping?: Promise<void>;
@@ -56,7 +68,7 @@ interface PluginRecord {
 	readonly target: BrowserPluginTarget;
 	activation?: Promise<void>;
 	instance?: Instance;
-	failure?: 'PLUGIN_DEPENDENCY_CYCLE' | 'PLUGIN_START_FAILED' | 'PLUGIN_STOP_FAILED';
+	failure?: BrowserPluginFailure;
 }
 
 interface TargetPlan {
@@ -104,17 +116,63 @@ function planTargets(byId: ReadonlyMap<string, BrowserPluginTarget>): TargetPlan
 /** 管理当前浏览器的插件实例、依赖服务和组件贡献。 */
 export class PluginRuntime {
 	readonly #services: PluginRuntimeOptions['services'];
-	readonly #records = new Map<string, PluginRecord>();
+	readonly #records = shallowReactive(new Map<string, PluginRecord>());
 	readonly #contributions = new PluginContributionRegistry();
 	readonly #dependencies: PluginDependencies;
 	#plan: TargetPlan = emptyTargets;
-	readonly #published = shallowRef<TargetPlan['byId']>(emptyTargets.byId);
+	readonly #inventory: PluginRuntimeOptions['inventory'];
+	readonly #published = shallowRef<{ targets: TargetPlan['byId']; live?: ReadonlyMap<string, PluginRuntimeInfo> }>({
+		targets: emptyTargets.byId,
+	});
+	readonly #statuses = computed<PluginStatuses>(() => {
+		const { targets, live } = this.#published.value;
+		if (this.#closing) return shallowReadonly(new Map<string, PluginStatusInfo>());
+		const inventory = this.#inventory?.();
+		const installed = inventory?.installed;
+		const applications = new Map<string, { id: string; key: string }[]>();
+		for (const entry of this.#contributions.entries.value) {
+			if (entry.kind !== 'applications') continue;
+			const id = entry.context.self.id;
+			const entries = applications.get(id);
+			if (entries) entries.push(entry);
+			else applications.set(id, [entry]);
+		}
+
+		// 清单与实例可能先后到达。尚未撤销的实例也要保留，以免误删桌面布局。
+		const statuses = new Map<string, PluginStatusInfo>();
+		for (const id of new Set([...targets.keys(), ...(installed?.keys() ?? [])])) {
+			const target = targets.get(id);
+			const installation = installed?.get(id);
+			if (!installation && !target?.enabled) continue;
+			const record = this.#records.get(id);
+			const current = record && target?.enabled && sameEntry(record.target, target) ? record : undefined;
+			const owner = current?.instance?.owner.value;
+			const info = resolvePluginStatus({
+				version: target?.version ?? installation!.version,
+				installation,
+				blocked: inventory?.blocks?.has(id),
+				live: live?.get(id),
+				backend: target?.backend,
+				failure: current?.failure,
+				activated: owner?.state === 'running' && !owner.scope.signal.aborted ? owner.readiness : undefined,
+				applications: applications.get(id),
+			});
+			statuses.set(id, Object.freeze(info));
+		}
+		return shallowReadonly(statuses);
+	});
+
 	#queue: Promise<unknown> = Promise.resolve();
 	#closing: Promise<void> | undefined;
 
-	constructor({ services }: PluginRuntimeOptions) {
+	constructor({ services, inventory }: PluginRuntimeOptions) {
+		this.#inventory = inventory;
 		this.#services = { ...services };
 		this.#dependencies = new PluginDependencies((id, code) => this.#report(code, id));
+	}
+
+	get statuses(): PluginStatuses {
+		return this.#statuses.value;
 	}
 
 	get contributions(): PluginContributionList {
@@ -122,7 +180,7 @@ export class PluginRuntime {
 	}
 
 	/** 清单变化立即取消过期实例，独立入口可在旧分支清理期间初始化。 */
-	async sync(targets: readonly BrowserPluginTarget[]): Promise<void> {
+	async sync(targets: readonly BrowserPluginTarget[], live?: ReadonlyMap<string, PluginRuntimeInfo>): Promise<void> {
 		this.#assertOpen();
 		const next = new Map<string, BrowserPluginTarget>();
 		for (const target of targets) {
@@ -149,7 +207,7 @@ export class PluginRuntime {
 		});
 		if (this.#closing || this.#plan !== plan) return;
 		// 同步侦听器看到新后端状态时，旧服务句柄必须已被撤销。
-		this.#published.value = next;
+		this.#published.value = { targets: next, live };
 
 		const independent = this.#startAvailable(plan);
 		const remaining = await this.#enqueue(() => this.#reconcile(plan));
@@ -233,13 +291,15 @@ export class PluginRuntime {
 
 	#start(target: BrowserPluginTarget): PluginRecord {
 		const { id } = target;
-		const record: PluginRecord = { target };
+		const record = shallowReactive<PluginRecord>({ target });
 		this.#records.set(id, record);
 		const scope = new BrowserPluginScope(() => this.#report('PLUGIN_CLEANUP_FAILED', id));
 		const views = new PluginScope(() => this.#report('PLUGIN_VIEW_CLEANUP_FAILED', id));
 		const batch = new PluginContributionBatch();
 
-		const backend = () => this.#published.value.get(id)?.backend ?? null;
+		const backend = () => this.#published.value.targets.get(id)?.backend ?? null;
+
+		const statuses = this.#statuses;
 
 		try {
 			const { lifecycle, log, state, windows } = this.#services;
@@ -286,13 +346,21 @@ export class PluginRuntime {
 				const state = this.#plan.byId.get(id)?.backend ?? null;
 				return state === null || (state.runtime === 'running' && state.readiness.state === 'ready');
 			});
-			const readiness = shallowRef(owner.readiness);
+			// 以依赖管理器持有的实例为准，撤销旧服务后再通知同步观察者。
+			const publishedOwner = shallowRef(owner);
 			const dependencies = this.#dependencies;
 			const context: PluginContextApi = {
 				app,
 				signal: scope.signal,
 				self: {
 					id,
+
+					get status() {
+						scope.signal.throwIfAborted();
+						return (
+							pluginStatusForVersion(statuses.value, id, target.version)?.status ?? PluginStatus.Starting
+						);
+					},
 
 					get backend() {
 						scope.signal.throwIfAborted();
@@ -302,12 +370,12 @@ export class PluginRuntime {
 					readiness: {
 						get value() {
 							scope.signal.throwIfAborted();
-							return readiness.value;
+							return publishedOwner.value.readiness;
 						},
 
 						set(update) {
 							dependencies.setReadiness(owner, update);
-							readiness.value = owner.readiness;
+							triggerRef(publishedOwner);
 						},
 					},
 				},
@@ -331,7 +399,7 @@ export class PluginRuntime {
 			Object.freeze(context.self.readiness);
 			Object.freeze(context.self);
 			Object.freeze(context);
-			const instance: Instance = { context, scope, views, owner };
+			const instance: Instance = { context, scope, views, owner: publishedOwner };
 			record.instance = instance;
 			record.activation = Promise.resolve().then(() => this.#activate(record, instance, batch));
 		} catch {
@@ -350,7 +418,8 @@ export class PluginRuntime {
 			scope.signal.throwIfAborted();
 			if (!load) {
 				context.self.readiness.set({ state: 'ready' });
-				this.#dependencies.activate(owner);
+				this.#dependencies.activate(owner.value);
+				triggerRef(owner);
 				return;
 			}
 			const module = await pTimeout(
@@ -372,7 +441,8 @@ export class PluginRuntime {
 			instance.module = module;
 			this.#contributions.publish(batch, context, views);
 			scope.signal.throwIfAborted();
-			this.#dependencies.activate(owner);
+			this.#dependencies.activate(owner.value);
+			triggerRef(owner);
 		} catch {
 			if (scope.signal.aborted) return;
 			record.failure = 'PLUGIN_START_FAILED';
@@ -388,7 +458,7 @@ export class PluginRuntime {
 			if (record?.instance && matches(record)) stopping.push(record.instance);
 		}
 		// 一次清单变更先撤销整批服务，再允许任何取消回调运行。
-		this.#dependencies.refresh(stopping.map(({ owner }) => owner));
+		this.#dependencies.refresh(stopping.map(({ owner }) => owner.value));
 		for (const { scope, views } of stopping) {
 			scope.abort();
 			views.abort();
@@ -400,7 +470,8 @@ export class PluginRuntime {
 		if (!instance) return Promise.resolve();
 		if (instance.stopping) return instance.stopping;
 		instance.stopping = Promise.resolve().then(async () => {
-			const { owner, module, context, scope, views } = instance;
+			const { module, context, scope, views } = instance;
+			const owner = instance.owner.value;
 			const failures: unknown[] = [];
 			// 先排空下游依赖与已撤销的组件，再通知插件停用并释放根资源。
 			for (const close of [
@@ -438,7 +509,7 @@ export class PluginRuntime {
 			}
 		}
 		this.#plan = emptyTargets;
-		this.#published.value = emptyTargets.byId;
+		this.#published.value = { targets: emptyTargets.byId };
 		await Promise.allSettled([...this.#records.values()].map(({ activation }) => activation));
 		this.#records.clear();
 		if (failures.length) throw new AggregateError(failures, 'PLUGIN_RUNTIME_CLOSE_FAILED');

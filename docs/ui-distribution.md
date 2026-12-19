@@ -16,7 +16,7 @@
 
 ## 应用窗口背景
 
-本体在窗口内容区绘制当前壁纸，并按主题叠加一层底色。窗口滚动和内容自行滚动都使用这一层。页面根容器保持透明即可实时跟随设置，卡片、终端和画布仍可绘制自己的背景。
+本体在窗口内容区绘制当前壁纸，叠加主题底色并对背景应用 12px 模糊。窗口滚动和内容自行滚动都使用这一层。页面根容器保持透明即可实时跟随设置，卡片、终端和画布仍可绘制自己的背景。
 
 应用在 `context.contribute` 的 `applications` 项中通过可选的 `pageBackground` 声明背景。SDK 从 `nexus-terminal/browser` 导出 `PageBackground` 类型。
 
@@ -26,7 +26,7 @@
 | `'solid'`                                                                | 使用当前主题的 `--ui-surface` 纯色             |
 | `{ custom: 'linear-gradient(var(--ui-background), var(--ui-surface))' }` | 使用单个 CSS `background` 值，支持引用主题变量 |
 
-声明只作用于当前应用的窗口。主题可通过 `--ui-page-overlay` 调整遮罩颜色，或通过 `--ui-page-background` 替换完整背景。插件进入全屏时可在自己的全屏根节点使用 `background: var(--ui-page-background)`。
+声明只作用于当前应用的窗口。主题可通过 `--ui-page-overlay` 调整遮罩颜色，或通过 `--ui-page-background` 替换完整背景。主题可将 `--ui-page-backdrop` 设为 `blur(8px)` 等滤镜值或 `none`。应用指定纯色或自定义背景时自动关闭模糊。插件需要在原生全屏下延续窗口背景时，在全屏根节点添加 `data-ui-page-background="fullscreen"`，并为背景层保留 `::before`。
 
 ## 按钮外观
 

@@ -1,6 +1,7 @@
 import { WindowLauncher } from '../window/window-plugin-api.js';
 import pTimeout from 'p-timeout';
-import { shallowRef, watch, type WatchHandle } from 'vue';
+import { computed, shallowRef, watch, type WatchHandle } from 'vue';
+import type { AuthLoginEntry } from '../../platform/auth/auth-plugin-api.js';
 import { AuthApi } from '../../platform/auth/auth-api.js';
 import { LogApi, LogWriter } from '../../platform/log/log-api.js';
 import { MarketplaceFrontendSource } from '../../app/marketplace/marketplace-frontend-api.js';
@@ -20,6 +21,11 @@ export class App {
 	readonly auth = new AuthApi(this.#controller.signal, this.log);
 	readonly windows = new WindowLauncher();
 	readonly #plugins = new PluginRuntime({
+		inventory: () => ({
+			installed: this.#inventory.value?.byId.value,
+			blocks: this.#inventory.value?.dependencyBlocks.value,
+		}),
+
 		services: {
 			lifecycle: this.#lifecycle,
 			log: this.log,
@@ -29,10 +35,23 @@ export class App {
 			windows: this.windows,
 		},
 	});
+	// 其他贡献变化时保留原入口身份，避免中断正在进行的登录。
+	readonly loginEntries = computed<readonly AuthLoginEntry[]>((previous) => {
+		const methods: AuthLoginEntry[] = [];
+		for (const entry of this.contributions.value) {
+			if (entry.kind !== 'login') continue;
+			const { id, label, icon, start, resume } = entry;
+			const signal = entry.lifetime.signal;
+			const current = previous?.find((method) => method.signal === signal && method.id === id);
+			methods.push(current ?? { id, label, icon, start, resume, signal, pluginId: entry.context.self.id });
+		}
+		return methods;
+	});
+
 	readonly #source = new MarketplaceFrontendSource({
 		log: this.log,
 
-		sync: (targets) => this.#plugins.sync(targets),
+		sync: (targets, live) => this.#plugins.sync(targets, live),
 
 		loadEntry: async (href, signal) => {
 			const retryDelays = [300, 1200];
@@ -96,8 +115,8 @@ export class App {
 		return this.#resumingLogin.value;
 	}
 
-	get pluginRuntime() {
-		return this.#source.runtime;
+	get pluginStatuses() {
+		return this.#plugins.statuses;
 	}
 
 	get inventory() {
@@ -298,7 +317,7 @@ export class App {
 			const id = loginRedirectRoute.exec(pathname)?.[1];
 			if (!id || !search) return;
 			history.replaceState(history.state, '', pathname);
-			await this.auth.resumePluginLogin(id, search, this.contributions);
+			await this.auth.resumePluginLogin(id, search, this.loginEntries);
 		} catch (cause) {
 			this.auth.reportFailure(cause);
 		} finally {

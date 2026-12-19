@@ -1,4 +1,4 @@
-import type { Component, MaybeRefOrGetter } from 'vue';
+import type { Component, MaybeRefOrGetter, Ref } from 'vue';
 
 export interface AuthLoginActionApi {
 	/** 与该插件的后端登录方式匹配的同源地址。 */
@@ -18,3 +18,11 @@ export interface AuthLoginContribution {
 	/** 处理 `/login/<id>/callback` 回跳。建立服务端会话后调用 onComplete。 */
 	resume?(action: AuthLoginActionApi, query: string): void | Promise<void>;
 }
+
+/** 由装配层附加可信来源和实例取消信号。 */
+export interface AuthLoginEntry extends AuthLoginContribution {
+	readonly pluginId: string;
+	readonly signal: AbortSignal;
+}
+
+export type AuthLoginEntries = Readonly<Ref<readonly AuthLoginEntry[]>>;

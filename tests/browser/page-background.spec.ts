@@ -40,6 +40,9 @@ test('市场、设置和插件窗口实时跟随壁纸和主题，单独覆盖�
 
 	const body = (name: string) => frame(name).locator('.application-window__body');
 
+	const backdrop = (name: string) =>
+		body(name).evaluate((element) => getComputedStyle(element, '::before').backdropFilter);
+
 	const image = () => body('Settings').evaluate((element) => getComputedStyle(element).backgroundImage);
 
 	async function checkShared() {
@@ -47,6 +50,11 @@ test('市场、设置和插件窗口实时跟随壁纸和主题，单独覆盖�
 		expect(expected).not.toBe('none');
 		for (const title of ['Plugin Marketplace', 'Default sample'])
 			await expect(body(title)).toHaveCSS('background-image', expected);
+		for (const name of names) {
+			const override = name === 'Plain sample' || name === 'Custom sample';
+			expect(await backdrop(name)).toBe(override ? 'none' : 'blur(12px)');
+			await expect(body(name)).toHaveCSS('filter', 'none');
+		}
 		await expect(body('Custom sample')).toHaveCSS('background-color', 'rgb(18, 52, 86)');
 		await expect(body('Plain sample')).toHaveCSS('background-image', 'none');
 	}

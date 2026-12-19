@@ -1,3 +1,6 @@
+import { pruneDesktopPlugins } from '../../../frontend/shell/startup/desktop-plugins.js';
+import { PluginStatus } from '../../../frontend/plugin/runtime/plugin-state-types.js';
+import { resolvePluginStatus, type PluginStatusInfo } from '../../../frontend/plugin/runtime/plugin-status-api.js';
 import { mount } from '@vue/test-utils';
 import {
 	provideDismissLayers,
@@ -623,4 +626,49 @@ it('浮层按组件作用域阻断桌面翻页，关闭或卸载后不续接先�
 	} finally {
 		wrapper.unmount();
 	}
+});
+
+it('只在同版本激活成功后清理被移除的应用和小组件，保留有效入口及其布局偏好', async () => {
+	const { desktop } = openDesktop();
+	const id = '@test/upgrade';
+	const keep = id + ':applications:keep';
+	const removed = id + ':applications:removed';
+	const widget = id + ':widgets:summary';
+	const hidden = id + ':applications:hidden';
+	const version = '2.0.0';
+	const installation = {
+		version,
+		enabled: true,
+		hasBackend: false,
+		runtime: null,
+		issue: null,
+		kind: 'application',
+	} as const;
+	const keys = new Set([keep, hidden]);
+	for (const key of [keep, removed, widget, hidden, 'builtin:settings']) desktop.setTileVisible(key, true);
+	desktop.setTileVisible(hidden, false);
+	desktop.setPinned(keep, true);
+	desktop.setPinned(removed, true);
+
+	const prune = (state: PluginStatusInfo) => pruneDesktopPlugins(desktop, new Map([[id, state]]), keys);
+
+	const active = resolvePluginStatus({ version, installation, activated: { state: 'ready' } });
+	prune(resolvePluginStatus({ version: '1.0.0', installation, activated: { state: 'ready' } }));
+	prune({ version, status: PluginStatus.Starting, activated: false });
+	prune({ version, status: PluginStatus.Failed, activated: false });
+	expect(desktop.isTileVisible(removed)).toBe(true);
+	expect(desktop.isTileVisible(widget)).toBe(true);
+	expect(desktop.pins.value).toEqual([keep, removed]);
+	prune(active);
+	await nextTick();
+	const restored = openDesktop().desktop;
+	expect(restored.isTileVisible(keep)).toBe(true);
+	expect(restored.isTileVisible('builtin:settings')).toBe(true);
+	expect(restored.isTileVisible(removed)).toBe(false);
+	expect(restored.isTileVisible(widget)).toBe(false);
+	expect(restored.get('wide').hidden).toContain(hidden);
+	expect(restored.pins.value).toEqual([keep]);
+	pruneDesktopPlugins(desktop, new Map([[id, active]]), new Set());
+	expect(desktop.isTileVisible(keep)).toBe(false);
+	expect(desktop.pins.value).toEqual([]);
 });

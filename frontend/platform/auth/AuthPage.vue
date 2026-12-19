@@ -3,15 +3,15 @@
 	import { computed, nextTick, onScopeDispose, ref, shallowRef, toValue, useTemplateRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { RefreshCw, LockKeyhole, UserRound, Eye, EyeOff, PanelsTopLeft, Puzzle, Terminal } from '@lucide/vue';
-	import type { PluginContributionList } from '../../plugin/runtime/plugin-browser-api.js';
+	import type { AuthLoginEntries } from './auth-plugin-api.js';
 	import { UiButton, UiInput, UiField } from '../../ui/ui-base-api.js';
 	import type { AuthApi } from './auth-api.js';
 
 	import { pluginLoginMethods, type PluginLoginMethod } from './auth-methods.js';
 
-	const { auth, contributions, preloginPending } = defineProps<{
+	const { auth, loginEntries, preloginPending } = defineProps<{
 		auth: AuthApi;
-		contributions: PluginContributionList;
+		loginEntries: AuthLoginEntries;
 		preloginPending: boolean;
 	}>();
 	const emit = defineEmits<{ signIn: [] }>();
@@ -29,7 +29,7 @@
 	const active = shallowRef<PluginLoginMethod & { controller: AbortController }>();
 	const pending = computed(() => loading.value || !!state.value?.account);
 	const pendingMethod = computed(() => (pending.value ? active.value?.entry : undefined));
-	const methods = computed(() => pluginLoginMethods(state.value, contributions.value, preloginPending));
+	const methods = computed(() => pluginLoginMethods(state.value, loginEntries.value, preloginPending));
 
 	onScopeDispose(() => page.abort());
 
@@ -84,7 +84,7 @@
 		if (pending.value || !methods.value.some(({ button: current }) => current === button)) return;
 		const { entry, baseURL } = button;
 		const controller = new AbortController();
-		const signal = AbortSignal.any([controller.signal, page.signal, entry.lifetime.signal]);
+		const signal = AbortSignal.any([controller.signal, page.signal, entry.signal]);
 		showPassword.value = false;
 		active.value = { ...button, controller };
 		try {

@@ -1,3 +1,4 @@
+import { PluginStatus } from '../../../frontend/plugin/runtime/plugin-state-types.js';
 import { flushPromises, mount } from '@vue/test-utils';
 import { markRaw } from 'vue';
 import { createI18n } from 'vue-i18n';
@@ -35,6 +36,7 @@ function render() {
 			loading: false,
 			dependencyBlocks: new Map(),
 			applications: [],
+			pluginStatuses: new Map(),
 			builtins: [],
 			log: { report },
 
@@ -447,10 +449,20 @@ it('更新胶囊标注目标版本，取消预览后恢复触发按钮且忽略�
 			),
 		);
 		await api.refreshCatalog(false, new AbortController().signal);
-		await wrapper.setProps({ installed: [item] });
+		await wrapper.setProps({
+			installed: [item],
+			pluginStatuses: new Map([
+				[pluginId, { version: item.version, status: PluginStatus.Disabled, activated: false }],
+			]),
+		});
 		await wrapper.findAll('.marketplace-nav__item')[1].trigger('click');
 		expect(wrapper.get('.installed-card').attributes('data-status')).toBe('disabled');
-		await wrapper.setProps({ installed: [{ ...item, enabled: true }] });
+		await wrapper.setProps({
+			installed: [{ ...item, enabled: true }],
+			pluginStatuses: new Map([
+				[pluginId, { version: item.version, status: PluginStatus.Starting, activated: false }],
+			]),
+		});
 		expect(wrapper.get('.installed-card').attributes('data-status')).not.toBe('disabled');
 		expect(wrapper.get('.installed-card__badge').text()).toContain('1.2.3');
 		const update = wrapper.get('.installed-card__action');
@@ -487,7 +499,12 @@ it('依赖跳转返回列表后按插件身份恢复行焦点', async () => {
 	} as const;
 	document.body.append(wrapper.element);
 	try {
-		await wrapper.setProps({ installed: [item] });
+		await wrapper.setProps({
+			installed: [item],
+			pluginStatuses: new Map([
+				[pluginId, { version: item.version, status: PluginStatus.Disabled, activated: false }],
+			]),
+		});
 		wrapper.vm.openDependency(pluginId);
 		await flushPromises();
 		await wrapper.get('.manage-back-link').trigger('click');

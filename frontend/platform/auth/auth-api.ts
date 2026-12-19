@@ -17,8 +17,7 @@ import {
 	type AuthState,
 } from './auth-http-types.js';
 import { pluginLoginMethods } from './auth-methods.js';
-import type { PluginContributionList } from '../../plugin/runtime/plugin-browser-api.js';
-import type { AuthLoginContribution } from './auth-plugin-api.js';
+import type { AuthLoginEntries, AuthLoginContribution } from './auth-plugin-api.js';
 
 export { default as AuthPage } from './AuthPage.vue';
 
@@ -73,22 +72,17 @@ export class AuthApi {
 		return !!state?.initialized && state.methods.some(({ pluginId }) => pluginId !== null);
 	}
 
-	async resumePluginLogin(id: string, query: string, contributions: PluginContributionList): Promise<void> {
+	async resumePluginLogin(id: string, query: string, loginEntries: AuthLoginEntries): Promise<void> {
 		this.#signal.throwIfAborted();
 		if (this.#state.value?.account) throw new CodedError('AUTH_METHOD_UNAVAILABLE');
-		const match = pluginLoginMethods(this.#state.value, contributions.value).find(
+		const match = pluginLoginMethods(this.#state.value, loginEntries.value).find(
 			({ button }) => button?.entry.id === id,
 		)?.button;
 		if (!match?.entry.resume) throw new CodedError('AUTH_METHOD_UNAVAILABLE');
 		const { baseURL, entry } = match;
 		const resume = match.entry.resume;
 		const attempt = new AbortController();
-		const signal = AbortSignal.any([
-			this.#signal,
-			attempt.signal,
-			entry.lifetime.signal,
-			AbortSignal.timeout(35_000),
-		]);
+		const signal = AbortSignal.any([this.#signal, attempt.signal, entry.signal, AbortSignal.timeout(35_000)]);
 		try {
 			await pTimeout(
 				this.runPluginLogin(baseURL, signal, (action) => resume(action, query)),

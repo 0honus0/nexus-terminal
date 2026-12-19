@@ -3,7 +3,7 @@ export const backupMessages = {
 		backup: {
 			title: 'Backup and Restore',
 			description:
-				'Back up preferences, saved connections, credentials and workspace data. Install matching plugin versions before restoring.',
+				'Back up preferences and data from authorized plugins. Install matching plugin versions before restoring.',
 			file: 'Choose a backup file',
 			replaceFile: 'Replace file',
 			cancel: 'Cancel',
@@ -18,7 +18,7 @@ export const backupMessages = {
 			wrongVersion: '{pluginId}: requires {required}, installed {installed}.',
 			requiresPlugins: 'Install the plugin versions used in the backup before restoring.',
 			restoreWarning:
-				'Restoring overwrites the listed tables and closes active connections. Your account and sign-in methods stay unchanged.',
+				'Restoring overwrites the listed tables and temporarily stops affected plugins. Your account and sign-in methods stay unchanged.',
 			rows: '{pluginId} · {count} row | {pluginId} · {count} rows',
 			tile: {
 				title: 'Backup and Restore',
@@ -48,7 +48,7 @@ export const backupMessages = {
 			BACKUP_TARGET_MISMATCH: 'Some plugins or table versions do not match this host.',
 			BACKUP_RESTORE_TRIGGER_UNSAFE: 'A table that would change has a trigger. Restore was blocked.',
 			BACKUP_RESTORE_RELATIONSHIP_UNSAFE:
-				'Restore would break a dependency between saved records. Restore linked connections and credentials together.',
+				'Restore would break a dependency between saved records. Restore data from all related plugins together.',
 			BACKUP_PREVIEW_EXPIRED: 'Preview this file again before restoring.',
 			BACKUP_BUSY: 'A restore is already running.',
 			BACKUP_TOO_LARGE: 'The backup is too large.',
@@ -57,7 +57,7 @@ export const backupMessages = {
 	zh: {
 		backup: {
 			title: '备份与恢复',
-			description: '备份偏好设置、连接、凭据和工作区数据。恢复前请先安装相同版本的插件。',
+			description: '备份偏好设置和已获备份授权的插件数据。恢复前请先安装相同版本的插件。',
 			file: '选择备份文件',
 			replaceFile: '更换文件',
 			cancel: '取消',
@@ -71,7 +71,7 @@ export const backupMessages = {
 			missingPlugin: '{pluginId}：请安装 {required}。',
 			wrongVersion: '{pluginId}：需要 {required}，当前为 {installed}。',
 			requiresPlugins: '恢复前需安装与备份中版本一致的插件。',
-			restoreWarning: '恢复将覆盖下列数据表并断开相关连接。账号和登录方式保持不变。',
+			restoreWarning: '恢复将覆盖下列数据表并暂时停用受影响的插件。账号和登录方式保持不变。',
 			rows: '{pluginId} · {count} 行',
 			tile: {
 				title: '备份与恢复',
@@ -98,7 +98,7 @@ export const backupMessages = {
 			BACKUP_DECRYPT_FAILED: '无法使用此密码打开备份。',
 			BACKUP_TARGET_MISMATCH: '部分插件或表结构版本与此宿主不匹配。',
 			BACKUP_RESTORE_TRIGGER_UNSAFE: '待修改的数据表存在触发器，已阻止恢复。',
-			BACKUP_RESTORE_RELATIONSHIP_UNSAFE: '恢复会破坏现有数据引用，请一并恢复关联的连接和凭据。',
+			BACKUP_RESTORE_RELATIONSHIP_UNSAFE: '恢复会破坏现有数据引用，请一并恢复相关插件的数据。',
 			BACKUP_PREVIEW_EXPIRED: '请重新预览此文件，再确认恢复。',
 			BACKUP_BUSY: '已有恢复任务正在运行。',
 			BACKUP_TOO_LARGE: '备份文件超过大小限制。',

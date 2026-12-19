@@ -101,7 +101,7 @@ interface ContributionOwner {
 
 export type PluginComponentEntry = ContributionOwner & ComponentContribution;
 
-export type PluginLoginEntry = ContributionOwner & LoginContribution;
+type PluginLoginEntry = ContributionOwner & LoginContribution;
 
 export type PluginThemeEntry = ContributionOwner & ThemeContribution;
 

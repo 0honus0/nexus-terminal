@@ -3,11 +3,12 @@
 	import { computed } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { UiBadge } from '../../ui/ui-components-api.js';
-	import { marketplaceStatusTones, type MarketplaceInstalledStatus } from './marketplace-presentation.js';
+	import { PluginStatus } from '../../plugin/runtime/plugin-state-types.js';
+	import { marketplaceStatusTones } from './marketplace-presentation.js';
 
-	const props = defineProps<{ status: MarketplaceInstalledStatus; plain?: boolean }>();
+	const props = defineProps<{ status: PluginStatus; plain?: boolean }>();
 	const { t } = useI18n({ useScope: 'global' });
-	const busy = computed(() => props.status === 'starting' || props.status === 'stopping');
+	const busy = computed(() => props.status === PluginStatus.Starting || props.status === PluginStatus.Stopping);
 	const label = computed(() => t('marketplace.status.' + props.status));
 </script>
 

@@ -37,7 +37,7 @@ export type {
 
 export type { AuthLoginActionApi, AuthLoginContribution } from '../../platform/auth/auth-plugin-api.js';
 
-export type { PluginReadiness, PluginReadinessUpdate } from '../runtime/plugin-state-types.js';
+export { PluginStatus, type PluginReadiness, type PluginReadinessUpdate } from '../runtime/plugin-state-types.js';
 
 export type { PluginServiceReference, PluginServiceSelection } from '../runtime/plugin-service-types.js';
 

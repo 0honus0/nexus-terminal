@@ -2,8 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { markRaw, shallowRef } from 'vue';
 import { createI18n } from 'vue-i18n';
-import type { PluginLoginEntry } from '../../../frontend/plugin/runtime/plugin-browser-api.js';
-import type { AuthLoginActionApi } from '../../../frontend/platform/auth/auth-plugin-api.js';
+import type { AuthLoginActionApi, AuthLoginEntry } from '../../../frontend/platform/auth/auth-plugin-api.js';
 import { AuthApi, AuthPage, authMessages } from '../../../frontend/platform/auth/auth-api.js';
 import type { AuthState } from '../../../frontend/platform/auth/auth-http-types.js';
 
@@ -38,7 +37,7 @@ describe('浏览器认证会话', () => {
 			const i18n = createI18n({ legacy: false, locale: 'en', messages: authMessages });
 			const wrapper = mount(AuthPage, {
 				attachTo: document.body,
-				props: { auth: markRaw(auth), contributions: shallowRef([]), preloginPending: false },
+				props: { auth: markRaw(auth), loginEntries: shallowRef([]), preloginPending: false },
 				global: { plugins: [i18n] },
 			});
 			try {
@@ -219,13 +218,11 @@ describe('浏览器认证会话', () => {
 		const start = vi.fn((_action: AuthLoginActionApi) => pending.promise);
 		const entry = {
 			...method,
-			kind: 'login',
-			context: { self: { id: method.pluginId } },
-			lifetime: signal,
+			signal: signal.signal,
 			start,
-		} as unknown as PluginLoginEntry;
+		} satisfies AuthLoginEntry;
 		const wrapper = mount(AuthPage, {
-			props: { auth: markRaw(auth), contributions: shallowRef([entry]), preloginPending: false },
+			props: { auth: markRaw(auth), loginEntries: shallowRef([entry]), preloginPending: false },
 			global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: authMessages })] },
 		});
 		try {
@@ -534,14 +531,13 @@ describe('插件登录入口和回跳', () => {
 		const lifetime = new AbortController();
 		const resume = vi.fn(async (_action: AuthLoginActionApi, _query: string) => {});
 		const entry = {
-			kind: 'login',
 			id: method.id,
 			label: method.label,
-			context: { self: { id: pluginId } },
-			lifetime,
+			pluginId,
+			signal: lifetime.signal,
 			start: vi.fn(),
 			resume,
-		} as unknown as PluginLoginEntry;
+		} satisfies AuthLoginEntry;
 		return { entry, lifetime, resume };
 	}
 
@@ -551,23 +547,23 @@ describe('插件登录入口和回跳', () => {
 		const foreign = loginEntry('@fixture/other');
 		const stopped = loginEntry();
 		stopped.lifetime.abort();
-		const contributions = shallowRef([foreign.entry, stopped.entry]);
+		const loginEntries = shallowRef([foreign.entry, stopped.entry]);
 		const fetch = vi.fn().mockResolvedValueOnce(Response.json({ ...signedOut, methods: [method] }));
 		vi.stubGlobal('fetch', fetch);
 		await auth.refresh();
 		const wrapper = mount(AuthPage, {
-			props: { auth: markRaw(auth), contributions, preloginPending: false },
+			props: { auth: markRaw(auth), loginEntries, preloginPending: false },
 			global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: authMessages })] },
 		});
 		try {
 			expect(wrapper.find('.auth-method').exists()).toBe(false);
-			await expect(auth.resumePluginLogin(method.id, '?opaque', contributions)).rejects.toMatchObject({
+			await expect(auth.resumePluginLogin(method.id, '?opaque', loginEntries)).rejects.toMatchObject({
 				code: 'AUTH_METHOD_UNAVAILABLE',
 			});
-			contributions.value = [...contributions.value, active.entry];
+			loginEntries.value = [...loginEntries.value, active.entry];
 			await flushPromises();
 			expect(wrapper.findAll('.auth-method')).toHaveLength(1);
-			await auth.resumePluginLogin(method.id, '?opaque', contributions);
+			await auth.resumePluginLogin(method.id, '?opaque', loginEntries);
 			expect(active.resume).toHaveBeenCalledExactlyOnceWith(
 				expect.objectContaining({ baseURL: method.baseURL }),
 				'?opaque',
@@ -576,10 +572,10 @@ describe('插件登录入口和回跳', () => {
 			expect(stopped.resume).not.toHaveBeenCalled();
 			await expect(active.resume.mock.calls[0][0].onComplete()).rejects.toMatchObject({ name: 'AbortError' });
 			expect(fetch).toHaveBeenCalledTimes(1);
-			contributions.value = [active.entry, loginEntry().entry];
+			loginEntries.value = [active.entry, loginEntry().entry];
 			await flushPromises();
 			expect(wrapper.find('.auth-method').exists()).toBe(false);
-			await expect(auth.resumePluginLogin(method.id, '?opaque', contributions)).rejects.toMatchObject({
+			await expect(auth.resumePluginLogin(method.id, '?opaque', loginEntries)).rejects.toMatchObject({
 				code: 'AUTH_METHOD_UNAVAILABLE',
 			});
 		} finally {

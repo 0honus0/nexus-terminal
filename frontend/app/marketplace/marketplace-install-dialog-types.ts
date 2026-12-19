@@ -5,7 +5,7 @@ import type {
 	MarketplaceRepositorySource,
 } from './marketplace-install-types.js';
 import type { MarketplaceOperation, MarketplacePlugin } from './marketplace-types.js';
-import type { MarketplaceInstalledStatus } from './marketplace-presentation.js';
+import type { PluginStatuses } from '../../plugin/runtime/plugin-status-api.js';
 
 export interface MarketplaceInstallDialogState {
 	target: MarketplaceRepositorySource;
@@ -22,6 +22,5 @@ export interface MarketplaceInstallDialogState {
 	busy: boolean;
 	installed?: readonly MarketplacePlugin[];
 	loadingInstalled: boolean;
-	launchKey?: string;
-	presentations: ReadonlyMap<string, { status: MarketplaceInstalledStatus; configuration?: { key: string } }>;
+	pluginStatuses: PluginStatuses;
 }

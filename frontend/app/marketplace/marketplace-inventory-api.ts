@@ -32,7 +32,6 @@ export class MarketplaceInventoryApi {
 		() => this.#installed.value && new Map(this.#installed.value.map((item) => [item.pluginId, item])),
 	);
 	readonly dependencyBlocks = computed(() => marketplaceDependencyBlocks(this.byId.value ?? new Map()));
-	readonly blockedPlugins = computed(() => new Set(this.dependencyBlocks.value.keys()));
 
 	constructor(
 		private readonly signal: AbortSignal,

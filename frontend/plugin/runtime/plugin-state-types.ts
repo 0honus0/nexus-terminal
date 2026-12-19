@@ -23,6 +23,20 @@ export const PluginReadinessSchema = z.discriminatedUnion('state', [
 
 export type PluginReadiness = z.infer<typeof PluginReadinessSchema>;
 
+/** 浏览器本体和插件 SDK 共用的综合状态。 */
+export const PluginStatus = Object.freeze({
+	Available: 'available',
+	Starting: 'starting',
+	Stopping: 'stopping',
+	Configuration: 'configuration',
+	Blocked: 'blocked',
+	Disabled: 'disabled',
+	Unavailable: 'unavailable',
+	Failed: 'failed',
+} as const);
+
+export type PluginStatus = (typeof PluginStatus)[keyof typeof PluginStatus];
+
 export const PluginRuntimeStateSchema = z.enum(['starting', 'running', 'stopping', 'stopped', 'failed']);
 
 export type PluginRuntimeState = z.infer<typeof PluginRuntimeStateSchema>;

@@ -3,6 +3,8 @@
 	import { useTimeoutFn } from '@vueuse/core';
 	import { computed, ref, useId, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { PluginStatus } from '../../plugin/runtime/plugin-state-types.js';
+	import { pluginStatusForVersion } from '../../plugin/runtime/plugin-status-api.js';
 	import type { PluginManifest } from '../../plugin/runtime/plugin-manifest-types.js';
 	import { resolvePluginIconAppearance } from '../../plugin/runtime/plugin-browser-api.js';
 	import type { UiProgressState } from '../../ui/ui-component-types.js';
@@ -246,13 +248,11 @@
 
 	const checking = computed(() => !installation?.installed || installation.loadingInstalled);
 	const configurationById = computed(() => {
-		const map = new Map<string, { key: string }>();
+		const map = new Map<string, string>();
+		if (!installation) return map;
 		for (const { package: pack } of plan.value?.steps ?? []) {
-			const item = installation?.installed?.find(
-				({ pluginId, version }) => pluginId === pack.name && version === pack.version,
-			);
-			const config = item && installation?.presentations.get(item.pluginId)?.configuration;
-			if (config) map.set(pack.name, config);
+			const info = pluginStatusForVersion(installation.pluginStatuses, pack.name, pack.version);
+			if (info?.status === PluginStatus.Configuration && info.entryKey) map.set(pack.name, info.entryKey);
 		}
 		return map;
 	});
@@ -278,7 +278,7 @@
 				id: pack.name,
 				name: marketplacePackageName(pack, locale.value),
 				state,
-				configureKey: succeeded.value ? configurationById.value.get(pack.name)?.key : undefined,
+				configureKey: succeeded.value ? configurationById.value.get(pack.name) : undefined,
 			};
 		}),
 	);
@@ -292,21 +292,29 @@
 		return Math.min(96, Math.max(12, Math.round(((completed + running) / rows.length) * 100)));
 	});
 
-	const targetPresentation = computed(() =>
-		targetId.value ? installation?.presentations.get(targetId.value) : undefined,
+	const targetStatus = computed(() =>
+		installation
+			? pluginStatusForVersion(
+					installation.pluginStatuses,
+					installation.target.pluginId,
+					installation.target.version,
+				)
+			: undefined,
 	);
 	const targetConfigKey = computed(
 		() =>
-			(targetId.value && configurationById.value.get(targetId.value)?.key) ??
-			[...configurationById.value.values()][0]?.key,
+			(targetId.value && configurationById.value.get(targetId.value)) ??
+			configurationById.value.values().next().value,
 	);
-	const targetLaunchKey = computed(() => installation?.launchKey);
+	const targetLaunchKey = computed(() =>
+		targetStatus.value?.status === PluginStatus.Available ? targetStatus.value.entryKey : undefined,
+	);
 	const targetStarting = computed(() => {
 		if (!succeeded.value || targetLaunchKey.value || targetConfigKey.value) return false;
 		if (targetKind.value !== 'application') return false;
 		if (checking.value) return true;
-		const status = targetPresentation.value?.status;
-		return !status || status === 'starting';
+		const status = targetStatus.value?.status;
+		return !status || status === PluginStatus.Starting;
 	});
 
 	const progressHeading = computed(() => {

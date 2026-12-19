@@ -1,3 +1,4 @@
+import { PluginStatus } from '../../../frontend/plugin/runtime/plugin-state-types.js';
 import { mount } from '@vue/test-utils';
 import { createI18n } from 'vue-i18n';
 import { expect, it, vi } from 'vitest';
@@ -48,7 +49,7 @@ const base: MarketplaceInstallDialogState = {
 	submitting: false,
 	busy: false,
 	loadingInstalled: false,
-	presentations: new Map(),
+	pluginStatuses: new Map(),
 };
 
 const ready = { ...base, plan, nativeSteps: plan.steps, requireConfirmation: true };
@@ -300,10 +301,9 @@ it('安装完成后保留 100% 进度视图，主按钮变为打开应用并可�
 		committed: true,
 		completedPackages: [target.pluginId],
 	};
-	const wrapper = render({
+	const installation: MarketplaceInstallDialogState = {
 		...ready,
 		operation: succeededOperation,
-		launchKey: 'app:workspace',
 		installed: [
 			{
 				pluginId: target.pluginId,
@@ -317,9 +317,27 @@ it('安装完成后保留 100% 进度视图，主按钮变为打开应用并可�
 				dependsOn: {},
 			},
 		],
-		presentations: new Map([[target.pluginId, { status: 'available' }]]),
+		pluginStatuses: new Map([
+			[
+				target.pluginId,
+				{ status: PluginStatus.Available, activated: true, version: target.version, entryKey: 'app:workspace' },
+			],
+		]),
+	};
+	const wrapper = render({
+		...installation,
+		pluginStatuses: new Map([
+			[
+				target.pluginId,
+				{ version: '0.0.1', status: PluginStatus.Configuration, activated: true, entryKey: 'app:old' },
+			],
+		]),
 	});
 	try {
+		expect(wrapper.get('.install-progress-title').text()).toContain(
+			appMessages.en.marketplace.installFlow.completedStartingTitle,
+		);
+		await wrapper.setProps({ installation });
 		expect(wrapper.find('.install-progress').exists()).toBe(true);
 		expect(wrapper.get('.install-progress-pct').text()).toBe('100%');
 		expect(wrapper.get('.install-progress-title').text()).toContain(

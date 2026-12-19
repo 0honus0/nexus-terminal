@@ -100,6 +100,28 @@ button svg {
 	flex-shrink: 0;
 }
 
+/* 壁纸固定在视口底层，模糊层不参与内容布局、滚动或点击。 */
+[data-ui-page-background='window'] {
+	position: relative;
+}
+
+[data-ui-page-background='window'],
+[data-ui-page-background='fullscreen']:fullscreen {
+	isolation: isolate;
+	background: var(--ui-page-background, var(--ui-surface));
+}
+
+[data-ui-page-background='window']::before,
+[data-ui-page-background='fullscreen']:fullscreen::before {
+	content: '';
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	pointer-events: none;
+	-webkit-backdrop-filter: var(--ui-page-backdrop, blur(12px));
+	backdrop-filter: var(--ui-page-backdrop, blur(12px));
+}
+
 .ui-count {
 	box-sizing: border-box;
 	display: inline-flex;

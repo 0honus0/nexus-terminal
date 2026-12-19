@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import ranges from '../../../internal/plugin/catalog/testdata/ranges.json' with { type: 'json' };
 import { PluginManifestSchema } from '../../../frontend/plugin/runtime/plugin-manifest-types.js';
 import { marketplaceDependencyBlocks } from '../../../frontend/app/marketplace/marketplace-dependencies.js';
-import { marketplaceInstalledPresentation } from '../../../frontend/app/marketplace/marketplace-presentation.js';
+import { PluginStatus } from '../../../frontend/plugin/runtime/plugin-state-types.js';
+import { resolvePluginStatus, pluginStatusForVersion } from '../../../frontend/plugin/runtime/plugin-status-api.js';
 import {
 	MarketplaceConfirmInstallSchema,
 	MarketplacePlanInstallSchema,
@@ -111,9 +112,10 @@ test('应用配置状态合并同版本后端与前端就绪信息，停用和�
 	});
 	const reason = { code: 'PLUGIN_CONFIGURATION_REQUIRED' } as const;
 	const readiness = { state: 'pending', reason: { ...reason, applicationId: 'frontend' } } as const;
-	const frontend = { id: 'frontend', readiness };
-	const backend = { id: 'backend', readiness };
-	const entries = [frontend, backend];
+	const applications = [
+		{ id: 'frontend', key: 'client' },
+		{ id: 'backend', key: 'server' },
+	];
 	const live = {
 		pluginId,
 		version,
@@ -121,32 +123,41 @@ test('应用配置状态合并同版本后端与前端就绪信息，停用和�
 		readiness: { state: 'pending', reason: { ...reason, applicationId: 'backend' } },
 		issues: [],
 	} as const;
-	assert.deepEqual(marketplaceInstalledPresentation(item, undefined, entries), {
-		status: 'configuration',
-		configuration: frontend,
-	});
-	assert.equal(marketplaceInstalledPresentation(item, live, entries).configuration, backend);
-	assert.equal(
-		marketplaceInstalledPresentation(item, { ...live, version: '0.9.0' }, entries).configuration,
-		frontend,
-	);
-	assert.deepEqual(marketplaceInstalledPresentation({ ...item, enabled: false }, live, entries), {
-		status: 'disabled',
-	});
-	assert.deepEqual(marketplaceInstalledPresentation(item, live, entries, true), { status: 'blocked' });
+	const input = { version, installation: item, activated: readiness, applications };
+	assert.equal(resolvePluginStatus(input).entryKey, 'client');
+	assert.equal(resolvePluginStatus({ ...input, live }).entryKey, 'server');
+	assert.equal(resolvePluginStatus({ ...input, live: { ...live, version: '0.9.0' } }).entryKey, 'client');
+	const disabled = resolvePluginStatus({ ...input, live, installation: { ...item, enabled: false } });
+	assert.equal(disabled.status, PluginStatus.Disabled);
+	assert.equal(disabled.entryKey, undefined);
+	assert.equal(resolvePluginStatus({ ...input, live, blocked: true }).status, PluginStatus.Blocked);
 	const setup = { code: 'PLUGIN_DEPENDENCY_SETUP_FAILED', pluginId: 'theme' } as const;
-	assert.equal(marketplaceInstalledPresentation(item, { ...live, issues: [setup] }, entries).status, 'blocked');
-	const start = { code: 'PLUGIN_START_FAILED', pluginId } as const;
+	assert.equal(resolvePluginStatus({ ...input, live: { ...live, issues: [setup] } }).status, PluginStatus.Blocked);
 	assert.equal(
-		marketplaceInstalledPresentation(item, { ...live, runtime: 'failed', issues: [start] }, entries).status,
-		'failed',
+		resolvePluginStatus({ ...input, installation: { ...item, blocked: setup } }).status,
+		PluginStatus.Blocked,
 	);
-	const blocked = MarketplacePluginSchema.parse({
-		...item,
-		dependsOn: { theme: '^1.0.0' },
-		blocked: { code: 'PLUGIN_DEPENDENCY_NOT_RUNNING', pluginId: 'theme' },
-	});
-	assert.deepEqual(marketplaceInstalledPresentation(blocked, undefined, []), { status: 'blocked' });
+	assert.equal(resolvePluginStatus({ ...input, live: { ...live, runtime: 'failed' } }).status, PluginStatus.Failed);
+	assert.equal(
+		resolvePluginStatus({ ...input, live: { ...live, runtime: 'stopping' } }).status,
+		PluginStatus.Stopping,
+	);
+	assert.equal(
+		resolvePluginStatus({ ...input, live: { ...live, runtime: 'stopped' } }).status,
+		PluginStatus.Unavailable,
+	);
+	const old = resolvePluginStatus({ ...input, version: '0.9.0', failure: 'PLUGIN_START_FAILED' });
+	assert.equal(old.status, PluginStatus.Starting);
+	assert.equal(old.activated, false);
+	assert.equal(old.entryKey, undefined);
+	const ready = { ...input, activated: { state: 'ready' } as const };
+	assert.equal(resolvePluginStatus(ready).entryKey, undefined);
+	const single = resolvePluginStatus({ ...ready, applications: applications.slice(0, 1) });
+	assert.equal(single.status, PluginStatus.Available);
+	assert.equal(single.entryKey, 'client');
+	const statuses = new Map([[pluginId, single]]);
+	assert.equal(pluginStatusForVersion(statuses, pluginId, '2.0.0'), undefined);
+	assert.equal(pluginStatusForVersion(statuses, pluginId, version), single);
 });
 
 const revision = 'a'.repeat(64);

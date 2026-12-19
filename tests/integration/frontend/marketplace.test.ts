@@ -362,7 +362,6 @@ it('只在提交、首次到达终态及对应贡献撤销时更新清单，桌�
 		vi.fn(async () => Response.json({ items: [disabled, dependent] })),
 	);
 	await inventory.refresh();
-	expect(inventory.blockedPlugins.value).toEqual(new Set([dependent.pluginId]));
 	expect(inventory.dependencyBlocks.value.get(dependent.pluginId)).toEqual([
 		{ pluginId: installedRecord.pluginId, reason: 'disabled' },
 	]);

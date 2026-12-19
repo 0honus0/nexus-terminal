@@ -22,17 +22,18 @@
 		type MarketplaceInventoryApi,
 	} from '../../app/marketplace/marketplace-inventory-api.js';
 	import {
-		contributionPluginId,
 		resolveApplicationLabel,
 		resolvePluginIconAppearance,
 		type PluginContributionList,
 	} from '../../plugin/runtime/plugin-browser-api.js';
-	import type { PluginRuntimeInfo } from '../../plugin/runtime/plugin-state-types.js';
+	import { PluginStatus } from '../../plugin/runtime/plugin-state-types.js';
+	import type { PluginStatuses } from '../../plugin/runtime/plugin-status-api.js';
 	import { SettingsApp, SettingsTile } from '../../app/settings/settings-api.js';
 	import type { SettingsPreferencesApi } from '../../app/settings/settings-preferences-api.js';
 	import { CompactWindowTitlebarHeights, WindowTitlebarHeights } from '../../app/settings/settings-types.js';
 	import type { AuthApi } from '../../platform/auth/auth-api.js';
 
+	import { pruneDesktopPlugins } from './desktop-plugins.js';
 	import { saveDesktopPreview, type DesktopPreview } from './desktop-preview.js';
 
 	const {
@@ -40,7 +41,7 @@
 		log,
 		signingOut,
 		state,
-		pluginRuntime,
+		pluginStatuses,
 		pluginsReady,
 		inventory,
 		startupPreview,
@@ -52,7 +53,7 @@
 		log: LogApi;
 		signingOut: boolean;
 		state?: Pick<StateClient, 'subscribe'>;
-		pluginRuntime?: ReadonlyMap<string, PluginRuntimeInfo>;
+		pluginStatuses: PluginStatuses;
 		pluginsReady: boolean;
 		inventory: MarketplaceInventoryApi;
 		startupPreview?: DesktopPreview;
@@ -136,7 +137,15 @@
 	const request = new AbortController();
 	const marketplace = new MarketplaceDesktopApi(request.signal, log);
 	const marketplaceWindow = ref<InstanceType<typeof MarketplaceApp>>();
-	const { installed, byId: installedById, loading, initialReadSettled, dependencyBlocks, blockedPlugins } = inventory;
+	const { installed, byId: installedById, loading, initialReadSettled, dependencyBlocks } = inventory;
+	const blockedPlugins = computed<ReadonlySet<string>>((previous) => {
+		const blocked = new Set<string>();
+		for (const [id, info] of pluginStatuses) {
+			if (info.status === PluginStatus.Blocked) blocked.add(id);
+		}
+		// 其余状态变化不需要重建窗口的依赖视图。
+		return previous?.size === blocked.size && [...blocked].every((id) => previous.has(id)) ? previous : blocked;
+	});
 	const contributedPluginIds = computed(() => new Set(contributions.value.map(({ context }) => context.self.id)));
 	const pluginIcons = computed(
 		() =>
@@ -153,7 +162,10 @@
 		return {
 			count: records.length,
 			plugins: records
-				.filter(({ pluginId, enabled }) => enabled && !blockedPlugins.value.has(pluginId))
+				.filter(({ pluginId }) => {
+					const status = pluginStatuses.get(pluginId)?.status;
+					return status !== PluginStatus.Disabled && status !== PluginStatus.Blocked;
+				})
 				.map(({ pluginId, icon, displayName, localizedNames }) => ({
 					pluginId,
 					icon,
@@ -166,9 +178,14 @@
 		() =>
 			new Map(
 				preview &&
-					(currentPreview.value ?? preview).plugins.map(
-						(item) => [item.pluginId, marketplaceInstalledName(item, locale.value)] as const,
-					),
+					(currentPreview.value ?? preview).plugins
+						.filter(({ pluginId }) => {
+							// 桌面在首次清单返回前尚不能显示真实入口，保留原位预览。
+							if (!initialReadSettled.value) return true;
+							const info = pluginStatuses.get(pluginId);
+							return !info || (info.status === PluginStatus.Starting && !info.activated);
+						})
+						.map((item) => [item.pluginId, marketplaceInstalledName(item, locale.value)] as const),
 			),
 	);
 
@@ -183,7 +200,6 @@
 							label: resolveApplicationLabel(entry.label, locale.value),
 							icon: pluginIcons.value.get(entry.context.self.id)?.component ?? entry.icon,
 							visible: desktop.isTileVisible(entry.key),
-							readiness: entry.context.self.readiness.value,
 						},
 					]
 				: [],
@@ -222,20 +238,10 @@
 		{ flush: 'post', immediate: true },
 	);
 	watch(
-		[startupSettled, installedById],
-		([isReady, records]) => {
+		[startupSettled, installedById, () => pluginStatuses],
+		([isReady, records, states]) => {
 			if (!isReady || !records) return;
-			const contributing = contributedPluginIds.value;
-			const blocked = blockedPlugins.value;
-			desktop.pruneTiles((key) => {
-				const pluginId = contributionPluginId(key);
-				if (pluginId === undefined) return;
-				if (blocked.has(pluginId)) return 'disabled';
-				if (contributing.has(pluginId)) return;
-				const record = records.get(pluginId);
-				if (!record) return 'uninstalled';
-				if (!record.enabled) return 'disabled';
-			});
+			pruneDesktopPlugins(desktop, states, new Set(contributions.value.map(({ key }) => key)));
 		},
 		{ immediate: true },
 	);
@@ -316,7 +322,7 @@
 				:loading="loading"
 				:api="marketplace"
 				:applications="marketplaceApplications"
-				:plugin-runtime="pluginRuntime"
+				:plugin-statuses="pluginStatuses"
 				:builtins="marketplaceBuiltins"
 				:open-configuration-application="(key) => openApplication(key)?.pluginView?.scope.signal"
 				@open-application="openApplication"

@@ -30,13 +30,14 @@ const i18n = createI18n({
 });
 const vue = createApp(AppView, {
 	contributions: app.contributions,
+	loginEntries: app.loginEntries,
 	log: app.log,
 	auth: app.auth,
 	windowLauncher: app.windows,
 
 	getState: () => app.state,
 
-	getPluginRuntime: () => app.pluginRuntime,
+	getPluginStatuses: () => app.pluginStatuses,
 
 	getInventory: () => app.inventory,
 

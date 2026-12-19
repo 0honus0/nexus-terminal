@@ -4,6 +4,7 @@
 	import { computed, onScopeDispose, ref, shallowRef, watch, type Component } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import type { StateClient } from '../../platform/state/state-api.js';
+	import type { AuthLoginEntries } from '../../platform/auth/auth-plugin-api.js';
 	import { AuthPage, type AuthApi } from '../../platform/auth/auth-api.js';
 	import { LogNotices, type LogApi } from '../../platform/log/log-api.js';
 	import type { MarketplaceInventoryApi } from '../../app/marketplace/marketplace-inventory-api.js';
@@ -14,7 +15,7 @@
 		type SettingsPreferences,
 	} from '../../app/settings/settings-types.js';
 	import type { PluginContributionList, PluginThemeEntry } from '../../plugin/runtime/plugin-browser-api.js';
-	import type { PluginRuntimeInfo } from '../../plugin/runtime/plugin-state-types.js';
+	import type { PluginStatuses } from '../../plugin/runtime/plugin-status-api.js';
 	import { UiSelect, UiTooltipLayer, UiTransition } from '../../ui/ui-base-api.js';
 	import { provideUiMotion } from '../../ui/ui-motion-api.js';
 	import { provideUiThemes, UiThemes } from '../../ui/ui-theme-api.js';
@@ -23,10 +24,11 @@
 
 	const props = defineProps<{
 		contributions: PluginContributionList;
+		loginEntries: AuthLoginEntries;
 		log: LogApi;
 		auth: AuthApi;
 		getState: () => Pick<StateClient, 'subscribe'> | undefined;
-		getPluginRuntime: () => ReadonlyMap<string, PluginRuntimeInfo> | undefined;
+		getPluginStatuses: () => PluginStatuses;
 		getInventory: () => MarketplaceInventoryApi | undefined;
 		desktopPluginsReady: () => boolean;
 		sessionUnavailable: () => boolean;
@@ -308,7 +310,7 @@
 	<AuthPage
 		v-if="loginVisible"
 		:auth="auth"
-		:contributions="contributions"
+		:login-entries="loginEntries"
 		:prelogin-pending="preloginPending()"
 		@sign-in="prepareHome"
 	>
@@ -335,7 +337,7 @@
 		:contributions="contributions"
 		:log="log"
 		:state="getState()"
-		:plugin-runtime="getPluginRuntime()"
+		:plugin-statuses="getPluginStatuses()"
 		:inventory="inventory"
 		:startup-preview="loginVisible ? undefined : desktopPreview"
 		:signing-out="signingOut"

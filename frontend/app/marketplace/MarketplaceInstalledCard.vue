@@ -5,14 +5,15 @@
 	import { UiButton } from '../../ui/ui-components-api.js';
 	import type { MarketplaceDependencyBlock, MarketplacePlugin } from './marketplace-types.js';
 	import MarketplaceStatusBadge from './MarketplaceStatusBadge.vue';
-	import { marketplaceStatusTones, type MarketplaceInstalledStatus } from './marketplace-presentation.js';
+	import { PluginStatus } from '../../plugin/runtime/plugin-state-types.js';
+	import { marketplaceStatusTones } from './marketplace-presentation.js';
 
 	const props = defineProps<{
 		name: string;
 		pluginId?: string;
 		description?: string;
 		kind: MarketplacePlugin['kind'];
-		status: MarketplaceInstalledStatus;
+		status: PluginStatus;
 		icon?: Component;
 		color?: string;
 		version: string;
@@ -49,20 +50,12 @@
 
 	const inlineBadge = computed(() => {
 		if (props.updateVersion) return { label: `↑ v${props.updateVersion}`, tone: 'primary' as const };
-		if (props.recovery) return { label: t('marketplace.status.blocked'), tone: 'warning' as const };
-		if (props.status === 'configuration')
-			return { label: t('marketplace.status.configuration'), tone: 'warning' as const };
-		if (props.status === 'disabled') return { label: t('marketplace.status.disabled'), tone: 'muted' as const };
+		if (marketplaceStatusTones[props.status] === 'warning')
+			return { label: t('marketplace.status.' + props.status), tone: 'warning' as const };
+		if (props.status === PluginStatus.Disabled)
+			return { label: t('marketplace.status.disabled'), tone: 'muted' as const };
 		return undefined;
 	});
-
-	const showRuntimeStatus = computed(
-		() =>
-			!inlineBadge.value &&
-			props.status !== 'available' &&
-			props.status !== 'disabled' &&
-			marketplaceStatusTones[props.status] !== 'warning',
-	);
 
 	type QuickAction = {
 		kind: 'update' | 'recover' | 'open' | 'enable' | 'manage';
@@ -90,14 +83,14 @@
 				tone: 'warning',
 				loading: props.recovery.pending,
 			};
-		if (props.status === 'configuration' && props.openable)
+		if (props.status === PluginStatus.Configuration && props.openable)
 			return {
 				kind: 'open',
 				label: t('marketplace.configureApplication'),
 				ariaLabel: t('marketplace.configureNamedApplication', { name: props.name }),
 				tone: 'warning',
 			};
-		if (props.status === 'disabled')
+		if (props.status === PluginStatus.Disabled)
 			return {
 				kind: 'enable',
 				label: t('marketplace.enable'),
@@ -156,7 +149,7 @@
 						{{ inlineBadge.label }}
 					</span>
 					<MarketplaceStatusBadge
-						v-else-if="showRuntimeStatus"
+						v-else-if="status !== PluginStatus.Available"
 						class="installed-card__status"
 						:status="status"
 						plain

@@ -9,7 +9,7 @@ import type { PluginBrowserLogApi } from './plugin-log-api.js';
 import type { PluginContributions } from './plugin-contribution-api.js';
 import type { PluginScopeApi } from './plugin-api.js';
 import type { DeclaredServiceReference, SelectedServices, ServiceRegistration } from './plugin-service-types.js';
-import type { PluginReadiness, PluginReadinessUpdate, PluginRuntimeInfo } from './plugin-state-types.js';
+import type { PluginStatus, PluginReadiness, PluginReadinessUpdate, PluginRuntimeInfo } from './plugin-state-types.js';
 
 export { PluginScope } from './plugin-api.js';
 
@@ -23,12 +23,7 @@ export { PluginRuntime, type BrowserPluginTarget } from './plugin-runtime-api.js
 
 export { contributionPluginId } from './plugin-contributions.js';
 
-export type {
-	PluginComponentEntry,
-	PluginContributionList,
-	PluginLoginEntry,
-	PluginThemeEntry,
-} from './plugin-contributions.js';
+export type { PluginComponentEntry, PluginContributionList, PluginThemeEntry } from './plugin-contributions.js';
 
 export type PluginTasksApi = TasksApi<PluginViewApi>;
 
@@ -52,6 +47,8 @@ export type PluginBackendState = Pick<PluginRuntimeInfo, 'runtime' | 'readiness'
 
 export interface PluginSelfApi {
 	readonly id: string;
+	/** 仅当前实例可读，随激活、依赖和就绪信息更新。 */
+	readonly status: PluginStatus;
 	readonly backend: PluginBackendState | null;
 	readonly readiness: {
 		readonly value: PluginReadiness;

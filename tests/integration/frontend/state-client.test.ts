@@ -362,7 +362,7 @@ it('重新确认清单只重试加载超时的入口，迟到模块和激活超�
 		log,
 		loadEntry,
 
-		sync: (targets) => runtime.sync(targets),
+		sync: (targets, live) => runtime.sync(targets, live),
 	});
 	const installed = ['retry', 'slow'].map((name) => ({
 		pluginId: name,
@@ -447,11 +447,11 @@ it('keeps plugin dependencies ready during state recovery and applies a confirme
 		expect(sync.mock.lastCall?.[0][0]?.backend).toEqual(ready);
 		frame({ topic: PluginRuntimeStateTopic, type: 'snapshot', state: [stopped], revision: 1 });
 		expect(sync.mock.lastCall?.[0][0]?.backend).toEqual(stopped);
+		expect(sync).toHaveBeenLastCalledWith(expect.any(Array), new Map([[pluginId, stopped]]));
 
 		replacement.close();
 		await source.reset();
-		expect(sync).toHaveBeenLastCalledWith([]);
-		expect(source.runtime).toBeUndefined();
+		expect(sync).toHaveBeenLastCalledWith([], undefined);
 	} finally {
 		client.close();
 		replacement.close();
