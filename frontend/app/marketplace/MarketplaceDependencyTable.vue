@@ -106,7 +106,7 @@
 			inline-size: 70px;
 		}
 		.dependency-action {
-			inline-size: 88px;
+			inline-size: 104px;
 		}
 		.marketplace-dependency-table [data-ui='button'] {
 			--ui-button-padding-inline: 6px;
