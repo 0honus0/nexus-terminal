@@ -10,7 +10,6 @@
 	import type { MarketplaceInventoryApi } from '../../app/marketplace/marketplace-inventory-api.js';
 	import { SettingsPreferencesApi } from '../../app/settings/settings-preferences-api.js';
 	import {
-		CompactWindowTitlebarHeights,
 		DefaultDesktopStyle,
 		DefaultWindowThemeColor,
 		type SettingsPreferences,
@@ -308,15 +307,7 @@
 
 <template>
 	<UiTooltipLayer />
-	<LogNotices
-		:log="log"
-		:style="{
-			'--ui-toast-compact-offset':
-				signedIn && desktopReady
-					? CompactWindowTitlebarHeights[settings.windowTitlebarSize] + 6 + 'px'
-					: undefined,
-		}"
-	/>
+	<LogNotices :log="log" />
 	<UiTransition preset="fade" :appear="false">
 		<AppStartup
 			v-if="!loginVisible && !desktopReady"

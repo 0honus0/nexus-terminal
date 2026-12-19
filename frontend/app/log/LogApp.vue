@@ -106,15 +106,24 @@
 				><template #leading><Search :size="17" aria-hidden="true" /></template
 			></UiInput>
 			<template #actions
-				><UiSelect v-model="level" :options="options" :aria-label="t('logViewer.level')" />
+				><UiSelect
+					v-model="level"
+					appearance="filled"
+					content-align="end"
+					:options="options"
+					:aria-label="t('logViewer.level')"
+				/>
 				<UiButton
+					class="log-clear"
 					icon-only
+					appearance="soft"
+					tone="danger"
 					density="default"
 					:aria-label="t('logViewer.clear')"
 					:title="t('logViewer.clear')"
 					:disabled="!records.length"
 					@click="history.clear()"
-					><Trash2 :size="18"
+					><Trash2 :size="16"
 				/></UiButton>
 			</template>
 		</UiToolbar>
@@ -141,6 +150,12 @@
 
 <style scoped>
 	.log-app {
+		--_log-surface: light-dark(rgba(255, 255, 255, 0.8), rgba(32, 29, 46, 0.78));
+		--_log-edge: light-dark(
+			color-mix(in srgb, var(--ui-primary) 15%, rgba(255, 255, 255, 0.9)),
+			color-mix(in srgb, var(--ui-primary) 22%, rgba(255, 255, 255, 0.1))
+		);
+
 		container-type: size;
 		display: flex;
 		flex-direction: column;
@@ -154,7 +169,10 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 16px;
-		padding: 22px 24px 18px;
+		inline-size: 100%;
+		max-inline-size: 920px;
+		margin-inline: auto;
+		padding: 18px clamp(16px, 3vw, 24px) 14px;
 	}
 	.log-heading {
 		display: flex;
@@ -165,58 +183,81 @@
 	.log-heading__icon {
 		display: grid;
 		place-items: center;
-		width: 44px;
-		height: 44px;
+		width: 40px;
+		height: 40px;
 		flex: none;
-		border: 1px solid color-mix(in srgb, var(--ui-primary) 19%, var(--ui-border));
+		border: 1px solid color-mix(in srgb, var(--ui-primary) 22%, transparent);
 		border-radius: 12px;
 		color: var(--ui-primary);
-		background: linear-gradient(
-			155deg,
-			color-mix(in srgb, var(--ui-primary) 16%, var(--ui-surface)),
-			var(--ui-surface)
-		);
+		background: color-mix(in srgb, var(--ui-primary) 12%, var(--_log-surface));
+		box-shadow:
+			0 6px 14px -8px color-mix(in srgb, var(--ui-primary) 34%, transparent),
+			inset 0 1px 0 var(--ui-tile-rim, rgba(255, 255, 255, 0.72));
 	}
 	h2 {
 		margin: 0;
-		font-size: 15px;
-		font-weight: 600;
+		font-size: 15.5px;
+		font-weight: 660;
+		letter-spacing: -0.012em;
 	}
 	.log-heading p {
-		margin: 5px 0 0;
-		font-size: 11px;
-		line-height: 1.6;
+		margin: 3px 0 0;
+		font-size: 12px;
+		line-height: 1.5;
 		color: var(--ui-muted);
 	}
 	.log-count {
 		flex: none;
-		padding: 4px 9px;
-		border: 1px solid var(--ui-border);
-		border-radius: 7px;
-		background: color-mix(in srgb, var(--ui-text) 3%, var(--ui-surface));
-		font-size: 11px;
+		padding: 4px 11px;
+		border: 1px solid color-mix(in srgb, var(--ui-primary) 20%, transparent);
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--ui-primary) 10%, transparent);
+		font-size: 11.5px;
+		font-weight: 600;
 		font-variant-numeric: tabular-nums;
-		color: var(--ui-muted);
+		color: var(--ui-primary);
 	}
 	.log-toolbar {
-		padding: 0 24px 18px;
+		inline-size: 100%;
+		max-inline-size: 920px;
+		margin-inline: auto;
+		padding: 0 clamp(16px, 3vw, 24px) 14px;
+		--ui-control-height: 36px;
+		--ui-button-height: 36px;
+		--ui-select-height: 36px;
+		--ui-select-background: var(--_log-surface);
+		--ui-select-border: var(--_log-edge);
+	}
+	.log-toolbar :deep([data-ui='input']) {
+		border-radius: 999px;
+		background: var(--_log-surface);
+		border-color: var(--_log-edge);
+		box-shadow: 0 2px 8px -4px light-dark(rgba(48, 36, 84, 0.1), rgba(0, 0, 0, 0.32));
+	}
+	.log-toolbar :deep([data-ui='select']) {
+		min-inline-size: 112px;
 	}
 	.log-results {
 		flex: 1;
 		min-height: 0;
 		overscroll-behavior: contain;
-		border-top: 1px solid var(--ui-border);
-		background: color-mix(in srgb, var(--ui-text) 3%, var(--ui-surface));
+		border-top: 0;
+		background: transparent;
 	}
 	.log-list {
 		position: relative;
-		margin: 0;
-		padding: 8px 24px 16px;
+		inline-size: 100%;
+		max-inline-size: 920px;
+		margin: 0 auto;
+		padding: 12px clamp(16px, 3vw, 24px) 22px;
 		list-style: none;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
 	}
 	@container (max-width: 480px) {
 		.log-header {
-			padding: 12px 16px 10px;
+			padding: 12px 14px 10px;
 			gap: 8px;
 		}
 		.log-heading__icon {
@@ -225,15 +266,17 @@
 		.log-toolbar {
 			--ui-toolbar-content-basis: 0px;
 			flex-wrap: nowrap;
-			padding: 0 16px 10px;
+			padding: 0 14px 10px;
 			gap: 8px;
 		}
 		.log-toolbar :deep([data-ui='select']) {
-			--ui-control-padding-inline: 8px;
-			width: 100px;
+			--ui-control-padding-inline: 11px;
+			min-inline-size: 0;
+			width: 98px;
 		}
 		.log-list {
-			padding: 6px 12px 12px;
+			padding: 10px 12px 16px;
+			gap: 7px;
 		}
 	}
 	@container (max-height: 240px) {

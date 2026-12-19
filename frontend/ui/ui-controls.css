@@ -27,6 +27,9 @@
 	--_ui-control-padding-inline: 14px;
 	--_ui-control-gap: 7px;
 }
+:where([data-ui='select']) {
+	--_ui-control-padding-inline: 13px;
+}
 @media (pointer: coarse) {
 	:where([data-ui='button']) {
 		--_ui-control-height: var(--ui-control-height-touch, 44px);

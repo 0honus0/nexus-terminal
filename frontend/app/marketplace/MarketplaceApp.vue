@@ -60,7 +60,6 @@
 		UiSection,
 		UiSwitch,
 		UiToolbar,
-		vToastBoundary,
 	} from '../../ui/ui-components-api.js';
 	import { useUiMotion } from '../../ui/ui-motion-api.js';
 
@@ -198,6 +197,36 @@
 		return t(status === PluginStatus.Available ? 'marketplace.statusRunning' : 'marketplace.status.' + status);
 	});
 	const managedLaunch = computed(() => managedStatus.value?.entryKey);
+	const rememberedLaunch = ref<{ pluginId: string; isConfig: boolean }>();
+	watch(
+		[managedId, managedLaunch, () => managedStatus.value?.status],
+		([id, launch, status]) => {
+			if (!id) {
+				rememberedLaunch.value = undefined;
+				return;
+			}
+			if (rememberedLaunch.value && rememberedLaunch.value.pluginId !== id) {
+				rememberedLaunch.value = undefined;
+			}
+			if (launch) {
+				rememberedLaunch.value = { pluginId: id, isConfig: status === PluginStatus.Configuration };
+			}
+		},
+		{ immediate: true },
+	);
+	const showManagedLaunchButton = computed(
+		() =>
+			!!managedLaunch.value ||
+			managed.value?.kind === 'application' ||
+			(!!managed.value && rememberedLaunch.value?.pluginId === managed.value.pluginId),
+	);
+	const managedLaunchIsConfig = computed(() =>
+		managedLaunch.value
+			? managedStatus.value?.status === PluginStatus.Configuration
+			: !!rememberedLaunch.value &&
+				rememberedLaunch.value.pluginId === managed.value?.pluginId &&
+				rememberedLaunch.value.isConfig,
+	);
 	const managedUpdate = computed(() => (managedId.value ? updates.value.get(managedId.value) : undefined));
 	const managedName = computed(() =>
 		managed.value ? marketplaceInstalledName(managed.value, locale.value, managedEntries.value[0]?.label) : '',
@@ -390,7 +419,13 @@
 		},
 	});
 	const searchLabel = computed(() =>
-		t(managing.value ? 'marketplace.tile.searchInstalled' : 'marketplace.tile.search'),
+		t(
+			activeTab.value === 'installed'
+				? 'marketplace.tile.searchInstalled'
+				: activeTab.value === 'repositories'
+					? 'marketplace.tile.searchRepositories'
+					: 'marketplace.tile.search',
+		),
 	);
 	const detailBackLabel = computed(() =>
 		t(activeTab.value === 'installed' ? 'marketplace.installed' : 'marketplace.discover'),
@@ -1147,8 +1182,8 @@
 
 <template>
 	<div ref="root" class="marketplace-app" @keydown.esc="handleViewEscape">
-		<UiToolbar v-if="!inDetailView" v-toast-boundary class="marketplace-toolbar" @keydown.esc="handleSearchEscape">
-			<div class="marketplace-toolbar__inner" :class="{ 'is-no-search': activeTab === 'repositories' }">
+		<UiToolbar v-if="!inDetailView" class="marketplace-toolbar" @keydown.esc="handleSearchEscape">
+			<div class="marketplace-toolbar__inner">
 				<div class="marketplace-nav" role="group" :aria-label="t('marketplace.title')" @keydown="navigate">
 					<UiButton
 						appearance="segment"
@@ -1178,9 +1213,8 @@
 					</UiButton>
 				</div>
 
-				<div class="marketplace-tools" :class="{ 'is-refresh-only': activeTab === 'repositories' }">
+				<div class="marketplace-tools">
 					<UiInput
-						v-if="activeTab !== 'repositories'"
 						:id="searchId"
 						ref="searchInput"
 						v-model="query"
@@ -1274,29 +1308,16 @@
 							>
 								<component :is="managedIcon" :size="32" :stroke-width="1.8" />
 							</span>
+							<div class="manage-hero__title" data-ui-selection="text">
+								<h2>{{ managedName }}</h2>
+							</div>
+							<span class="manage-hero__ver" data-ui-selection="text">v{{ managed.version }}</span>
 							<div class="manage-hero__body" data-ui-selection="text">
-								<div class="manage-hero__title">
-									<h2>{{ managedName }}</h2>
-									<span v-if="managed.kind" class="manage-hero__chip">
-										{{ t('marketplace.kind.' + managed.kind) }}
-									</span>
-									<span class="manage-hero__ver">v{{ managed.version }}</span>
-									<span
-										class="manage-hero__state"
-										:class="
-											managedStatus?.status === PluginStatus.Available
-												? 'is-active'
-												: 'is-disabled'
-										"
-									>
-										{{ managedStatusLabel }}
-									</span>
-								</div>
 								<p v-if="managedDescription" class="manage-hero__desc">{{ managedDescription }}</p>
 								<div class="manage-hero__meta">{{ managed.pluginId }}</div>
 							</div>
 							<div
-								v-if="!confirmingUninstall && (managedUpdate || managedLaunch)"
+								v-if="!confirmingUninstall && (managedUpdate || showManagedLaunchButton)"
 								class="manage-hero__actions"
 							>
 								<UiButton
@@ -1315,16 +1336,16 @@
 									{{ t('marketplace.updateVersion', { version: managedUpdate.version }) }}
 								</UiButton>
 								<UiButton
-									v-if="managedLaunch"
+									v-if="showManagedLaunchButton"
 									class="manage-hero__open"
 									density="large"
 									appearance="raised"
-									:disabled="activeIds.has(managed.pluginId)"
-									@click="emit('openApplication', managedLaunch)"
+									:disabled="!managedLaunch || activeIds.has(managed.pluginId)"
+									@click="managedLaunch && emit('openApplication', managedLaunch)"
 								>
 									{{
 										t(
-											managedStatus?.status === PluginStatus.Configuration
+											managedLaunchIsConfig
 												? 'marketplace.configureApplication'
 												: 'marketplace.openApp',
 										)
@@ -1400,6 +1421,16 @@
 										</span>
 										<h3>{{ t('marketplace.controlsSection') }}</h3>
 									</div>
+									<span
+										class="manage-card__state"
+										:class="
+											managedStatus?.status === PluginStatus.Available
+												? 'is-active'
+												: 'is-disabled'
+										"
+									>
+										{{ managedStatusLabel }}
+									</span>
 								</div>
 								<div class="manage-card__rows">
 									<div class="manage-panel__row">
@@ -1490,12 +1521,6 @@
 											<dt>{{ t('marketplace.currentVersionLabel') }}</dt>
 											<dd>v{{ managed.version }}</dd>
 										</div>
-										<div class="manage-spec">
-											<dt>{{ t('marketplace.statusLabel') }}</dt>
-											<dd>
-												{{ managedStatusLabel }}
-											</dd>
-										</div>
 										<div v-if="managed.kind" class="manage-spec">
 											<dt>{{ t('marketplace.pluginType') }}</dt>
 											<dd>{{ t('marketplace.kind.' + managed.kind) }}</dd>
@@ -1577,12 +1602,11 @@
 							<span class="manage-hero__icon" aria-hidden="true">
 								<component :is="managedBuiltin.icon ?? Blocks" :size="32" :stroke-width="1.8" />
 							</span>
+							<div class="manage-hero__title" data-ui-selection="text">
+								<h2>{{ managedBuiltin.label }}</h2>
+							</div>
+							<span class="manage-hero__ver" data-ui-selection="text">v{{ managedBuiltin.version }}</span>
 							<div class="manage-hero__body" data-ui-selection="text">
-								<div class="manage-hero__title">
-									<h2>{{ managedBuiltin.label }}</h2>
-									<span class="manage-hero__chip">{{ t('marketplace.builtin') }}</span>
-									<span class="manage-hero__ver">v{{ managedBuiltin.version }}</span>
-								</div>
 								<p class="manage-hero__desc">{{ managedBuiltin.description }}</p>
 							</div>
 							<div class="manage-hero__actions">
@@ -1860,10 +1884,12 @@
 						v-model:url="repositoryUrl"
 						:api="api"
 						:repositories="repositories"
+						:query="query"
 						:minimized="minimized"
 						:log="log"
 						:pending="pendingRepository"
 						:change="changeRepository"
+						@clear-search="clearSearch()"
 					/>
 				</template>
 			</div>
@@ -2196,9 +2222,12 @@
 		overflow: hidden;
 		display: grid;
 		grid-template-columns: auto minmax(0, 1fr) auto;
+		grid-template-areas:
+			'icon title ver'
+			'icon body actions';
 		align-items: center;
-		gap: 22px;
-		padding: 26px 30px;
+		gap: 8px 22px;
+		padding: 24px 30px;
 		border-radius: var(--ui-tile-radius, 22px);
 		background: linear-gradient(
 			150deg,
@@ -2241,6 +2270,8 @@
 		--_manage-accent: light-dark(#767a84, #9ca0ab);
 	}
 	.manage-hero__icon {
+		grid-area: icon;
+		align-self: center;
 		position: relative;
 		z-index: 1;
 		display: grid;
@@ -2261,15 +2292,23 @@
 		box-shadow: none;
 	}
 	.manage-hero__body {
+		grid-area: body;
 		position: relative;
 		z-index: 1;
 		min-inline-size: 0;
 	}
+	.manage-hero:not(:has(.manage-hero__actions)) .manage-hero__body {
+		grid-column: 2 / -1;
+	}
 	.manage-hero__title {
+		grid-area: title;
+		position: relative;
+		z-index: 1;
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 8px;
+		min-inline-size: 0;
 	}
 	.manage-hero__title h2 {
 		margin: 0;
@@ -2279,16 +2318,16 @@
 		line-height: 1.24;
 		color: var(--_ink);
 	}
-	.manage-hero__chip {
-		padding: 2px 9px;
-		border-radius: 999px;
-		background: var(--ui-tile-chip-bg, rgba(255, 255, 255, 0.58));
-		color: var(--_muted);
-		font-size: 11.5px;
-		font-weight: 580;
-	}
 	.manage-hero__ver {
-		padding: 2px 9px;
+		grid-area: ver;
+		justify-self: end;
+		align-self: center;
+		position: relative;
+		z-index: 1;
+		display: inline-flex;
+		align-items: center;
+		flex: none;
+		padding: 3px 10px;
 		border-radius: 999px;
 		background: color-mix(in srgb, var(--_manage-accent) 14%, var(--ui-tile-chip-bg, rgba(255, 255, 255, 0.6)));
 		color: var(--_ink);
@@ -2296,45 +2335,51 @@
 		font-weight: 640;
 		font-variant-numeric: tabular-nums;
 	}
-	.manage-hero__state {
+	.manage-card__state {
 		display: inline-flex;
 		align-items: center;
 		gap: 5px;
-		padding: 2px 9px;
+		flex: none;
+		padding: 3px 10px;
 		border-radius: 999px;
-		font-size: 11.5px;
+		font-size: 12px;
 		font-weight: 620;
+		line-height: 1.3;
+		white-space: nowrap;
 	}
-	.manage-hero__state::before {
+	.manage-card__state::before {
 		inline-size: 6px;
 		block-size: 6px;
 		border-radius: 999px;
 		background: currentColor;
 		content: '';
 	}
-	.manage-hero__state.is-active {
-		background: color-mix(in srgb, var(--ui-success) 15%, var(--ui-tile-chip-bg, rgba(255, 255, 255, 0.65)));
+	.manage-card__state.is-active {
+		background: color-mix(in srgb, var(--ui-success) 14%, transparent);
 		color: var(--ui-success);
 	}
-	.manage-hero__state.is-disabled {
-		background: var(--ui-tile-chip-bg, rgba(255, 255, 255, 0.55));
-		color: var(--_muted);
+	.manage-card__state.is-disabled {
+		background: color-mix(in srgb, var(--ui-muted) 12%, transparent);
+		color: var(--ui-muted);
 	}
 	.manage-hero__desc {
-		margin: 6px 0 0;
+		margin: 0;
 		font-size: 13.5px;
-		line-height: 1.6;
+		line-height: 1.55;
 		color: var(--_muted);
 		overflow-wrap: anywhere;
 	}
 	.manage-hero__meta {
-		margin-top: 8px;
+		margin-top: 6px;
 		font-size: 12px;
 		color: var(--_muted);
 		opacity: 0.8;
 		word-break: break-all;
 	}
 	.manage-hero__actions {
+		grid-area: actions;
+		justify-self: end;
+		align-self: center;
 		position: relative;
 		z-index: 1;
 		display: flex;
@@ -2464,6 +2509,7 @@
 		border-radius: 13px;
 		background: var(--ui-tile-chip-bg, light-dark(rgba(255, 255, 255, 0.58), rgba(255, 255, 255, 0.07)));
 		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--_manage-accent) 14%, transparent);
+		text-align: center;
 	}
 	.manage-spec dt {
 		font-size: 11px;
@@ -2622,8 +2668,12 @@
 			padding: 10px 0 28px;
 		}
 		.manage-hero {
-			grid-template-columns: auto minmax(0, 1fr);
-			gap: 14px;
+			grid-template-columns: auto minmax(0, 1fr) auto;
+			grid-template-areas:
+				'icon title ver'
+				'icon body body'
+				'actions actions actions';
+			gap: 8px 14px;
 			padding: 18px;
 			border-radius: 20px;
 		}
@@ -2640,8 +2690,10 @@
 		}
 		.manage-hero__actions {
 			grid-column: 1 / -1;
+			justify-self: stretch;
 			flex-direction: column;
 			align-items: stretch;
+			margin-top: 4px;
 		}
 		.manage-hero__actions :deep([data-ui='button']) {
 			inline-size: 100%;
@@ -2665,9 +2717,6 @@
 			flex-wrap: wrap;
 			gap: 6px;
 		}
-		.marketplace-toolbar__inner.is-no-search {
-			flex-wrap: nowrap;
-		}
 		.marketplace-nav {
 			padding: 2px;
 			gap: 1px;
@@ -2682,9 +2731,6 @@
 			gap: 5px;
 			min-inline-size: 0;
 			justify-content: flex-end;
-		}
-		.marketplace-tools.is-refresh-only {
-			flex: 0 0 auto;
 		}
 		.marketplace-toolbar :deep([data-ui='input']) {
 			--ui-control-height: 34px;
@@ -2711,9 +2757,6 @@
 		}
 		.marketplace-tools {
 			flex: 1 1 76px;
-		}
-		.marketplace-tools.is-refresh-only {
-			flex: 0 0 auto;
 		}
 	}
 </style>

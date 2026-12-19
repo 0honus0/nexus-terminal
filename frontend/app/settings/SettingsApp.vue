@@ -232,6 +232,7 @@
 									:model-value="state.themeId || 'builtin'"
 									:options="themeOptions"
 									:aria-label="t('settings.themeSource')"
+									appearance="filled"
 									block
 									@update:model-value="selectTheme"
 								/>
@@ -395,6 +396,7 @@
 								<span>{{ t('settings.animationPreview') }}</span>
 								<span ref="trial" class="trial-window" aria-hidden="true"><Terminal :size="13" /></span>
 								<UiButton
+									class="animation-preview__play"
 									appearance="soft"
 									tone="primary"
 									:title="t('settings.playPreview')"
@@ -645,6 +647,7 @@
 		--ui-select-font-size: 12px;
 		--ui-select-background: var(--settings-soft);
 		--ui-select-border: transparent;
+		--ui-select-trigger-shadow: none;
 		--ui-control-padding-inline: 7px;
 		--ui-control-gap: 4px;
 	}
@@ -894,8 +897,10 @@
 		grid-template-columns: minmax(0, 1fr) minmax(128px, 38%);
 		gap: 10px;
 		--ui-select-height: 42px;
+		--ui-select-radius: 11px;
 		--ui-select-background: var(--settings-soft);
 		--ui-select-border: transparent;
+		--ui-select-trigger-shadow: none;
 		--ui-select-font-size: 12px;
 		--ui-control-padding-inline: 7px;
 		--ui-control-gap: 4px;
@@ -917,7 +922,7 @@
 		display: flex;
 		align-items: center;
 		block-size: var(--ui-select-height);
-		border-radius: 9px;
+		border-radius: 11px;
 		background: var(--settings-soft);
 		--ui-button-height: 32px;
 	}
@@ -969,6 +974,7 @@
 		--ui-primary-text: var(--settings-on-accent);
 		--ui-select-background: var(--settings-tint);
 		--ui-select-border: transparent;
+		--ui-select-trigger-shadow: none;
 		--ui-select-center-inset: 17px;
 		--ui-select-font-size: 12px;
 		--ui-form-control-width: 100%;
@@ -1001,13 +1007,24 @@
 		grid-template-columns: max-content minmax(0, 1fr) max-content;
 	}
 	.animation-speed output {
+		display: inline-grid;
+		place-items: center;
 		min-inline-size: 44px;
-		padding: 5px;
+		block-size: 26px;
+		padding: 0 7px;
 		text-align: center;
-		border-radius: 6px;
+		border-radius: 999px;
 		background: var(--settings-tint);
 		color: var(--settings-accent);
+		font-size: 12px;
 		font-variant-numeric: tabular-nums;
+	}
+	.animation-preview__play {
+		--ui-button-height: 26px;
+		--ui-button-padding-inline: 8px;
+		--ui-button-font-size: 12px;
+		--ui-button-radius: 999px;
+		min-inline-size: 44px;
 	}
 	.animation-speed.is-disabled,
 	.animation-speed.is-disabled output {

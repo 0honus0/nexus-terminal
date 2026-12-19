@@ -121,7 +121,7 @@
 			color: 'var(--ui-app-amber)',
 
 			get size() {
-				return { width: 680, height: 448 + WindowTitlebarHeights[settings.value.windowTitlebarSize] };
+				return { width: 720, height: 486 + WindowTitlebarHeights[settings.value.windowTitlebarSize] };
 			},
 		},
 	];

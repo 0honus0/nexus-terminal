@@ -386,18 +386,16 @@
 				<span class="install-hero__icon" aria-hidden="true">
 					<component :is="targetIcon" :size="32" :stroke-width="1.8" />
 				</span>
+				<div class="install-hero__title" data-ui-selection="text">
+					<h2>{{ targetName }}</h2>
+				</div>
+				<span v-if="targetVersion" class="install-hero__ver" data-ui-selection="text">
+					v{{ targetVersion }}
+				</span>
 				<div class="install-hero__body" data-ui-selection="text">
-					<div class="install-hero__title">
-						<h2>{{ targetName }}</h2>
-						<span v-if="targetKind" class="install-hero__chip">
-							{{ t('marketplace.kind.' + targetKind) }}
-						</span>
-						<span v-if="targetVersion" class="install-hero__ver">v{{ targetVersion }}</span>
-					</div>
 					<p v-if="targetDescription" class="install-hero__desc">{{ targetDescription }}</p>
-					<div class="install-hero__meta">
-						<span v-if="targetId">{{ targetId }}</span>
-						<span v-if="repositoryLabel"> · {{ repositoryLabel }}</span>
+					<div v-if="targetId" class="install-hero__meta">
+						<span>{{ targetId }}</span>
 					</div>
 				</div>
 				<div class="install-hero__actions">
@@ -815,9 +813,12 @@
 		overflow: hidden;
 		display: grid;
 		grid-template-columns: auto minmax(0, 1fr) auto;
+		grid-template-areas:
+			'icon title ver'
+			'icon body actions';
 		align-items: center;
-		gap: 22px;
-		padding: 26px 30px;
+		gap: 8px 22px;
+		padding: 24px 30px;
 		border-radius: var(--ui-tile-radius, 22px);
 		background: linear-gradient(
 			150deg,
@@ -857,6 +858,8 @@
 		pointer-events: none;
 	}
 	.install-hero__icon {
+		grid-area: icon;
+		align-self: center;
 		position: relative;
 		z-index: 1;
 		display: grid;
@@ -872,15 +875,20 @@
 			inset 0 0 0 1px color-mix(in srgb, var(--_edge) 92%, transparent);
 	}
 	.install-hero__body {
+		grid-area: body;
 		position: relative;
 		z-index: 1;
 		min-inline-size: 0;
 	}
 	.install-hero__title {
+		grid-area: title;
+		position: relative;
+		z-index: 1;
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 8px;
+		min-inline-size: 0;
 	}
 	.install-hero__title h2 {
 		margin: 0;
@@ -890,20 +898,16 @@
 		line-height: 1.24;
 		color: var(--_ink);
 	}
-	.install-hero__chip {
-		display: inline-flex;
-		align-items: center;
-		padding: 2px 9px;
-		border-radius: 999px;
-		background: var(--ui-tile-chip-bg, rgba(255, 255, 255, 0.58));
-		color: var(--_muted);
-		font-size: 11.5px;
-		font-weight: 580;
-	}
 	.install-hero__ver {
+		grid-area: ver;
+		justify-self: end;
+		align-self: center;
+		position: relative;
+		z-index: 1;
 		display: inline-flex;
 		align-items: center;
-		padding: 2px 9px;
+		flex: none;
+		padding: 3px 10px;
 		border-radius: 999px;
 		background: color-mix(in srgb, var(--target-accent) 14%, var(--ui-tile-chip-bg, rgba(255, 255, 255, 0.6)));
 		color: var(--_ink);
@@ -912,9 +916,9 @@
 		font-variant-numeric: tabular-nums;
 	}
 	.install-hero__desc {
-		margin: 6px 0 0;
+		margin: 0;
 		font-size: 13.5px;
-		line-height: 1.6;
+		line-height: 1.55;
 		color: var(--_muted);
 		overflow-wrap: anywhere;
 	}
@@ -923,13 +927,16 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 4px 6px;
-		margin-top: 8px;
+		margin-top: 6px;
 		font-size: 12px;
 		color: var(--_muted);
 		opacity: 0.8;
 		word-break: break-all;
 	}
 	.install-hero__actions {
+		grid-area: actions;
+		justify-self: end;
+		align-self: center;
 		position: relative;
 		z-index: 1;
 		display: flex;
@@ -1378,8 +1385,12 @@
 			padding: 10px 0 28px;
 		}
 		.install-hero {
-			grid-template-columns: auto minmax(0, 1fr);
-			gap: 14px;
+			grid-template-columns: auto minmax(0, 1fr) auto;
+			grid-template-areas:
+				'icon title ver'
+				'icon body body'
+				'actions actions actions';
+			gap: 8px 14px;
 			padding: 18px;
 			border-radius: 20px;
 		}
@@ -1396,8 +1407,10 @@
 		}
 		.install-hero__actions {
 			grid-column: 1 / -1;
+			justify-self: stretch;
 			flex-direction: column;
 			align-items: stretch;
+			margin-top: 4px;
 		}
 		.install-hero__actions :deep([data-ui='button']) {
 			inline-size: 100%;

@@ -44,6 +44,8 @@
 	let transitionDirection = 0;
 	let leaving = false;
 	let restoreFocus = false;
+	let swipeExit: { x: number; opacity: number; sign: number } | undefined;
+	let revealFromStack = false;
 
 	let stopAnimation = () => {};
 
@@ -66,6 +68,8 @@
 			const added = ids.at(-1);
 			if (added !== undefined && !previous.includes(added)) {
 				transitionDirection = 0;
+				revealFromStack = false;
+				swipeExit = undefined;
 				activeId.value = added;
 			} else if (!ids.includes(activeId.value!)) {
 				const index = previous.indexOf(activeId.value!);
@@ -135,7 +139,20 @@
 
 	function enterToast(element: HTMLElement) {
 		const direction = transitionDirection;
+		const fromStack = revealFromStack;
 		transitionDirection = 0;
+		revealFromStack = false;
+		if (direction === 0 && fromStack) {
+			stopAnimation = play(
+				element,
+				[
+					{ opacity: 0.35, transform: 'translateY(8px) scale(0.96)' },
+					{ opacity: 1, transform: 'translateY(0) scale(1)' },
+				],
+				190,
+			);
+			return;
+		}
 		stopAnimation =
 			direction === 0
 				? play(
@@ -163,6 +180,24 @@
 
 	function leaveToast(element: HTMLElement, done: () => void) {
 		const direction = transitionDirection;
+		const exit = swipeExit;
+		swipeExit = undefined;
+		element.style.removeProperty('transform');
+		element.style.removeProperty('opacity');
+		if (exit) {
+			const targetX = exit.sign * Math.max(element.clientWidth * 0.85, 180);
+			play(
+				element,
+				[
+					{ opacity: exit.opacity, transform: `translateX(${exit.x}px)` },
+					{ opacity: 0, transform: `translateX(${targetX}px)` },
+				],
+				160,
+				done,
+				[0.2, 0, 0.4, 1],
+			);
+			return;
+		}
 		play(
 			element,
 			direction === 0
@@ -184,12 +219,14 @@
 		if (props.items.length < 2) return;
 		const index = (activeIndex.value + direction + props.items.length) % props.items.length;
 		transitionDirection = direction;
+		revealFromStack = false;
 		activeId.value = props.items[index]!.id;
 	}
 
 	function dismiss() {
 		if (!active.value) return;
 		transitionDirection = 0;
+		revealFromStack = props.items.length > 1;
 		emit('dismiss', active.value.id);
 	}
 
@@ -267,14 +304,36 @@
 		onSwipeEnd(event, direction) {
 			if (!dragging || dragId !== activeId.value) return;
 			dragging = false;
-			if (card.value) {
-				card.value.style.removeProperty('transform');
-				card.value.style.removeProperty('opacity');
+			const element = card.value;
+			const x = -swipe.distanceX.value;
+			const opacity = element ? Math.max(0.3, 1 - Math.abs(x) / Math.max(element.clientWidth, 1)) : 1;
+			if (
+				event.type !== 'pointercancel' &&
+				(direction === 'left' || direction === 'right') &&
+				Math.abs(x) >= 56
+			) {
+				swipeExit = { x, opacity, sign: Math.sign(x) || -1 };
+				dismiss();
+				return;
+			}
+			const hadOffset = !!element?.style.transform;
+			if (element) {
+				element.style.removeProperty('transform');
+				element.style.removeProperty('opacity');
 			}
 			if (event.type === 'pointercancel') return;
-			if (direction === 'left' || direction === 'right') {
-				if (Math.abs(swipe.distanceX.value) >= 56) dismiss();
-			} else if (direction === 'up' || direction === 'down') select(direction === 'up' ? -1 : 1);
+			if (direction === 'up' || direction === 'down') {
+				select(direction === 'up' ? -1 : 1);
+			} else if (element && hadOffset) {
+				stopAnimation = play(
+					element,
+					[
+						{ opacity, transform: `translateX(${x}px)` },
+						{ opacity: 1, transform: 'translateX(0)' },
+					],
+					160,
+				);
+			}
 		},
 	});
 
@@ -576,11 +635,13 @@
 	}
 	.ui-toast-stack[data-compact] {
 		--_toast-clearance: var(--ui-toast-compact-offset, 0px);
-		left: max(8px, env(safe-area-inset-left));
-		right: max(8px, env(safe-area-inset-right));
-		width: auto;
-		min-width: 0;
-		max-width: 440px;
+		--_toast-edge: max(12px, env(safe-area-inset-left), env(safe-area-inset-right));
+		top: calc(var(--_toast-top) + max(8px, env(safe-area-inset-top) + 6px + var(--_toast-clearance)));
+		left: var(--_toast-edge);
+		right: var(--_toast-edge);
+		width: fit-content;
+		min-width: min(200px, calc(100vw - var(--_toast-edge) * 2));
+		max-width: min(440px, calc(100vw - var(--_toast-edge) * 2));
 		margin-inline: auto;
 		transform: none;
 	}
@@ -590,28 +651,37 @@
 		--toast-leave-y: 0px;
 	}
 	.ui-toast-stack[data-compact] .ui-toast {
-		grid-template-columns: 26px minmax(0, 1fr) auto;
-		min-height: 54px;
-		column-gap: 6px;
-		padding: 7px 6px 7px 9px;
+		grid-template-columns: 24px minmax(0, 1fr) auto;
+		min-height: 40px;
+		column-gap: 8px;
+		padding: 5px 8px 5px 9px;
 		border-radius: 22px;
 	}
+	.ui-toast-stack[data-compact] .ui-toast[data-expanded] {
+		border-radius: 18px;
+		padding: 10px 12px;
+	}
 	.ui-toast-stack[data-compact] .ui-toast__icon {
+		align-self: center;
+		width: 24px;
+		height: 24px;
+		margin-block-start: 0;
+	}
+	.ui-toast-stack[data-compact] .ui-toast[data-expanded] .ui-toast__icon,
+	.ui-toast-stack[data-compact] .ui-toast[data-expanded] .ui-toast__controls {
 		align-self: start;
-		width: 26px;
-		height: 26px;
-		margin-block-start: 5px;
 	}
 	.ui-toast-stack[data-compact] .ui-toast__controls {
-		align-self: start;
+		align-self: center;
 	}
 	.ui-toast-stack[data-compact] .ui-toast__close {
-		width: 36px;
-		height: 36px;
-		padding: 6px;
+		width: 28px;
+		height: 28px;
+		padding: 4px;
 		background-clip: content-box;
 	}
 	.ui-toast-stack[data-compact] .ui-toast__message {
 		font-size: 12.5px;
+		line-height: 1.4;
 	}
 </style>

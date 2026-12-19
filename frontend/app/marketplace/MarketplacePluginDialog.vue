@@ -302,7 +302,6 @@
 									<span>{{ dep.id }}</span>
 								</div>
 								<div class="detail-dep-item__meta">
-									<code>{{ dep.range }}</code>
 									<span class="detail-dep-item__state" :class="{ 'is-installed': dep.installed }">
 										{{
 											t(
@@ -552,6 +551,7 @@
 		border-radius: 13px;
 		background: var(--ui-tile-chip-bg, light-dark(rgba(255, 255, 255, 0.58), rgba(255, 255, 255, 0.07)));
 		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--detail-accent) 14%, transparent);
+		text-align: center;
 	}
 	.detail-spec dt {
 		font-size: 11px;
@@ -646,18 +646,7 @@
 		display: inline-flex;
 		align-items: center;
 		justify-content: flex-end;
-		gap: 8px;
 		flex: none;
-	}
-	.detail-dep-item__meta code {
-		font-family: var(--ui-font-numeral);
-		font-size: 12px;
-		font-weight: 560;
-		line-height: 1;
-		font-variant-numeric: tabular-nums;
-		color: var(--ui-muted);
-		white-space: nowrap;
-		text-align: end;
 	}
 	.detail-dep-item__state {
 		display: inline-flex;

@@ -5,19 +5,40 @@
 	import type { LogApi } from '../../platform/log/log-api.js';
 	import type { MarketplaceRepository } from './marketplace-catalog-types.js';
 	import { MarketplaceAddRepositorySchema, MarketplaceUpdateRepositorySchema } from './marketplace-http-types.js';
-	import { UiButton, UiDialog, UiDropdownMenu, UiField, UiInput } from '../../ui/ui-components-api.js';
+	import { UiButton, UiDialog, UiDropdownMenu, UiEmptyState, UiField, UiInput } from '../../ui/ui-components-api.js';
 	import type { MarketplaceDesktopApi } from './marketplace-desktop-api.js';
 
-	const { api, repositories, minimized, log, pending, change } = defineProps<{
+	const {
+		api,
+		repositories,
+		query = '',
+		minimized,
+		log,
+		pending,
+		change,
+	} = defineProps<{
 		api: MarketplaceDesktopApi;
 		pending?: string;
 		change(action: string, operation: () => Promise<unknown>): Promise<boolean>;
 		repositories: readonly MarketplaceRepository[];
+		query?: string;
 		minimized: boolean;
 		log: Pick<LogApi, 'report'>;
 	}>();
+	const emit = defineEmits<{ clearSearch: [] }>();
 	const { t } = useI18n({ useScope: 'global' });
 	const url = defineModel<string>('url', { required: true });
+	const searchQuery = computed(() => query.trim().toLowerCase());
+	const filteredRepositories = computed(() => {
+		if (!searchQuery.value) return repositories;
+		const officialLabel = t('marketplace.officialRepository').toLowerCase();
+		return repositories.filter(
+			(repo) =>
+				repo.label.toLowerCase().includes(searchQuery.value) ||
+				repo.url.toLowerCase().includes(searchQuery.value) ||
+				(repo.official && officialLabel.includes(searchQuery.value)),
+		);
+	});
 	const editing = ref<MarketplaceRepository>();
 	const removing = ref<MarketplaceRepository>();
 	const formId = useId();
@@ -145,8 +166,8 @@
 
 		<h2 class="repository-heading">{{ t('marketplace.subscribedRepositories') }}</h2>
 
-		<ul v-if="repositories.length" class="repository-list">
-			<li v-for="repo in repositories" :key="repo.id" class="repository-row">
+		<ul v-if="filteredRepositories.length" class="repository-list">
+			<li v-for="repo in filteredRepositories" :key="repo.id" class="repository-row">
 				<span class="repository-row__icon" :class="{ 'is-official': repo.official }" aria-hidden="true">
 					<component :is="repo.official ? ShieldCheck : Globe" :size="20" :stroke-width="1.85" />
 				</span>
@@ -194,6 +215,9 @@
 				</div>
 			</li>
 		</ul>
+		<UiEmptyState v-else-if="searchQuery" :icon="Globe" :title="t('marketplace.noMatchingRepositories')">
+			<UiButton @click="emit('clearSearch')">{{ t('marketplace.clearSearch') }}</UiButton>
+		</UiEmptyState>
 		<p v-else class="repository-empty">{{ t('marketplace.noRepositories') }}</p>
 	</section>
 

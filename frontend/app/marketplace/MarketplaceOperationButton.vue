@@ -22,9 +22,13 @@
 </template>
 
 <style scoped>
+	.marketplace-operation-button :deep([data-ui-part='button-content']) {
+		position: relative;
+	}
 	.marketplace-operation-button :deep([data-ui-part='button-leading']) {
 		position: absolute;
-		inset-inline-start: 8px;
+		inset-inline-start: auto;
+		inset-inline-end: calc(100% + 7px);
 	}
 	.operation-spinner-space {
 		inline-size: 1em;

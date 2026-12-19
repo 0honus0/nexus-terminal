@@ -1,8 +1,18 @@
 .nexus-backup {
+	--_backup-card-bg: light-dark(rgba(255, 255, 255, 0.84), rgba(34, 30, 48, 0.84));
+	--_backup-card-edge: light-dark(
+		color-mix(in srgb, var(--ui-primary) 15%, rgba(255, 255, 255, 0.92)),
+		color-mix(in srgb, var(--ui-primary) 22%, rgba(255, 255, 255, 0.08))
+	);
+	--_backup-soft: light-dark(
+		color-mix(in srgb, var(--ui-primary) 5.5%, #ffffff),
+		color-mix(in srgb, var(--ui-primary) 8%, #252134)
+	);
+
 	container-type: inline-size;
-	padding: 14px clamp(16px, 4vw, 32px);
-	width: min(100%, 820px);
-	margin-inline: auto;
+	inline-size: 100%;
+	min-block-size: 100%;
+	padding: 18px clamp(14px, 3.5vw, 28px) 28px;
 	box-sizing: border-box;
 	color: var(--ui-text);
 	min-width: 0;
@@ -10,45 +20,83 @@
 .nexus-backup__sections {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
-	gap: var(--ui-layout-gap, 16px);
+	gap: 14px;
+	inline-size: 100%;
+	max-inline-size: 740px;
+	margin-inline: auto;
 }
 .nexus-backup__panel {
-	--ui-section-radius: 15px;
+	--ui-section-radius: min(var(--ui-tile-radius, 20px), 20px);
+	--ui-section-padding: 20px 22px 22px;
 	--ui-section-icon-color: var(--ui-primary);
-	--ui-section-background: color-mix(in srgb, var(--ui-text) 2%, var(--ui-surface));
+	--ui-section-border: var(--_backup-card-edge);
+	--ui-section-background: var(--_backup-card-bg);
+	--ui-layout-gap: 14px;
+	--ui-control-radius: 12px;
+	--ui-input-height: 38px;
+	--ui-button-height: 38px;
+	box-shadow:
+		0 8px 24px -12px light-dark(rgba(48, 36, 84, 0.12), rgba(0, 0, 0, 0.44)),
+		0 1px 3px light-dark(rgba(48, 36, 84, 0.05), rgba(0, 0, 0, 0.24)),
+		inset 0 1px 0 var(--ui-tile-rim, rgba(255, 255, 255, 0.88));
 }
 .nexus-backup__panel--export {
-	--ui-section-border: color-mix(in srgb, var(--ui-primary) 22%, var(--ui-border));
-	--ui-section-background: color-mix(in srgb, var(--ui-primary) 5%, var(--ui-surface));
+	--ui-section-border: color-mix(in srgb, var(--ui-primary) 24%, transparent);
+	background: linear-gradient(
+		150deg,
+		light-dark(
+			color-mix(in srgb, var(--ui-primary) 5%, rgba(255, 255, 255, 0.88)),
+			color-mix(in srgb, var(--ui-primary) 10%, rgba(36, 31, 52, 0.86))
+		),
+		var(--_backup-card-bg) 56%
+	);
+}
+.nexus-backup__panel [data-ui-part='section-header'] {
+	padding-block-end: 12px;
+	border-bottom: 1px solid color-mix(in srgb, var(--ui-primary) 13%, transparent);
+}
+.nexus-backup__panel [data-ui='input'] {
+	background: var(--_backup-soft);
 }
 .nexus-backup__form-row {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) auto;
-	align-items: start;
-	gap: 12px;
+	align-items: center;
+	gap: 10px;
 }
 .backup-action {
-	min-inline-size: 140px;
+	min-inline-size: 136px;
 }
 .nexus-backup__file {
+	position: relative;
 	display: flex;
 	align-items: center;
-	gap: 12px;
-	padding: 10px 12px;
+	gap: 13px;
+	padding: 13px 15px;
 	min-width: 0;
-	border: 1px dashed color-mix(in srgb, var(--ui-primary) 28%, var(--ui-border));
-	border-radius: 10px;
+	border: 1.5px dashed color-mix(in srgb, var(--ui-primary) 32%, var(--ui-border));
+	border-radius: 14px;
 	cursor: pointer;
 	color: var(--ui-text);
-	background: var(--ui-surface);
+	background: var(--_backup-soft);
 	font-size: 13px;
 	overflow-wrap: anywhere;
+	transition:
+		border-color var(--ui-motion-duration, 140ms) ease,
+		background-color var(--ui-motion-duration, 140ms) ease,
+		box-shadow var(--ui-motion-duration, 140ms) ease;
 }
 .nexus-backup__file[data-selected] {
 	border-style: solid;
+	border-color: color-mix(in srgb, var(--ui-primary) 48%, transparent);
+	background: light-dark(
+		color-mix(in srgb, var(--ui-primary) 7%, #ffffff),
+		color-mix(in srgb, var(--ui-primary) 14%, #252134)
+	);
 }
 .nexus-backup__file:focus-within {
 	outline: 2px solid var(--ui-primary);
+	outline-offset: 2px;
 }
 .nexus-backup__file input {
 	width: 1px;
@@ -57,19 +105,24 @@
 	position: absolute;
 }
 .nexus-backup__file:not([data-disabled]):hover {
-	border-color: var(--ui-primary);
-	background: color-mix(in srgb, var(--ui-primary) 4%, var(--ui-surface));
+	border-color: color-mix(in srgb, var(--ui-primary) 64%, transparent);
+	background: light-dark(
+		color-mix(in srgb, var(--ui-primary) 7%, #ffffff),
+		color-mix(in srgb, var(--ui-primary) 13%, #28233a)
+	);
+	box-shadow: 0 6px 16px -10px color-mix(in srgb, var(--ui-primary) 32%, transparent);
 }
 
 .nexus-backup__file-icon {
 	display: grid;
 	place-items: center;
 	flex: none;
-	width: 36px;
-	height: 36px;
-	border-radius: 7px;
+	width: 40px;
+	height: 40px;
+	border-radius: 11px;
 	color: var(--ui-primary);
-	background: color-mix(in srgb, var(--ui-primary) 10%, var(--ui-surface));
+	background: color-mix(in srgb, var(--ui-primary) 12%, transparent);
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 .nexus-backup__file-details {
 	display: grid;
@@ -78,61 +131,83 @@
 	min-width: 0;
 }
 .nexus-backup__file-details strong {
-	font-weight: 600;
+	font-size: 13.5px;
+	font-weight: 630;
 	overflow-wrap: anywhere;
 }
 .nexus-backup__file-details > span {
 	color: var(--ui-muted);
-	font-size: 11px;
+	font-size: 11.5px;
 	font-variant-numeric: tabular-nums;
 }
 .nexus-backup__file-action {
-	display: flex;
+	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	padding: 5px 7px;
-	border: 1px solid var(--ui-border);
-	border-radius: 6px;
-	font-size: 11px;
+	flex: none;
+	padding: 6px 11px;
+	border: 1px solid color-mix(in srgb, var(--ui-primary) 22%, transparent);
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--ui-primary) 10%, transparent);
+	font-size: 11.5px;
+	font-weight: 600;
 	color: var(--ui-primary);
+	white-space: nowrap;
 }
 .nexus-backup__file[data-disabled] {
 	cursor: default;
 	opacity: 0.6;
 }
-@container (max-width: 460px) {
+@media (any-pointer: coarse) {
+	.nexus-backup__panel {
+		--ui-input-height: 42px;
+		--ui-button-height: 42px;
+	}
+}
+@container (max-width: 500px) {
+	.nexus-backup {
+		padding: 14px 12px 24px;
+	}
 	.nexus-backup__panel {
 		--ui-section-padding: 16px;
 	}
 	.nexus-backup__form-row {
-		grid-template-columns: minmax(0, 1fr) minmax(94px, max-content);
-		gap: 8px;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 10px;
 	}
 	.backup-action {
+		inline-size: 100%;
 		min-inline-size: 0;
 	}
 	.nexus-backup__file-action > span {
 		display: none;
 	}
+	.nexus-backup__file-action {
+		padding: 7px;
+	}
 }
 
 .nexus-backup__requirements {
 	margin: 0;
-	padding-inline-start: 18px;
+	padding: 10px 14px 10px 28px;
+	border-radius: 12px;
+	background: color-mix(in srgb, var(--ui-danger) 8%, transparent);
+	border: 1px solid color-mix(in srgb, var(--ui-danger) 20%, transparent);
 	color: var(--ui-danger);
-	font-size: 13px;
-	line-height: 1.5;
+	font-size: 12.5px;
+	line-height: 1.55;
 	overflow-wrap: anywhere;
 }
 .nexus-backup__requirement {
 	margin: 0;
-	font-size: 13px;
-	line-height: 1.5;
+	font-size: 12.5px;
+	line-height: 1.55;
 	color: var(--ui-muted);
 }
 
 .backup-dialog {
 	--ui-dialog-width: 720px;
+	--ui-dialog-radius: 20px;
 	height: min(560px, calc(100dvh - 48px));
 	container-type: inline-size;
 }
@@ -142,18 +217,19 @@
 .backup-dialog__preview {
 	display: grid;
 	gap: 16px;
-	font-size: 14px;
+	font-size: 13.5px;
 	line-height: 1.5;
 	overflow-wrap: anywhere;
 }
 .backup-dialog__warning {
 	display: flex;
 	align-items: baseline;
-	gap: 8px;
-	padding: 12px;
+	gap: 9px;
+	padding: 12px 14px;
 	margin: 0;
-	background: color-mix(in srgb, var(--ui-warning) 10%, var(--ui-surface));
-	border-radius: 9px;
+	background: color-mix(in srgb, var(--ui-warning) 10%, transparent);
+	border: 1px solid color-mix(in srgb, var(--ui-warning) 24%, transparent);
+	border-radius: 13px;
 }
 .backup-dialog__warning svg {
 	flex: none;
@@ -164,19 +240,21 @@
 .backup-dialog__scope {
 	display: grid;
 	grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-	gap: 16px;
+	gap: 14px;
 }
-.backup-dialog__scope section + section {
-	padding-inline-start: 16px;
-	border-inline-start: 1px solid var(--ui-border);
+.backup-dialog__scope section {
+	padding: 14px 16px;
+	border-radius: 14px;
+	background: color-mix(in srgb, var(--ui-text) 3%, var(--ui-surface));
+	border: 1px solid color-mix(in srgb, var(--ui-border) 72%, transparent);
 }
 .backup-dialog__scope h3 {
 	display: flex;
 	align-items: center;
 	gap: 8px;
 	margin: 0 0 8px;
-	font-size: 16px;
-	font-weight: 600;
+	font-size: 14.5px;
+	font-weight: 640;
 }
 .backup-dialog__scope h3 svg {
 	color: var(--ui-primary);
@@ -188,15 +266,15 @@
 }
 .backup-dialog__scope li {
 	display: grid;
-	gap: 4px;
+	gap: 3px;
 	padding-block: 8px;
 	font-variant-numeric: tabular-nums;
 }
 .backup-dialog__scope li + li {
-	border-block-start: 1px solid var(--ui-border);
+	border-block-start: 1px solid color-mix(in srgb, var(--ui-border) 64%, transparent);
 }
 .backup-dialog__scope li span {
-	font-size: 13px;
+	font-size: 12.5px;
 	color: var(--ui-muted);
 }
 .backup-dialog__empty {
@@ -206,15 +284,11 @@
 	.backup-dialog__scope {
 		grid-template-columns: minmax(0, 1fr);
 	}
-	.backup-dialog__scope section + section {
-		padding-inline-start: 0;
-		border-inline-start: none;
-	}
 }
 @container (max-width: 420px) {
 	.backup-dialog [data-ui-part='dialog-footer'] {
-		--ui-dialog-action-height: 48px;
-		--ui-button-padding-inline: 4px;
+		--ui-dialog-action-height: 44px;
+		--ui-button-padding-inline: 8px;
 	}
 	.backup-dialog .backup-dialog__confirm {
 		white-space: normal;
