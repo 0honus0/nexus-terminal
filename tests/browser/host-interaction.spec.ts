@@ -32,6 +32,35 @@ test('同尺寸窗口切换桌面分档后仍错开，回到宽屏时恢复默�
 	await expect.poll(positions).toEqual(original);
 });
 
+test('桌面工具栏展开前的悬停帧只绘制把手', async ({ page, host: _host }) => {
+	await page.goto('/');
+	const reveal = page.locator('.dock-reveal');
+	await expect(reveal).toBeVisible();
+	// Sample before Vue hides the trigger and the pointer moves onto the toolbar.
+	await reveal.evaluate((button) => {
+		button.parentElement!.querySelector('.desktop-dock')!.addEventListener('pointerover', (event) => {
+			if (event.target instanceof Element && event.target.closest('button')) button.dataset.passedButton = 'true';
+		});
+		button.addEventListener(
+			'pointerover',
+			() => {
+				button.dataset.hoverFill = getComputedStyle(button).backgroundColor;
+			},
+			{ once: true },
+		);
+	});
+	const bounds = (await reveal.boundingBox())!;
+	await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+	await expect(reveal).toHaveAttribute('data-hover-fill', 'rgba(0, 0, 0, 0)');
+	await expect(reveal).toHaveAttribute('aria-expanded', 'true');
+	const dock = page.locator('.desktop-dock');
+	await expect(dock).toBeVisible();
+	await dock.evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)).then(() => {}));
+	await expect(reveal).not.toHaveAttribute('data-passed-button', 'true');
+	await dock.getByRole('button', { name: 'Edit desktop' }).hover();
+	await expect(reveal).toHaveAttribute('data-passed-button', 'true');
+});
+
 test('键盘进入桌面工具栏后焦点转移到可见操作，退出后回到入口', async ({ page, host: _host }) => {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await page.goto('/');

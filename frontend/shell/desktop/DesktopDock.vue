@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { Check, ChevronRight, Package, PanelsTopLeft, Pencil, Plus } from '@lucide/vue';
+	import { Check, Package, PanelsTopLeft, Pencil, Plus } from '@lucide/vue';
 	import { useEventListener, useTimeoutFn } from '@vueuse/core';
 	import { computed, nextTick, onScopeDispose, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
@@ -143,7 +143,6 @@
 		>
 			<span class="dock-reveal__pill" aria-hidden="true">
 				<span class="dock-reveal__grip" />
-				<ChevronRight class="dock-reveal__chevron" :size="12" />
 				<span v-if="running.length > 0" class="dock-reveal__badge" />
 			</span>
 		</UiButton>
@@ -193,13 +192,15 @@
 </template>
 <style scoped>
 	.dock-region {
+		--dock-inset: max(12px, env(safe-area-inset-left));
+		--dock-button-inset: 8px;
 		position: fixed;
 		left: 0;
 		top: 50%;
 		z-index: 40;
 		width: calc(80px + env(safe-area-inset-left));
 		max-height: 100dvh;
-		padding: 12px 12px 12px max(12px, env(safe-area-inset-left));
+		padding: 12px 12px 12px var(--dock-inset);
 		transform: translateY(-50%);
 		pointer-events: none;
 	}
@@ -208,7 +209,18 @@
 	.dock-region.is-expanded {
 		pointer-events: auto;
 	}
+	/* A stationary pointer in the gutter must not hover buttons sliding past it. */
+	.dock-region.is-expanded::before {
+		content: '';
+		position: absolute;
+		inset: 0 auto 0 0;
+		width: calc(var(--dock-inset) + var(--dock-button-inset));
+		z-index: 1;
+	}
 	.dock-reveal {
+		/* Only the pill is painted. Keep the larger hit area clear during hover and press. */
+		--ui-button-background: transparent;
+		--ui-button-text: var(--ui-primary);
 		position: absolute;
 		left: 0;
 		top: 50%;
@@ -220,16 +232,14 @@
 		padding: 0 4px 0 max(4px, env(safe-area-inset-left));
 		border: 0;
 		border-radius: 0 16px 16px 0;
-		background: transparent;
 		box-shadow: none;
 		backdrop-filter: none;
-		color: var(--ui-primary);
 		transform: translate3d(0, -50%, 0);
 		cursor: pointer;
 		pointer-events: auto;
 		transition:
-			opacity calc(150ms * var(--ui-motion-scale, 1)) ease,
-			transform calc(160ms * var(--ui-motion-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1);
+			opacity calc(70ms * var(--ui-motion-scale, 1)) ease,
+			transform calc(100ms * var(--ui-motion-scale, 1)) ease-out;
 	}
 	.dock-reveal__pill {
 		position: relative;
@@ -243,19 +253,12 @@
 		box-shadow:
 			0 6px 16px -4px light-dark(rgba(40, 28, 72, 0.16), rgba(0, 0, 0, 0.44)),
 			inset 0 1px 0 var(--ui-tile-rim, rgba(255, 255, 255, 0.85));
-		transition: transform calc(160ms * var(--ui-motion-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1);
 	}
 	.dock-reveal__grip {
 		width: 3px;
 		height: 20px;
 		border-radius: 999px;
 		background: color-mix(in srgb, var(--ui-primary) 42%, var(--ui-muted));
-		transition: opacity calc(120ms * var(--ui-motion-scale, 1)) ease;
-	}
-	.dock-reveal__chevron {
-		position: absolute;
-		opacity: 0;
-		transition: opacity calc(120ms * var(--ui-motion-scale, 1)) ease;
 	}
 	.dock-reveal__badge {
 		position: absolute;
@@ -265,20 +268,9 @@
 		border-radius: 50%;
 		background: var(--ui-primary);
 	}
-	@media (hover: hover) {
-		.dock-reveal:hover .dock-reveal__pill {
-			transform: translate3d(2px, 0, 0) scale3d(1.12, 1.04, 1);
-		}
-		.dock-reveal:hover .dock-reveal__grip {
-			opacity: 0;
-		}
-		.dock-reveal:hover .dock-reveal__chevron {
-			opacity: 1;
-		}
-	}
 	.is-expanded .dock-reveal {
 		opacity: 0;
-		transform: translate3d(-6px, -50%, 0);
+		transform: translate3d(-100%, -50%, 0);
 		pointer-events: none;
 	}
 	.desktop-dock {
@@ -290,7 +282,7 @@
 		max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
 		overflow-y: auto;
 		scrollbar-width: none;
-		padding: 8px 7px;
+		padding: 8px calc(var(--dock-button-inset) - 1px);
 		border: 1px solid var(--ui-desktop-pill-border, var(--ui-border));
 		border-radius: 22px;
 		background: var(--ui-desktop-pill-bg, color-mix(in srgb, var(--ui-surface) 90%, transparent));
@@ -301,18 +293,16 @@
 		);
 		backdrop-filter: var(--ui-desktop-pill-blur, blur(12px));
 		-webkit-backdrop-filter: var(--ui-desktop-pill-blur, blur(12px));
-		opacity: 0;
-		transform: translate3d(-18px, 0, 0) scale3d(0.95, 0.95, 1);
+		/* Slide the glass as a single surface. Scaling or fading its backdrop repaints the rim. */
+		transform: translate3d(calc(-100% - var(--dock-inset)), 0, 0);
 		visibility: hidden;
 		transition:
-			transform calc(180ms * var(--ui-motion-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1),
-			opacity calc(150ms * var(--ui-motion-scale, 1)) ease,
+			transform calc(180ms * var(--ui-motion-scale, 1)) cubic-bezier(0.28, 0.7, 0.35, 1),
 			visibility calc(180ms * var(--ui-motion-scale, 1));
 		pointer-events: none;
 	}
 	.is-expanded .desktop-dock {
-		opacity: 1;
-		transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+		transform: translate3d(0, 0, 0);
 		visibility: visible;
 		pointer-events: auto;
 	}
@@ -385,6 +375,7 @@
 		background: var(--ui-border);
 	}
 	@media (prefers-reduced-motion: reduce) {
+		.dock-reveal,
 		.desktop-dock {
 			transition: none;
 		}
