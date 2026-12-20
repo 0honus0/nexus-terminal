@@ -2,7 +2,7 @@
 
 与[仓库规则](../AGENTS.md)共同使用。浏览器 SDK 位于 `plugin/sdk`，只显式导出插件可用的契约。
 
-本端复审依据见 [H02](../docs/decisions/02-state.md)、[H03](../docs/decisions/03-settings.md)、[H04](../docs/decisions/04-ui.md)、[H05](../docs/decisions/05-logs.md)。按仓库规则同步记录后续决策。
+本端复审依据见 [H02](../docs/decisions/02-state.md)、[H03](../docs/decisions/03-settings.md)、[H04](../docs/decisions/04-ui.md)、[H05](../docs/decisions/05-logs.md)。按仓库规则同步记录后续决策。 HTTP 正文收发、取消和插件并发边界见 [H08](../docs/decisions/08-http-streams.md)。
 
 ## 模块依赖
 

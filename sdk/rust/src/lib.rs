@@ -33,8 +33,6 @@ pub struct Request {
     #[serde(default)]
     pub headers: BTreeMap<String, String>,
     #[serde(default)]
-    pub data: String,
-    #[serde(default)]
     pub upload: String,
 }
 
@@ -49,7 +47,8 @@ pub const INTERNAL: Problem = Problem(500, "HTTP_INTERNAL_ERROR");
 pub type Response = Result<(u16, Value), Problem>;
 
 pub mod host;
-pub use host::{Host, SecretChange, UploadChunk};
+pub mod http;
+pub use host::{Host, Input, SecretChange};
 
 /// Export one HTTP backend from a cdylib, using its Cargo package version.
 #[macro_export]

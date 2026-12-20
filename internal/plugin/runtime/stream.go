@@ -19,6 +19,7 @@ type transferKey struct{}
 type transfer struct {
 	mu         sync.Mutex
 	controller *http.ResponseController
+	pump       *inputPump
 }
 
 func (s *Service) transferContext(w http.ResponseWriter, r *http.Request, inst *Instance) (context.Context, func()) {
@@ -71,6 +72,9 @@ func (s *Service) transferContext(w http.ResponseWriter, r *http.Request, inst *
 		_ = t.controller.SetWriteDeadline(now)
 	}()
 	return ctx, func() {
+		if t.pump != nil {
+			t.pump.stop(t)
+		}
 		close(finished)
 		<-stopped // Do not touch the response writer after ServeHTTP returns.
 		cancel()
@@ -106,38 +110,60 @@ type upload struct {
 	inst   *Instance
 	id     string
 	reader io.Reader
+	// A stream has exactly one reader. Hand-off to a pump is permanent.
+	detached bool
+	buf      []byte
 }
 
 type chunk struct {
-	Data  []byte `json:"data"`
-	Done  bool   `json:"done"`
-	Error string `json:"error,omitempty"`
+	Data []byte
+	Done bool
 }
 
-func (inst *Instance) readUpload(ctx context.Context, input []byte) ([]byte, error) {
+type inputKey struct{}
+type outputKey struct{}
+type output struct {
+	owner   *Instance
+	data    []byte
+	written bool
+}
+
+func (inst *Instance) source(ctx context.Context, id string) (*upload, error) {
 	up, _ := ctx.Value(uploadKey{}).(*upload)
-	var req struct{ ID string }
-	if up == nil || up.inst != inst || json.Unmarshal(input, &req) != nil || req.ID != up.id {
+	if id == "" {
+		up, _ = ctx.Value(inputKey{}).(*upload)
+	}
+	if up == nil || up.inst != inst || up.id != id || up.detached {
 		return nil, errInvalid
 	}
-	if err := refreshDeadline(ctx, true); err != nil {
+	return up, nil
+}
+
+// The first byte is an EOF flag. The ABI copies the valid prefix synchronously.
+func (inst *Instance) readUpload(ctx context.Context, input []byte) ([]byte, error) {
+	up, err := inst.source(ctx, string(input))
+	if err != nil {
 		return nil, err
 	}
-	buf := make([]byte, 256<<10)
-	// Reading directly preserves the distinction between the normal end of
-	// a shorter chunk and HTTP's unexpected EOF for a truncated body.
-	n, err := up.reader.Read(buf)
-	done := errors.Is(err, io.EOF)
-	if err != nil && !done {
+	if err = refreshDeadline(ctx, true); err != nil {
 		return nil, err
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if up.buf == nil {
+		up.buf = make([]byte, 1+(256<<10))
 	}
-	if n == 0 && !done {
+	n, err := up.reader.Read(up.buf[1:])
+	up.buf[0] = 0
+	switch {
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
+	case errors.Is(err, io.EOF):
+		up.buf[0] = 1
+	case err != nil:
+		return nil, err
+	case n == 0:
 		return nil, io.ErrNoProgress
 	}
-	return json.Marshal(chunk{Data: buf[:n], Done: done})
+	return up.buf[:n+1], nil
 }
 
 func (inst *Instance) readStream(ctx context.Context, id string) (chunk, error) {
@@ -145,15 +171,19 @@ func (inst *Instance) readStream(ctx context.Context, id string) (chunk, error) 
 	if err != nil {
 		return chunk{}, err
 	}
-	data, err := inst.service.invoke(ctx, inst, "stream.handle", in)
+	out := &output{owner: inst}
+	data, err := inst.service.invoke(context.WithValue(ctx, outputKey{}, out), inst, "stream.handle", in)
 	if err != nil {
 		return chunk{}, err
 	}
-	var c chunk
-	if json.Unmarshal(data, &c) != nil || c.Error != "" || len(c.Data) == 0 && !c.Done {
+	var meta struct {
+		Done  *bool
+		Error string
+	}
+	if json.Unmarshal(data, &meta) != nil || meta.Done == nil || meta.Error != "" || len(out.data) == 0 && !*meta.Done {
 		return chunk{}, errInvalid
 	}
-	return c, nil
+	return chunk{Data: out.data, Done: *meta.Done}, nil
 }
 
 func (inst *Instance) download(ctx context.Context, w http.ResponseWriter, res result) {

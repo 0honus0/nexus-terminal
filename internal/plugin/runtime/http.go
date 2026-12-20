@@ -31,7 +31,6 @@ type request struct {
 	Session string            `json:"session"`
 	Headers map[string]string `json:"headers"`
 	Upload  string            `json:"upload,omitempty"`
-	Data    []byte            `json:"data,omitempty"`
 }
 
 func (s *Service) metadata(r *http.Request) (origin, session string) {
@@ -159,14 +158,6 @@ func (req *request) readBody(ctx context.Context, w http.ResponseWriter, r *http
 			}
 			return ctx
 		}
-	} else if r.ContentLength > 0 && r.ContentLength <= inline {
-		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, inline))
-		if err != nil {
-			web.Fail(w, 400, "HTTP_INVALID_REQUEST")
-			return nil
-		}
-		req.Data = data
-		return ctx
 	}
 	req.Upload = uuid.NewString()
 	return context.WithValue(ctx, uploadKey{}, &upload{inst: inst, id: req.Upload, reader: reader})
@@ -177,7 +168,6 @@ var codePattern = regexp.MustCompile("^[A-Z][A-Z0-9_]{0,127}$")
 type result struct {
 	Status  int
 	Body    json.RawMessage
-	Data    []byte
 	Stream  string
 	Headers map[string]string
 }
@@ -230,14 +220,6 @@ func respond(ctx context.Context, w http.ResponseWriter, inst *Instance, method 
 				w.Header().Set("Content-Type", "application/octet-stream")
 			}
 			inst.download(ctx, w, res)
-			return
-		}
-		if res.Data != nil {
-			if w.Header().Get("Content-Type") == "" {
-				w.Header().Set("Content-Type", "application/octet-stream")
-			}
-			w.WriteHeader(res.Status)
-			_, _ = w.Write(res.Data)
 			return
 		}
 		if len(res.Body) > 0 && res.Stream == "" {

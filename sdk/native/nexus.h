@@ -13,6 +13,15 @@ extern "C" {
 #define NEXUS_LOGIN_HANDLE "login.handle"
 #define NEXUS_METHOD_MAX 128
 #define NEXUS_BUFFER_MAX (4 * 1024 * 1024)
+/* All integers below are little-endian u32. Control metadata is UTF-8 JSON.
+ * pull: request id (empty for RPC) -> one EOF byte followed by raw data.
+ * push: one raw block per response turn -> {}.
+ * pipe (Linux): request id -> owned fd. Read [length][bytes] until length=0.
+ * plugin.stream: [metadata length][metadata][bytes] in both directions. */
+#define NEXUS_STREAM_PULL "stream.pull"
+#define NEXUS_STREAM_PUSH "stream.push"
+#define NEXUS_STREAM_PIPE "stream.pipe"
+#define NEXUS_PLUGIN_STREAM "plugin.stream"
 
 /* Bytes are borrowed for the duration of a call. Return 0 for a valid
  * response. The caller releases any non-NULL result using the supplying

@@ -427,3 +427,63 @@ it('插件 HTTP 和 WebSocket 共用归属路径，SDK 暴露同一 HTTP 错误�
 	expect(failure).toBeInstanceOf(PluginHttpError);
 	expect(failure).toMatchObject({ code: 'CONFLICT', status: 409 });
 });
+
+it('HTTP 流直接返回未消费的正文，多个请求的取消相互隔离', async () => {
+	const owner = new AbortController();
+	const { stream } = new PluginHttpClient('@test/fixture', owner.signal);
+	const one = new AbortController();
+	const calls: RequestInit[] = [];
+	const body = new ReadableStream<Uint8Array>();
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async (_: string, options: RequestInit) => {
+			calls.push(options);
+			return new Response(new ReadableStream<Uint8Array>());
+		}),
+	);
+	const [first, second] = await Promise.all([stream('a', { method: 'PUT', body, signal: one.signal }), stream('b')]);
+	expect(calls[0]).toMatchObject({ duplex: 'half', credentials: 'same-origin', redirect: 'error' });
+	expect(calls[0].body).toBe(body);
+	expect(first.bodyUsed).toBe(false);
+	expect(second.body?.locked).toBe(false);
+	one.abort();
+	expect(calls[0].signal?.aborted).toBe(true);
+	expect(calls[1].signal?.aborted).toBe(false);
+	owner.abort();
+	expect(calls[1].signal?.aborted).toBe(true);
+	await Promise.all([first.body?.cancel(), second.body?.cancel()]);
+});
+
+it('HTTP 流和 JSON 返回相同的插件错误', async () => {
+	const http = new PluginHttpClient('@test/fixture', new AbortController().signal);
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => Response.json({ type: 'about:blank', status: 409, code: 'CONFLICT' }, { status: 409 })),
+	);
+	await expect(http.stream('file')).rejects.toMatchObject({ status: 409, code: 'CONFLICT' });
+});
+
+it('HTTP 队列在响应消费或取消后释放名额，等待中的请求可单独取消', async () => {
+	const owner = new AbortController();
+	const http = new PluginHttpClient('@test/fixture', owner.signal);
+	expect(() => http.queue({ concurrency: 0 })).toThrow();
+	const queue = http.queue({ concurrency: 1 });
+	const fetcher = vi.fn(async () => new Response('bytes', { status: 206, headers: { 'x-test': 'yes' } }));
+	vi.stubGlobal('fetch', fetcher);
+	const first = await queue.stream('one');
+	expect(first.status).toBe(206);
+	expect(first.headers.get('x-test')).toBe('yes');
+	const stop = new AbortController();
+	const pending = queue.stream('skip', { signal: stop.signal });
+	const next = queue.stream('two');
+	stop.abort();
+	await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+	expect(fetcher).toHaveBeenCalledTimes(1);
+	await first.body?.cancel();
+	expect(await (await next).text()).toBe('bytes');
+	const last = await queue.stream('three');
+	owner.abort();
+	await expect(last.text()).rejects.toMatchObject({ name: 'AbortError' });
+	await expect(queue.stream('four')).rejects.toMatchObject({ name: 'AbortError' });
+	expect(fetcher).toHaveBeenCalledTimes(3);
+});

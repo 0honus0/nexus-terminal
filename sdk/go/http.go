@@ -22,16 +22,17 @@ type Request struct {
 	Origin  string            `json:"origin,omitempty"`
 	Session string            `json:"session,omitempty"`
 	Headers map[string]string `json:"headers,omitempty"`
-	Data    []byte            `json:"data,omitempty"`
-	Upload  string            `json:"upload,omitempty"`
+	upload  string
+	reader  io.Reader
 }
 
 type Response struct {
+	Pending       PendingRequest    `json:"-"`
 	Status        int               `json:"status"`
 	Body          any               `json:"body"`
-	Data          []byte            `json:"data,omitzero"`
+	Forward       ResponseForwarder `json:"-"`
 	Headers       map[string]string `json:"headers,omitempty"`
-	Stream        string            `json:"stream,omitempty"`
+	Stream        io.ReadCloser     `json:"-"`
 	ChallengeID   string            `json:"challengeId,omitempty"`
 	Authenticated bool              `json:"authenticated,omitempty"`
 }
@@ -63,17 +64,6 @@ type SocketResponse struct {
 	PollAfterMS int64   `json:"pollAfterMs,omitempty"`
 }
 
-type StreamRequest struct {
-	ID    string `json:"id"`
-	Event string `json:"event"`
-}
-
-type StreamResponse struct {
-	Data  []byte `json:"data,omitempty"`
-	Done  bool   `json:"done,omitempty"`
-	Error string `json:"error,omitempty"`
-}
-
 type Handler func(Storage, Request) Response
 type RPCHandler func(Storage, string, map[string]any) Response
 
@@ -85,7 +75,8 @@ type backend struct {
 	ready          func(Storage, string) bool
 	rpc            RPCHandler
 	socket         func(Storage, SocketRequest) SocketResponse
-	stream         func(Storage, StreamRequest) StreamResponse
+	bodies         map[string]*responseBody
+	pending        map[string]pendingCall
 	onTick, onStop func(Storage)
 	shutdown       func()
 }
@@ -111,8 +102,6 @@ func RegisterRPC(fn RPCHandler) { instance.rpc = fn }
 
 func RegisterWS(fn func(Storage, SocketRequest) SocketResponse) { instance.socket = fn }
 
-func RegisterStream(fn func(Storage, StreamRequest) StreamResponse) { instance.stream = fn }
-
 func RegisterTick(fn func(Storage)) { instance.onTick = fn }
 
 func OnStop(fn func(Storage)) { instance.onStop = fn }
@@ -126,8 +115,9 @@ func (b *backend) registration() any {
 		enabled bool
 	}{
 		{"login.status", b.ready != nil}, {"login.handle", b.login != nil},
-		{"http.handle", b.handle != nil}, {"rpc.handle", b.rpc != nil}, {"ws.handle", b.socket != nil}, {"stream.handle", b.stream != nil},
-		{"plugin.tick", b.onTick != nil}, {"plugin.stop", b.onStop != nil},
+		{"http.handle", b.handle != nil}, {"rpc.handle", b.rpc != nil}, {"ws.handle", b.socket != nil}, {"stream.handle", b.handle != nil},
+		{"request.resume", b.handle != nil || b.rpc != nil},
+		{"plugin.tick", b.onTick != nil}, {"plugin.stop", b.onStop != nil || b.handle != nil || b.rpc != nil},
 	} {
 		if entry.enabled {
 			methods = append(methods, entry.name)
@@ -159,15 +149,24 @@ func (b *backend) dispatch(method string, input []byte) []byte {
 		}
 		result = Response{Status: 200, Body: map[string]bool{"ready": b.ready(host, *req.Origin)}}
 	case method == "login.handle" && b.login != nil, method == "http.handle" && b.handle != nil:
-		var req Request
-		if !decode(&req) || req.Method == "" || req.Path == "" {
+		var req struct {
+			Request
+			Upload string `json:"upload,omitempty"`
+		}
+		if !decode(&req) || req.Method == "" || req.Path == "" || req.Upload != "" && req.Body != nil {
 			result = Problem(400, "HTTP_INVALID_REQUEST")
 		} else {
 			handle := b.handle
 			if method == "login.handle" {
 				handle = b.login
 			}
-			result = handle(host, req)
+			if req.Upload != "" {
+				req.upload = req.Upload
+				req.reader = &requestReader{host: host, id: req.Upload}
+			} else {
+				req.reader = bytes.NewReader(nil)
+			}
+			return b.reply(method, handle(host, req.Request))
 		}
 	case method == "rpc.handle" && b.rpc != nil:
 		var req struct {
@@ -180,24 +179,39 @@ func (b *backend) dispatch(method string, input []byte) []byte {
 		if req.Input == nil {
 			req.Input = map[string]any{}
 		}
-		result = b.rpc(host, req.Method, req.Input)
+		return b.reply(method, b.rpc(host, req.Method, req.Input))
+	case method == "request.resume" && (b.rpc != nil || b.handle != nil):
+		var req struct {
+			ID     string
+			Cancel bool
+		}
+		if !decode(&req) || req.ID == "" {
+			return nil
+		}
+		return b.resume(host, req.ID, req.Cancel)
 	case method == "ws.handle" && b.socket != nil:
 		var req SocketRequest
 		if !decode(&req) || req.ID == "" {
 			return nil
 		}
 		result = b.socket(host, req)
-	case method == "stream.handle" && b.stream != nil:
-		var req StreamRequest
+	case method == "stream.handle" && b.handle != nil:
+		var req struct{ ID, Event string }
 		if !decode(&req) || req.ID == "" {
 			return nil
 		}
-		result = b.stream(host, req)
+		return b.readResponse(host, req.ID, req.Event)
 	case method == "plugin.tick" && b.onTick != nil:
 		b.onTick(host)
 		result = struct{}{}
-	case method == "plugin.stop" && b.onStop != nil:
-		b.onStop(host)
+	case method == "plugin.stop" && (b.onStop != nil || b.handle != nil || b.rpc != nil):
+		for id := range b.pending {
+			b.resume(host, id, true)
+		}
+		b.closeBodies()
+		if b.onStop != nil {
+			b.onStop(host)
+		}
 		result = struct{}{}
 	default:
 		return nil

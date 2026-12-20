@@ -54,9 +54,6 @@ func TestHostRequests(t *testing.T) {
 	if got := Call(expect("plugin.call", `{"pluginId":"provider","method":"read","input":1}`, `{"status":409,"body":"busy"}`), "provider", "read", 1); got.Status != 409 || got.Body != "busy" {
 		t.Fatal(got)
 	}
-	if data, done, err := ReadUpload(expect("upload.read", `{"id":"stream"}`, `{"data":"YQ==","done":true}`), "stream"); err != nil || !done || string(data) != "a" {
-		t.Fatal(data, done, err)
-	}
 	if got, err := Seal(expect("crypto.seal", `{"value":"a"}`, `{"value":"b"}`), "a"); err != nil || got != "b" {
 		t.Fatal(got, err)
 	}
@@ -110,9 +107,9 @@ func TestHostReplyValidation(t *testing.T) {
 			t.Fatal(reply)
 		}
 	}
-	for _, reply := range []string{`{"data":"YQ=="}`, `{"done":true}`, `{"data":"!","done":true}`, `{"data":"","done":false}`} {
+	for _, reply := range []string{"", "\x02", "not a frame"} {
 		host.Reply(reply)
-		if _, _, err := ReadUpload(s, "stream"); err == nil {
+		if _, _, err := readUpload(s, "stream"); err == nil {
 			t.Fatal(reply)
 		}
 	}

@@ -37,5 +37,5 @@ func read(store nexus.Storage, provider, id string) nexus.Response {
 
 - 在清单声明 [登录接口](../../docs/native-plugins.md)，用 `nexus.RegisterLogin(ready, handle)` 注册来源就绪检查和登录处理。重定向登录插件在开始步骤中用 `Response.ChallengeID` 返回独立的 32 字节随机值，按无填充 base64url 编码。浏览器完成时提交同一个 `challengeId`。宿主用它选择挑战并在转发前移除此字段。插件自行校验协议参数，仅在完成步骤通过后设置 `Response.Authenticated`。
 - `RegisterWS` 处理 open、message、poll、close，通过 `SocketResponse` 返回有序帧和可选关闭码。空轮询且不关闭时可用 `PollAfterMS` 建议下次轮询间隔。宿主将正数限制在 4 至 1000 毫秒，零值沿用默认退避。
-- `RegisterStream` 以 `Response.Stream` 标识已打开的数据流，按 read、close 事件读取或释放。请求的二进制正文使用 `Request.Data` 或 `Request.Upload`，后者通过 `data, done, err := nexus.ReadUpload(store, req.Upload)` 逐块读取。成功时先处理已解码的 data，再检查 done。注册流处理后，超过 1 MiB 的 JSON 也走 `Request.Upload`，由插件读取并校验。
+- [HTTP 收发](../../docs/http-streams.md)使用 `req.Reader()` 和 `Response{Stream: source}`。响应源实现 io.ReadCloser，SDK 自动注册并负责关闭。二进制 RPC 使用 `CallStream`、`RPCInput`、`RPCOutput`。Linux 异步输入使用 `TakeInput`。HTTP 或 RPC 处理函数可返回 `Response{Pending: job}` 让出调用槽位，任务实现 `PendingRequest`，SDK 管理恢复、取消和关闭。
 - `RegisterTick` 注册定时处理。停用时 `OnStop` 可以关闭依赖持有的资源，随后 `OnShutdown` 释放本地资源。后台协程不能保留已结束请求的存储或回调。

@@ -2,7 +2,7 @@
 
 与[仓库规则](../AGENTS.md)共同使用。浏览器 SDK 遵守 [frontend/AGENTS.md](../frontend/AGENTS.md)。
 
-本端复审依据见 [H01](../docs/decisions/01-runtime.md)、[H02](../docs/decisions/02-state.md)。按仓库规则同步记录后续决策。
+本端复审依据见 [H01](../docs/decisions/01-runtime.md)、[H02](../docs/decisions/02-state.md)。按仓库规则同步记录后续决策。 HTTP 正文收发、取消和插件并发边界见 [H08](../docs/decisions/08-http-streams.md)。
 
 - `native` 的 C ABI、`go` 和 `rust` 绑定只提供通用能力。本体需要的扩展由 SDK 定义接口，插件按清单注册。禁止在 SDK 中引入具体插件、私有字段和业务方法。登录与存储见 [H07](../docs/decisions/07-extensions.md)。
 - 公开枚举和错误码由对应契约统一定义。绑定按契约映射取值和含义，调用方使用公开常量。浏览器综合状态只由浏览器 SDK 导出。

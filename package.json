@@ -35,6 +35,7 @@
   "dependencies": {
     "@dagrejs/graphlib": "^4.0.7",
     "fast-json-patch": "^3.1.1",
+    "p-queue": "^9.3.5",
     "p-timeout": "^8.1.0",
     "pino": "^10.4.0",
     "semver": "^7.8.6",

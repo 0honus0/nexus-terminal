@@ -56,9 +56,6 @@ func TestProviderDispatch(t *testing.T) {
 			}
 			return SocketResponse{Frames: []Frame{{Data: r.Data, Binary: true}}}
 		},
-		stream: func(s Storage, r StreamRequest) StreamResponse {
-			return StreamResponse{Done: true, Data: []byte(r.ID)}
-		},
 		onTick: func(Storage) { calls = append(calls, "tick") },
 		onStop: func(Storage) { calls = append(calls, "stop") },
 	}
@@ -70,7 +67,6 @@ func TestProviderDispatch(t *testing.T) {
 		{"rpc.handle", `{"method":"read","input":{"id":"record"}}`, `{"status":200,"body":{"id":"record"}}`},
 		{"ws.handle", `{"id":"ws","event":"message","data":"AQI="}`, `{"frames":[{"data":"AQI=","binary":true}]}`},
 		{"ws.handle", `{"id":"ws","event":"poll"}`, `{"pollAfterMs":1000}`},
-		{"stream.handle", `{"id":"id","event":"read"}`, `{"data":"aWQ=","done":true}`},
 		{"plugin.tick", "{}", "{}"}, {"plugin.stop", "{}", "{}"},
 		{"rpc.handle", `{"method":""}`, ""}, {"ws.handle", "{}", ""}, {"stream.handle", "{}", ""},
 	} {
@@ -80,21 +76,6 @@ func TestProviderDispatch(t *testing.T) {
 	}
 	if len(calls) != 2 || calls[0] != "tick" || calls[1] != "stop" {
 		t.Fatal(calls)
-	}
-}
-
-func TestEmptyBinaryResponse(t *testing.T) {
-	for _, tc := range []struct {
-		data []byte
-		want string
-	}{
-		{nil, `{"status":200,"body":null}`},
-		{[]byte{}, `{"status":200,"body":null,"data":""}`},
-	} {
-		got, err := json.Marshal(Response{Status: 200, Data: tc.data})
-		if err != nil || string(got) != tc.want {
-			t.Fatalf("got %s, want %s, err %v", got, tc.want, err)
-		}
 	}
 }
 

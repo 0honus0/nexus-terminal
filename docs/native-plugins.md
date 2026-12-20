@@ -54,13 +54,15 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory ../plugin/dist/native
 }
 ```
 
-通过会话认证的请求使用 `/api/plugins/{编码后的插件名}/{路径}`。宿主保留内置路由的优先级，按活动实例分发 `http.handle`。宿主传递方法、相对路径、不重复的查询参数、外部源、会话摘要以及允许的文件请求头。浏览器 Cookie 和授权头不会传给插件。不超过 1 MiB 的 JSON 正文使用 `body` 对象。声明 `stream.handle` 的插件通过 `upload` 接收更大的 JSON 并校验内容。小型二进制使用 Base64 的 `data`。较大的二进制或未知长度的上传使用请求内的 `upload` 句柄。
+前后端收发示例见 [HTTP 正文接口](http-streams.md)。以下字段描述 ABI 内部传输。
 
-- `http.handle` 返回 `{status, body?, headers?, data?, stream?}`。允许 2xx，204 无正文。错误使用 4xx 或 5xx 和 `{"code":"稳定标识"}`。宿主过滤响应头和内容类型，禁止插件设置会话 Cookie。
+通过会话认证的请求使用 `/api/plugins/{编码后的插件名}/{路径}`。宿主保留内置路由的优先级，按活动实例分发 `http.handle`。宿主传递方法、相对路径、不重复的查询参数、外部源、会话摘要以及允许的文件请求头。浏览器 Cookie 和授权头不会传给插件。不超过 1 MiB 的 JSON 正文使用 `body` 对象。声明 `stream.handle` 的插件通过 `upload` 接收更大的 JSON 并校验内容。非空二进制正文一律使用请求内的 `upload` 句柄。
+
+- `http.handle` 返回 `{status, body?, headers?, stream?}`。允许 2xx，204 无正文。错误使用 4xx 或 5xx 和 `{"code":"稳定标识"}`。宿主过滤响应头和内容类型，禁止插件设置会话 Cookie。
 - 注册 `http.resume` 后，`http.handle` 可返回 `{rpc,state,discard?}`，让宿主在实例外等待一次依赖调用。原实例在恢复时复核会话归属并处理结果。取消、暂停或替换导致结果无法交付时，宿主按声明调用依赖的关闭方法。详见 [Rust SDK](../sdk/rust/README.md)。
-- 普通 HTTP 和 RPC 处理程序可注册 `request.resume` 和必需的 `plugin.stop`。在 `http.handle` 或 `rpc.handle` 中返回 `{"wait":"票据"}`，宿主释放本实例调用槽，在原请求中每 20 ms 以 `request.resume` 和 `{"id":"票据"}` 续调。等待期间复用同一票据（1 至 128 个 ASCII 字母、数字、点、下划线或短横线），结束时返回原来约定的响应。每次调用仍是串行的。首次让出后最多等待 4 分钟，原请求更早的截止时间有效。不能跨调用借用回调或输入内存，也不能持有可覆盖其他写入的旧快照。
+- 普通 HTTP 和 RPC 处理程序可注册 `request.resume` 和必需的 `plugin.stop`。在 `http.handle` 或 `rpc.handle` 中返回 `{"wait":"票据"}`，宿主释放本实例调用槽，在原请求中每 20 ms 以 `request.resume` 和 `{"id":"票据"}` 续调。等待期间复用同一票据（1 至 128 个 ASCII 字母、数字、点、下划线或短横线），结束时返回原来约定的响应。每次调用仍是串行的。普通操作首次让出后最多等待 4 分钟，流式管道按读写空闲时间回收，原请求更早的截止时间有效。不能跨调用借用回调或输入内存，也不能持有可覆盖其他写入的旧快照。
 - 请求取消、超时或暂停导致续调中断时，宿主只向原实例投递 `{"id":"票据","cancel":true}`，暂停回滚后排空。此时只能调用依赖的关闭方法，成功返回 `{}`。实例被替换或停用时，`plugin.stop` 负责回收所有剩余任务。票据需由插件限量并支持重复取消；成功返回的资源已经移交，不能因同时取消而重复释放。此能力不变更 ABI v1 函数表。没有注册该事件的插件不进入续调；不认识该事件的旧宿主拒绝插件注册，更新时先升级宿主。
-- `stream.handle` 按 `{id,event}` 处理 read、close，返回 `{data?,done,error?}`。宿主写完一块再读下一块。上传通过 `upload.read` 逐块消费，单次最多 256 KiB。请求取消、注销和停用会中断等待，实例替换后旧流不能转发到新实例。
+- `stream.handle` 按 `{id,event}` 处理 read、close，通过 `stream.push` 写一个原始块，返回 `{done,error?}`。宿主写完一块再读下一块。上传通过 `stream.pull` 逐块消费，单次最多 256 KiB。请求取消、注销和停用会中断等待，实例替换后旧流不能转发到新实例。
 - `ws.handle` 处理 open、message、poll 和 close。事件含连接 ID、路径、查询参数、来源、会话摘要和可选二进制帧。返回有序帧数组与可选关闭码。每次 `poll` 立即返回。宿主默认从 4 ms 开始轮询，连续空响应时逐次加倍，最多 64 ms。仅当 `poll` 无帧且无关闭码时，插件可返回 `{"pollAfterMs":1000}` 建议下一次轮询间隔。宿主将正整数限制在 4 至 1000 ms，缺省或非正值沿用默认退避。发出帧或收到客户端消息后恢复 4 ms 轮询。客户端输入、关闭和会话撤销独立于轮询定时器。仅在可预知下次产生数据的时间或只检查会话存续时使用此建议，其他请求触发的插件内部关闭要等到下次轮询才会通知客户端。
 - `rpc.handle` 接收 `{method,input}`，返回 `{status,body}`。仅可调用清单声明的直接依赖。依赖图拒绝环路。内部插件互信，公开 RPC 可由声明依赖的插件直接使用，宿主不按业务方法设置调用方名单。RPC 没有浏览器路由。调用方不能直接读取其他插件的存储或密钥。
 - 每个实例串行接收调用。可选 `plugin.tick` 每 250 ms 处理后台任务，`plugin.stop` 在排空后调用，仅允许通过依赖关闭资源。注册时无法写入存储。业务方法返回后不能继续使用宿主回调。暂停或停用会取消在途定时任务及下游调用，进入原生库后需要插件检查 `request.cancelled` 并主动返回。被占用或暂停的实例保留 WebSocket 和流的关闭事件，恢复后先清理。定时任务和停止事件成功时返回 `{}`，业务错误返回 `{status,body:{code}}`。宿主仅记录插件标识、事件和稳定错误码。
@@ -71,7 +73,7 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory ../plugin/dist/native
 
 ## 宿主回调
 
-[Rust SDK](../sdk/rust/README.md#宿主能力) 和 [Go SDK](../sdk/go/README.md#宿主能力) 在当前调用内封装以下能力。Go 包函数以处理函数收到的 `store` 为首个参数。上传分块在传输时使用 Base64，两端 SDK 都返回解码后的字节。SDK 入口不授予额外权限。
+[Rust SDK](../sdk/rust/README.md#宿主能力) 和 [Go SDK](../sdk/go/README.md#宿主能力) 在当前调用内封装以下能力。Go 包函数以处理函数收到的 `store` 为首个参数。二进制正文直接使用 ABI v1 的字节缓冲区。SDK 入口不授予额外权限。
 
 | 宿主回调            | 输入                            | 返回                     | Rust                       | Go                     |
 | ------------------- | ------------------------------- | ------------------------ | -------------------------- | ---------------------- |
@@ -83,7 +85,10 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory ../plugin/dist/native
 | `host.uuid`         | `{}`                            | `{id}`                   | `host.uuid`                | `nexus.UUID`           |
 | `plugin.call`       | `{pluginId,method,input}`       | `{status,body}`          | `host.rpc().call`          | `nexus.Call`           |
 | `request.cancelled` | `{}`                            | `{cancelled}`            | `host.request().cancelled` | `nexus.Cancelled`      |
-| `upload.read`       | `{id}`                          | `{data,done}`            | `host.upload().read`       | `nexus.ReadUpload`     |
+| `stream.pull`       | UTF-8 句柄，RPC 传空串          | 1 字节结束标志和原始块   | `req.reader(host)`         | `req.Reader()`         |
+| `stream.push`       | 原始块                          | `{}`                     | `host.output`              | `nexus.RPCOutput`      |
+| `stream.pipe`       | 同 pull                         | Linux 独占读端           | `http::AsyncInput`         | `nexus.TakeInput`      |
+| `plugin.stream`     | 控制帧和原始块                  | 响应帧和原始块           | `host.rpc().stream`        | `nexus.CallStream`     |
 | `state.publish`     | `{name,state}`                  | `{}`                     | `host.state().publish`     | `nexus.Publish`        |
 | `crypto.seal`       | `{value}`                       | `{value}`                | `host.crypto().seal`       | `nexus.Seal`           |
 | `crypto.open`       | `{value}`                       | `{value}`                | `host.crypto().open`       | `nexus.Open`           |
@@ -161,3 +166,9 @@ NEXUS_TEST_IMAGE=nexus-terminal:go-local go test -count=1 -run '^TestNativeImage
 测试只使用可信的本地构建目录、临时账号和随机回环端口。容器测试需要 Linux Docker，使用 host 网络从临时仓库安装全部十个包，验证读写与停启，结束时删除测试容器及其数据卷。
 
 直传与远端归档另有[隔离集成用例](../tests/host/direct_linux_test.go)，需要 Linux 测试机、回环专用网络命名空间和创建临时 chroot 的权限。依赖和命令见测试文件开头。两个对端均使用临时账户、密钥和目录。
+
+### 二进制帧
+
+`plugin.stream` 的请求和响应均以小端 u32 表示 JSON 元数据字节数，紧跟元数据和可选原始块。元数据沿用普通 RPC 的请求与响应结构。请求可增加 `upload` 移交本次 HTTP 输入，或增加 `forward: true` 直接把依赖的响应块转发给当前输出。移交输入和内联块互斥。每次调用仅允许拥有者写一次输出，句柄不能跨实例或请求使用。
+
+`stream.pipe` 在 Linux 上返回小端 u32 文件描述符。管道中的每块为小端 u32 长度和对应字节，长度零表示正常结束。提前关闭或短帧表示失败。进程内缓冲区所有权见 [nexus.h](../sdk/native/nexus.h)。传输协议变更需要同时升级宿主、SDK 和相关插件。

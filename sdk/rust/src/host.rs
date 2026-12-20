@@ -1,7 +1,6 @@
 //! Synchronous capabilities borrowed from the current plugin invocation.
 
 use crate::{ffi, Problem, Response, INTERNAL, INVALID_RESPONSE};
-use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::ffi::CStr;
@@ -10,12 +9,31 @@ pub trait Host {
     /// Raw callback transport. Plugin handlers should use the scoped methods below.
     fn invoke(&self, method: &CStr, input: Value) -> Result<Value, Problem>;
 
+    #[doc(hidden)]
+    fn binary(&self, _method: &CStr, _input: &[u8]) -> Result<Vec<u8>, Problem> {
+        Err(INTERNAL)
+    }
+
+    /// Claim the current HTTP or RPC input for a worker. Only the descriptor
+    /// crosses the invocation boundary. The host never exports its callback.
+    fn take_input(&self, _id: &str) -> Result<std::fs::File, Problem> {
+        Err(INTERNAL)
+    }
+
     fn uuid(&self) -> Result<String, Problem> {
         string(self.invoke(c"host.uuid", json!({}))?, "id")
     }
 }
 
 impl Host for ffi::Callbacks {
+    fn binary(&self, method: &CStr, input: &[u8]) -> Result<Vec<u8>, Problem> {
+        self.invoke_bytes(method, input, |data| Ok(data.to_vec()))
+    }
+    #[cfg(unix)]
+    fn take_input(&self, id: &str) -> Result<std::fs::File, Problem> {
+        ffi::Callbacks::take_input(self, id.as_bytes())
+    }
+
     fn invoke(&self, method: &CStr, input: Value) -> Result<Value, Problem> {
         self.call(method, input)
     }
@@ -40,10 +58,6 @@ impl dyn Host + '_ {
 
     pub fn request(&self) -> RequestContext<'_> {
         RequestContext(self)
-    }
-
-    pub fn upload(&self) -> Upload<'_> {
-        Upload(self)
     }
 
     pub fn crypto(&self) -> Crypto<'_> {
@@ -118,9 +132,59 @@ impl Secret<'_> {
     }
 }
 
+/// A block, or a handoff of the unconsumed HTTP request body.
+pub enum Input<'a> {
+    Bytes(&'a [u8]),
+    Request(&'a crate::Request),
+}
+
 pub struct Rpc<'a>(&'a dyn Host);
 
 impl Rpc<'_> {
+    /// Transfer a request body or a bounded byte block. Forward sends
+    /// the provider's block straight into the calling response.
+    pub fn stream(
+        &self,
+        plugin_id: &str,
+        method: &str,
+        input: Value,
+        source: Input<'_>,
+        forward: bool,
+    ) -> Result<(u16, Value, Vec<u8>), Problem> {
+        let mut meta = json!({"pluginId":plugin_id,"method":method,"forward":forward});
+        meta["input"] = input;
+        let data = match source {
+            Input::Bytes(b) => b,
+            Input::Request(r) if !r.upload.is_empty() && r.body.is_null() => {
+                meta["upload"] = json!(r.upload);
+                &[][..]
+            }
+            Input::Request(r) if r.upload.is_empty() && r.body.is_null() => &[][..],
+            _ => return Err(crate::INVALID),
+        };
+        let mut wire = vec![0; 4];
+        serde_json::to_writer(&mut wire, &meta).map_err(|_| INTERNAL)?;
+        if wire.len().saturating_add(data.len()) > 4 << 20 {
+            return Err(crate::INVALID);
+        }
+        let size = (wire.len() - 4) as u32;
+        wire[..4].copy_from_slice(&size.to_le_bytes());
+        wire.extend_from_slice(data);
+        let mut out = self.0.binary(c"plugin.stream", &wire)?;
+        let head = out.get(..4).ok_or(INVALID_RESPONSE)?;
+        let n = u32::from_le_bytes(head.try_into().map_err(|_| INVALID_RESPONSE)?) as usize;
+        if n > out.len() - 4 {
+            return Err(INVALID_RESPONSE);
+        }
+        let mut reply: Value =
+            serde_json::from_slice(&out[4..4 + n]).map_err(|_| INVALID_RESPONSE)?;
+        let Some(status @ 200..=599) = reply["status"].as_u64() else {
+            return Err(INVALID_RESPONSE);
+        };
+        out.drain(..4 + n);
+        Ok((status as u16, reply["body"].take(), out))
+    }
+
     /// A dependency's 4xx or 5xx response is still a successful callback.
     pub fn call(&self, plugin_id: &str, method: &str, input: Value) -> Response {
         let mut request = json!({"pluginId":plugin_id,"method":method});
@@ -153,29 +217,6 @@ impl RequestContext<'_> {
             .0
             .invoke(c"request.cancelled", json!({}))
             .is_ok_and(|reply| reply["cancelled"] == false)
-    }
-}
-
-pub struct Upload<'a>(&'a dyn Host);
-
-#[derive(Debug, PartialEq)]
-pub struct UploadChunk {
-    pub data: Vec<u8>,
-    pub done: bool,
-}
-
-impl Upload<'_> {
-    /// A final chunk may still contain bytes.
-    pub fn read(&self, id: &str) -> Result<UploadChunk, Problem> {
-        let reply = self.0.invoke(c"upload.read", json!({"id":id}))?;
-        let done = reply["done"].as_bool().ok_or(INTERNAL)?;
-        let data = STANDARD
-            .decode(reply["data"].as_str().ok_or(INTERNAL)?)
-            .map_err(|_| INTERNAL)?;
-        if data.is_empty() && !done {
-            return Err(INTERNAL);
-        }
-        Ok(UploadChunk { data, done })
     }
 }
 

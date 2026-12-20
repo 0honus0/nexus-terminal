@@ -16,6 +16,7 @@ func (s *Service) resumable(ctx context.Context, inst *Instance, method string, 
 	s.mu.Unlock()
 
 	var ticket string
+	var timed bool
 	defer func() {
 		if err != nil && ticket != "" {
 			// Bind cleanup to the same image. A paused instance drains it
@@ -57,9 +58,17 @@ func (s *Service) resumable(ctx context.Context, inst *Instance, method string, 
 			ticket = *pending.Wait
 			method = "request.resume"
 			input, _ = json.Marshal(map[string]string{"id": ticket})
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(ctx, 4*time.Minute)
-			defer cancel()
+		}
+		// I/O has its own idle deadlines while input is flowing. Once it
+		// drains, apply the normal limit even if a worker stops reporting.
+		if !timed {
+			t, _ := ctx.Value(transferKey{}).(*transfer)
+			if t == nil || t.pump == nil || t.pump.finished() {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 4*time.Minute)
+				defer cancel()
+				timed = true
+			}
 		}
 		select {
 		case <-time.After(20 * time.Millisecond):

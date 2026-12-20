@@ -2,8 +2,8 @@ package runtime
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -21,7 +21,7 @@ func (truncatedReader) Read(buf []byte) (int, error) {
 
 func TestUploadEndOfBody(t *testing.T) {
 	inst := &Instance{}
-	req := []byte(`{"id":"test"}`)
+	req := []byte("test")
 	up := &upload{id: "test", inst: inst, reader: truncatedReader{}}
 	ctx := context.WithValue(t.Context(), uploadKey{}, up)
 	if _, err := inst.readUpload(ctx, req); !errors.Is(err, io.ErrUnexpectedEOF) {
@@ -34,9 +34,62 @@ func TestUploadEndOfBody(t *testing.T) {
 	}{{"small", false}, {"", true}} {
 		raw, err := inst.readUpload(ctx, req)
 		var got chunk
-		if err != nil || json.Unmarshal(raw, &got) != nil || string(got.Data) != want.text || got.Done != want.done {
+		if err != nil || decodeChunk(raw, &got) != nil || string(got.Data) != want.text || got.Done != want.done {
 			t.Fatalf("unexpected upload chunk: %s, %v", raw, err)
 		}
+	}
+}
+
+type uploadReader func([]byte) (int, error)
+
+func (read uploadReader) Read(buf []byte) (int, error) { return read(buf) }
+
+func TestUploadReusesBufferOnlyWithinRequest(t *testing.T) {
+	inst := new(Instance)
+	var previous *byte
+	for range 2 {
+		var first *byte
+		up := &upload{id: "test", inst: inst, reader: uploadReader(func(buf []byte) (int, error) {
+			if first == nil {
+				first = &buf[0]
+				if first == previous {
+					t.Fatal("requests shared a read buffer")
+				}
+				return copy(buf, "long first block"), nil
+			}
+			if first != &buf[0] {
+				t.Fatal("allocated a new buffer for a short read")
+			}
+			return copy(buf, "end"), io.EOF
+		})}
+		ctx := context.WithValue(t.Context(), uploadKey{}, up)
+		for _, want := range []string{"long first block", "end"} {
+			raw, err := inst.readUpload(ctx, []byte("test"))
+			var c chunk
+			if err != nil || decodeChunk(raw, &c) != nil || string(c.Data) != want || c.Done != (want == "end") {
+				t.Fatalf("unexpected chunk %q: %v", raw, err)
+			}
+		}
+		previous = first
+	}
+}
+
+func BenchmarkReadUpload(b *testing.B) {
+	for _, size := range []int{16 << 10, 64 << 10, 256 << 10} {
+		b.Run(fmt.Sprintf("%dKiB", size>>10), func(b *testing.B) {
+			inst := new(Instance)
+			data := make([]byte, size)
+			up := &upload{id: "test", inst: inst, reader: uploadReader(func(buf []byte) (int, error) { return copy(buf, data), nil })}
+			ctx := context.WithValue(b.Context(), uploadKey{}, up)
+			req := []byte("test")
+			b.SetBytes(int64(size))
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := inst.readUpload(ctx, req); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }
 
@@ -70,7 +123,7 @@ func TestTransferInterruptsBlockedUpload(t *testing.T) {
 				defer func() { <-inst.slot }()
 				up := &upload{id: "local", inst: inst, reader: waitingReader{r.Body, entered}}
 				ctx = context.WithValue(ctx, uploadKey{}, up)
-				_, err := inst.readUpload(ctx, []byte(`{"id":"local"}`))
+				_, err := inst.readUpload(ctx, []byte("local"))
 				if err == nil || ctx.Err() == nil {
 					result <- errors.New("read finished without cancellation")
 					return
@@ -210,7 +263,7 @@ func TestJSONUpload(t *testing.T) {
 			if req.Upload == "" || req.Body != nil {
 				t.Fatal("expected an upload")
 			}
-			id, _ := json.Marshal(map[string]string{"id": req.Upload})
+			id := []byte(req.Upload)
 			if _, err := new(Instance).readUpload(ctx, id); err == nil {
 				t.Fatal("foreign upload")
 			}
@@ -218,7 +271,7 @@ func TestJSONUpload(t *testing.T) {
 			for {
 				raw, err := inst.readUpload(ctx, id)
 				var c chunk
-				if err != nil || json.Unmarshal(raw, &c) != nil {
+				if err != nil || decodeChunk(raw, &c) != nil {
 					t.Fatalf("bad chunk: %v", err)
 				}
 				got.Write(c.Data)
@@ -231,4 +284,13 @@ func TestJSONUpload(t *testing.T) {
 			}
 		})
 	}
+}
+
+func decodeChunk(raw []byte, c *chunk) error {
+	if len(raw) < 1 || raw[0] > 1 {
+		return errInvalid
+	}
+	c.Done = raw[0] == 1
+	c.Data = raw[1:]
+	return nil
 }

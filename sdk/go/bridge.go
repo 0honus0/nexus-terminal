@@ -99,13 +99,23 @@ func nexusGoShutdown() {
 	shutdown := instance.shutdown
 	instance.name, instance.version = "", ""
 	instance.handle = nil
+	instance.login, instance.ready = nil, nil
 	instance.rpc = nil
 	instance.socket = nil
-	instance.stream = nil
+	pending := instance.pending
+	instance.pending = nil
+	bodies := instance.bodies
+	instance.bodies = nil
 	instance.onTick = nil
 	instance.onStop = nil
 	instance.shutdown = nil
 	instance.mu.Unlock()
+	for _, call := range pending {
+		func() { defer func() { _ = recover() }(); call.work.Close() }()
+	}
+	for _, body := range bodies {
+		func() { defer func() { _ = recover() }(); _ = body.Close() }()
+	}
 
 	// The host keeps the image mapped. Even a panicking hook must not leave
 	// the previous handlers reachable or unwind across the C boundary.

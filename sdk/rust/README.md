@@ -74,8 +74,7 @@ fn dispatch(_host: &dyn Host, method: &str, input: Value) -> Result<Value, Probl
 }
 ```
 
-- `Request` 还提供宿主传入的 origin、登录会话标识 session、已筛选的小写 headers、Base64 编码的 data 和流式上传标识 upload。用 `host.upload().read(&req.upload)?` 读取分块，先处理已解码的 `chunk.data`，再检查 `chunk.done`。SDK 会拒绝无进展的空块。声明 `stream.handle` 的插件还会通过 upload 收到超过 1 MiB 的 JSON 正文，需在回调内读取并校验。
-- HTTP 返回 stream 标识后，宿主通过 `stream.handle` 发送 read 和 close 事件。每次读取返回 Base64 编码的 data 和 done。处理完毕或关闭后释放该流。
+- [HTTP 收发](../../docs/http-streams.md)使用 `req.reader(host)?`、`req.bytes(host, limit)?`、`req.json::<T>(host)?` 和 `http::Bodies`。会话、来源和小写请求头仍由 Request 提供。二进制 RPC 使用 `host.rpc().stream`、`host.input()` 和 `host.output()`。Linux 异步输入使用可选的 `tokio` 特性与 `http::AsyncInput`。
 - `ws.handle` 接收 open、message、poll 和 close 事件，按 id 跟踪连接。返回 frames 数组或 close 状态码。poll 无输出时立即返回空对象。
 - `rpc.handle` 接收 method 和 input，返回 status 与 body。调用已声明依赖的公开方法使用 `host.rpc().call(id, name, args)?`，需检查返回的业务状态。
 - `plugin.tick` 用于分步推进任务与清理过期状态。`plugin.stop` 用于清理插件持有的资源，跨插件调用仅允许关闭操作。绝不能在回调返回后保存或继续使用宿主句柄。

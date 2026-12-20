@@ -174,6 +174,7 @@ func TestNativeFileLoad(t *testing.T) {
 	other.call(t, "GET", base+"/directory?path=/", "", 404, nil)
 	h.sampleLoad(t, "attached")
 	readBulkDirectory(t, c, base, &f)
+	testParallelUpload(t, ctx, c, base)
 
 	// Cancel midway through a bounded upload. The unfinished destination
 	// must never be published, and the same session must remain usable.
@@ -378,6 +379,12 @@ func readBulkDirectory(t *testing.T, c *device, base string, f *localConnection)
 
 func cancelUpload(t *testing.T, ctx context.Context, c *device, path string) {
 	t.Helper()
+	const task = "12121212-1234-4321-8234-121212121212"
+	observed, stop := context.WithTimeout(ctx, 10*time.Second)
+	defer stop()
+	monitor := transferSocket(t, observed, c, "/transfers")
+	defer monitor.CloseNow()
+	path += "&taskId=" + task
 	ctx, abort := context.WithCancel(ctx)
 	defer abort()
 	reader, writer := io.Pipe()
@@ -397,6 +404,17 @@ func cancelUpload(t *testing.T, ctx context.Context, c *device, path string) {
 	}()
 	_, err = writer.Write(make([]byte, 512<<10))
 	must(t, err)
+	// The HTTP client can finish before native cancellation drains.
+	// Observe admission and the terminal state on the independent socket.
+	for active := false; !active; {
+		var event struct{ Tasks []transferResult }
+		must(t, wsjson.Read(observed, monitor, &event))
+		for _, job := range event.Tasks {
+			if job.ID == task {
+				active = true
+			}
+		}
+	}
 	abort()
 	writer.CloseWithError(context.Canceled)
 	// The HTTP transport can return the canceled context or report
@@ -404,6 +422,10 @@ func cancelUpload(t *testing.T, ctx context.Context, c *device, path string) {
 	if err := <-done; !errors.Is(err, context.Canceled) && !errors.Is(err, net.ErrClosed) {
 		t.Fatalf("upload cancellation: %v", err)
 	}
+	if job := waitTransfer(t, observed, monitor, task); job.State != "failed" && job.State != "canceled" {
+		t.Fatal(job)
+	}
+
 }
 
 // Pace the source itself. No timeout or delay is used to infer successful
@@ -450,4 +472,65 @@ func pacedUpload(t *testing.T, ctx context.Context, c *device, path string, data
 	writer.Close()
 	must(t, <-done)
 	t.Logf("paced_upload_bytes=%d elapsed=%v", len(data), time.Since(start))
+}
+
+// Exercise the public HTTP contract against the local SSH peer, including
+// concurrent out-of-order writes and a ranged read crossing a part boundary.
+func testParallelUpload(t *testing.T, ctx context.Context, c *device, base string) {
+	t.Helper()
+	const task = "20000000-1111-4222-8333-444444444444"
+	const part = 512 << 10
+	parts := [][]byte{bytes.Repeat([]byte{1}, part), bytes.Repeat([]byte{2}, part), []byte("tail")}
+	uploads := base + "/uploads"
+	start := uploads + "?path=/parts&taskId=" + task + "&batchId=" + task + "&conflict=prompt&partSize=524288&size=1048580"
+	c.call(t, "POST", start, "", 204, nil)
+	path := uploads + "/" + task
+	c.call(t, "POST", path+"/complete", "", 400, nil)
+	c.call(t, "HEAD", base+"/file?path=/parts", "", 404, nil)
+	send := func(method, path string, body []byte, want int) error {
+		req, err := http.NewRequestWithContext(ctx, method, c.host.origin+path, bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Origin", c.host.origin)
+		req.Header.Set("Content-Type", "application/octet-stream")
+		res, err := c.http.Do(req)
+		if err != nil {
+			return err
+		}
+		defer res.Body.Close()
+		if res.StatusCode != want {
+			data, _ := io.ReadAll(io.LimitReader(res.Body, 512))
+			return fmt.Errorf("%s: %d %s", path, res.StatusCode, data)
+		}
+		return nil
+	}
+	var group sync.WaitGroup
+	for _, i := range []int{2, 0, 1} {
+		group.Go(func() {
+			if err := send("PUT", path+"/parts/"+strconv.Itoa(i), parts[i], 204); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	group.Wait()
+	must(t, send("PUT", path+"/parts/2", parts[2], 204))
+	must(t, send("PUT", path+"/parts/2", []byte("xxxx"), 409))
+	c.call(t, "POST", path+"/complete", "", 204, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", c.host.origin+base+"/file?path=/parts", nil)
+	must(t, err)
+	req.Header.Set("Range", "bytes=524286-524289")
+	res, err := c.http.Do(req)
+	must(t, err)
+	defer res.Body.Close()
+	data, err := io.ReadAll(res.Body)
+	must(t, err)
+	if res.StatusCode != 206 || res.Header.Get("Content-Range") != "bytes 524286-524289/1048580" || !bytes.Equal(data, []byte{1, 1, 2, 2}) {
+		t.Fatal("invalid partial download", res.StatusCode, len(data))
+	}
+	var full string
+	c.call(t, "GET", base+"/file?path=/parts", "", 200, &full)
+	if full != string(bytes.Join(parts, nil)) {
+		t.Fatal("out of order upload corrupted")
+	}
 }

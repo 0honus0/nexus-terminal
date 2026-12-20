@@ -54,8 +54,8 @@ func TestDependencyCallbackScopes(t *testing.T) {
 
 func TestResponseHeaders(t *testing.T) {
 	w := httptest.NewRecorder()
-	respond(t.Context(), w, nil, "GET", []byte(`{"status":200,"data":"aGk=","headers":{"Content-Type":"text/html","Set-Cookie":"other=1","Location":"https://invalid","Content-Range":"bad\r\nInjected: true"}}`))
-	if w.Code != 200 || w.Body.String() != "hi" || w.Header().Get("Content-Type") != "application/octet-stream" || w.Header().Get("Set-Cookie") != "" || w.Header().Get("Location") != "" || w.Header().Get("Content-Range") != "" {
+	respond(t.Context(), w, nil, "HEAD", []byte(`{"status":200,"headers":{"Content-Type":"text/html","Set-Cookie":"other=1","Location":"https://invalid","Content-Range":"bad\r\nInjected: true"}}`))
+	if w.Code != 200 || w.Body.Len() != 0 || w.Header().Get("Content-Type") != "application/octet-stream" || w.Header().Get("Set-Cookie") != "" || w.Header().Get("Location") != "" || w.Header().Get("Content-Range") != "" {
 		t.Fatal(w)
 	}
 }

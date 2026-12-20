@@ -52,7 +52,19 @@ func (inst *Instance) callback(method string, input []byte) ([]byte, error) {
 			return nil, err
 		}
 		return encodeMessage(map[string]string{"username": name})
-	case "upload.read":
+	case "stream.pipe":
+		return inst.pipe(ctx, input)
+	case "stream.push":
+		out, _ := ctx.Value(outputKey{}).(*output)
+		if out == nil || out.owner != inst || out.written {
+			return nil, errInvalid
+		}
+		out.data = input
+		out.written = true
+		return []byte("{}"), nil
+	case "plugin.stream":
+		return inst.binaryRPC(ctx, input)
+	case "stream.pull":
 		return inst.readUpload(ctx, input)
 	case "references.get", "references.set", "references.list":
 		return inst.references(ctx, method, input)
@@ -95,6 +107,10 @@ func (inst *Instance) allowsRPC(id, method string) bool {
 }
 
 func (inst *Instance) rpc(ctx context.Context, input []byte) ([]byte, error) {
+	return inst.callRPC(ctx, input, nil)
+}
+
+func (inst *Instance) callRPC(ctx context.Context, input []byte, link *rpcLink) ([]byte, error) {
 	var req struct {
 		PluginID string
 		Method   string
@@ -120,6 +136,16 @@ func (inst *Instance) rpc(ctx context.Context, input []byte) ([]byte, error) {
 	}
 	s := inst.service
 	owner := s.instance(req.PluginID)
+	if link != nil {
+		if owner == nil {
+			return nil, errInvalid
+		}
+		// Reject invalid routes and output targets before consuming the input.
+		link.source.detached = true
+		link.out.owner = owner
+		ctx = context.WithValue(ctx, outputKey{}, &link.out)
+		ctx = context.WithValue(ctx, inputKey{}, &upload{inst: owner, reader: link.source.reader})
+	}
 	reply, err := s.invoke(context.WithValue(ctx, callerKey{}, inst), owner, "rpc.handle", data)
 	// Cancellation before native entry cannot deliver a resource owner's
 	// final close. Once admitted, Library.Call returns the actual result,

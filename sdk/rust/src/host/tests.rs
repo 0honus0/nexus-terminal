@@ -3,6 +3,11 @@ use super::*;
 struct Probe(&'static CStr, Value, Option<Value>);
 
 impl Host for Probe {
+    fn binary(&self, method: &CStr, input: &[u8]) -> Result<Vec<u8>, Problem> {
+        assert_eq!(method, self.0);
+        assert_eq!(input, b"stream");
+        Ok(serde_json::from_value(self.2.clone().unwrap()).unwrap())
+    }
     fn invoke(&self, method: &CStr, input: Value) -> Result<Value, Problem> {
         assert_eq!(method, self.0);
         assert_eq!(input, self.1);
@@ -97,37 +102,39 @@ fn cancellation_requires_an_explicit_active_request() {
 }
 
 #[test]
-fn upload_rejects_malformed_chunks_and_zero_progress() {
-    let read = |reply| {
-        Probe(c"upload.read", json!({"id":"stream"}), Some(reply))
-            .host()
-            .upload()
-            .read("stream")
+fn http_reader_validates_chunks_and_drains_the_final_block() {
+    use std::io::Read;
+    let request = crate::Request {
+        upload: "stream".into(),
+        ..Default::default()
     };
-    for reply in [
-        json!({"data":"AQI="}),
-        json!({"done":true}),
-        json!({"data":"!","done":true}),
-        json!({"data":"","done":false}),
-    ] {
-        assert_eq!(read(reply), Err(INTERNAL));
+    let probe = |reply| Probe(c"stream.pull", Value::Null, Some(reply));
+    for reply in [json!([]), json!([2]), json!([0])] {
+        assert!(request
+            .reader(probe(reply).host())
+            .unwrap()
+            .read_exact(&mut [0])
+            .is_err());
     }
-    for done in [true, false] {
-        assert_eq!(
-            read(json!({"data":"AQI=","done":done})),
-            Ok(UploadChunk {
-                data: vec![1, 2],
-                done
-            })
-        );
+    let host = probe(json!([1, 1, 2]));
+    let mut reader = request.reader(host.host()).unwrap();
+    let mut byte = [0];
+    for expected in [1, 2] {
+        reader.read_exact(&mut byte).unwrap();
+        assert_eq!(byte[0], expected);
     }
-    assert_eq!(
-        read(json!({"data":"","done":true})),
-        Ok(UploadChunk {
-            data: vec![],
-            done: true
-        })
-    );
+    assert_eq!(reader.read(&mut byte).unwrap(), 0);
+    assert_eq!(request.bytes(host.host(), 1).unwrap_err().0, 413);
+    assert_eq!(request.bytes(host.host(), 2).unwrap(), [1, 2]);
+    assert!(request
+        .bytes(probe(json!([1])).host(), 1)
+        .unwrap()
+        .is_empty());
+    let inline = crate::Request {
+        body: json!({"k":123}),
+        ..Default::default()
+    };
+    assert_eq!(inline.json::<Value>(host.host()).unwrap(), inline.body);
 }
 
 #[test]

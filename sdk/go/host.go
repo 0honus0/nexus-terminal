@@ -1,7 +1,5 @@
 package nexus
 
-import "encoding/base64"
-
 // Host performs a scoped callback. A test Storage may implement the same
 // method to supply deterministic dependencies without loading a shared object.
 func Host(s Storage, method string, input, output any) error {
@@ -95,25 +93,6 @@ func Cancelled(s Storage) bool {
 
 func Publish(s Storage, name string, state any) error {
 	return Host(s, "state.publish", map[string]any{"name": name, "state": state}, nil)
-}
-
-// ReadUpload returns decoded bytes. Process the last chunk even when done is true.
-func ReadUpload(s Storage, id string) (data []byte, done bool, err error) {
-	var reply struct {
-		Data *string `json:"data"`
-		Done *bool   `json:"done"`
-	}
-	if err := Host(s, "upload.read", map[string]string{"id": id}, &reply); err != nil {
-		return nil, false, err
-	}
-	if reply.Data == nil || reply.Done == nil {
-		return nil, false, errStorage
-	}
-	data, err = base64.StdEncoding.Strict().DecodeString(*reply.Data)
-	if err != nil || len(data) == 0 && !*reply.Done {
-		return nil, false, errStorage
-	}
-	return data, *reply.Done, nil
 }
 
 func Seal(s Storage, value string) (string, error) {

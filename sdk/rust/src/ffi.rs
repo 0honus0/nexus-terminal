@@ -67,6 +67,17 @@ impl Callbacks {
         {
             return Err(Problem(413, "HTTP_PAYLOAD_TOO_LARGE"));
         }
+        self.invoke_bytes(method, &bytes, |data| {
+            serde_json::from_slice(data).map_err(|_| INTERNAL)
+        })
+    }
+
+    pub(crate) fn invoke_bytes<T>(
+        &self,
+        method: &CStr,
+        bytes: &[u8],
+        decode: impl FnOnce(&[u8]) -> Result<T, Problem>,
+    ) -> Result<T, Problem> {
         if bytes.len() > MAX {
             return Err(INTERNAL);
         }
@@ -85,8 +96,7 @@ impl Callbacks {
                 return Err(INTERNAL);
             }
             let result = if rc == 0 && out.len <= MAX {
-                serde_json::from_slice(std::slice::from_raw_parts(out.ptr.cast(), out.len))
-                    .map_err(|_| INTERNAL)
+                decode(std::slice::from_raw_parts(out.ptr.cast(), out.len))
             } else {
                 Err(INTERNAL)
             };
@@ -274,3 +284,18 @@ fn reset_image(instance: &Mutex<Image>, hook: fn() -> bool) -> i32 {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(unix)]
+impl Callbacks {
+    pub(crate) fn take_input(&self, id: &[u8]) -> Result<std::fs::File, Problem> {
+        use std::os::fd::FromRawFd;
+        let fd = self.invoke_bytes(c"stream.pipe", id, |v| {
+            Ok(i32::from_le_bytes(v.try_into().map_err(|_| INTERNAL)?))
+        })?;
+        if fd < 0 {
+            return Err(INTERNAL);
+        }
+        // SAFETY: stream.pipe transfers one fresh, owned read descriptor.
+        Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+    }
+}

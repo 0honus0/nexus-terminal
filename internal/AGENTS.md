@@ -2,7 +2,7 @@
 
 与[仓库规则](../AGENTS.md)共同使用。具体依赖方向由 [architecture_test.go](../architecture_test.go) 校验。
 
-本端复审依据见 [H01](../docs/decisions/01-runtime.md)、[H02](../docs/decisions/02-state.md)、[H03](../docs/decisions/03-settings.md)、[H05](../docs/decisions/05-logs.md)。按仓库规则同步记录后续决策。
+本端复审依据见 [H01](../docs/decisions/01-runtime.md)、[H02](../docs/decisions/02-state.md)、[H03](../docs/decisions/03-settings.md)、[H05](../docs/decisions/05-logs.md)。按仓库规则同步记录后续决策。 HTTP 正文收发、取消和插件并发边界见 [H08](../docs/decisions/08-http-streams.md)。
 
 - 命令入口负责配置与信号。根包构造服务并逆序释放资源。请求传递 context，已受理的后台操作由所属模块维护生命周期。公开 API 按 Go 包边界命名。
 - `platform` 维护通用服务，禁止依赖上层应用或插件实现。`plugin` 管理包、实例、调用边界和资源回收，应用负责把框架错误映射成应用语义。

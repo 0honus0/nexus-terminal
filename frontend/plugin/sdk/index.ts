@@ -66,7 +66,7 @@ export type {
 
 export { PluginHttpError } from '../../platform/http/plugin-http-api.js';
 
-export type { PluginHttpClientApi } from '../runtime/plugin-http-client-api.js';
+export type { PluginHttpClientApi, PluginHttpQueueApi } from '../runtime/plugin-http-client-api.js';
 
 export type {
 	PluginStateClientApi,
