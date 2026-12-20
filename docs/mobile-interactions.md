@@ -74,7 +74,7 @@
 ## P2 改善辨识、导航与操作效率
 
 - **连接编辑**　`connections` 的 `TagPicker.vue` 和 `ConnectionRouteFields.vue`。扩大移除标签热区，区分解除关联与全局删除。按连接顺序编号跳板，提供上移、下移。验收时移除一个标签不影响其他连接，调整两级跳板后重新打开，顺序与保存前一致。
-- **远程桌面缩放**　`remote-desktop` 的 `adapters/desktop-touch.ts` 中 `handle` 和 `movePointer`。双指间距变化控制本地缩放，平移控制远端滚动，越过阈值后锁定手势，提供「适应屏幕」。验收时缩放不产生滚轮或右键事件，放大后点击命中正确位置，取消手势无残留拖动。
+- **远程桌面缩放**　`desktop-tools` 的 `adapters/desktop-touch.ts` 中 `handle` 和 `movePointer`。双指间距变化控制本地缩放，平移控制远端滚动，越过阈值后锁定手势，提供「适应屏幕」。验收时缩放不产生滚轮或右键事件，放大后点击命中正确位置，取消手势无残留拖动。
 - **市场**　`frontend/app/marketplace/MarketplaceInstalledCard.vue` 和 `MarketplaceApp.vue`。检查发现、已安装和仓库列表，确认版本、插件状态、更新和管理入口显示正常。切页或取消安装后仍能返回原条目。
 - **设置**　`frontend/app/settings/SettingsApp.vue` 的 `themeOptions` 和 `frontend/ui/ui-theme-api.ts`。将当前生效的主题样本与用户的明暗偏好分开标识。验收时外部主题指定深色、偏好为浅色，页面准确展示生效效果，切回内置主题后恢复偏好。
 - **日志**　`frontend/app/log/LogApp.vue` 与 `LogRow.vue` 的详情区。列表突出级别、来源、时间和事件，详情接入统一返回逻辑。验收时筛选后打开长日志，返回一次回到原条目，搜索词、过滤条件与滚动位置保留。

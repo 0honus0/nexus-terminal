@@ -82,26 +82,26 @@ func TestNativeFootprint(t *testing.T) {
 	workspace := installPackage(t, &c, source.ID, "@nexus-terminal/workspace")
 	restart("workspace", nativeBackends(workspace))
 	all := installCatalog(t, &c, source.ID, workspace)
-	const sshID = "@nexus-terminal/ssh"
-	const sshRecord = manager + "/plugins/%40nexus-terminal%2Fssh"
-	dependents := catalog.Affected([]string{sshID}, all)
+	const sshToolsID = "@nexus-terminal/ssh-tools"
+	const sshToolsRecord = manager + "/plugins/%40nexus-terminal%2Fssh-tools"
+	dependents := catalog.Affected([]string{sshToolsID}, all)
 	libraries, replacements := 0, 0
 	for id, item := range all {
 		if item.Package.Nexus.Entry.Backend != "" {
 			libraries++
-			if id == sshID || slices.Contains(dependents, id) {
+			if id == sshToolsID || slices.Contains(dependents, id) {
 				replacements++
 			}
 		}
 	}
 	initial := restart("full", libraries)
-	// Stopping SSH withdraws its consumers. Starting the same build should
+	// Stopping SSH Tools withdraws its consumers. Starting the same build should
 	// reuse the idle images without staging any replacements.
 	check := func(label string, status int) {
 		t.Helper()
 		c.call(t, "GET", layout, "", status, nil)
 		c.call(t, "GET", fileManagerPath+"/preferences", "", status, nil)
-		c.call(t, "GET", "/api/plugins/%40nexus-terminal%2Fremote-desktop/modes", "", 200, nil)
+		c.call(t, "GET", "/api/plugins/%40nexus-terminal%2Fdesktop-tools/modes", "", 200, nil)
 		c.call(t, "GET", connectionsPath+"/catalog", "", 200, nil)
 		c.call(t, "GET", credentialsPath, "", 200, nil)
 		got := sampleInstallation(t, dir, label)
@@ -116,43 +116,43 @@ func TestNativeFootprint(t *testing.T) {
 			Revision   string
 			Dependents []string
 		}
-		c.call(t, "GET", sshRecord+"/runtime-impact", "", 200, &impact)
+		c.call(t, "GET", sshToolsRecord+"/runtime-impact", "", 200, &impact)
 		if !slices.Equal(impact.Dependents, dependents) {
-			t.Fatalf("SSH dependents: got %v, want %v", impact.Dependents, dependents)
+			t.Fatalf("SSH Tools dependents: got %v, want %v", impact.Dependents, dependents)
 		}
-		nativeOperation(t, &c, "PATCH", sshRecord, map[string]any{"enabled": false, "impactRevision": impact.Revision}, "")
+		nativeOperation(t, &c, "PATCH", sshToolsRecord, map[string]any{"enabled": false, "impactRevision": impact.Revision}, "")
 	}
 	enable := func(wantError string) {
 		t.Helper()
-		nativeOperation(t, &c, "PATCH", sshRecord, map[string]bool{"enabled": true}, wantError)
+		nativeOperation(t, &c, "PATCH", sshToolsRecord, map[string]bool{"enabled": true}, wantError)
 	}
 	for i := 1; i <= 10; i++ {
 		disable()
-		check(fmt.Sprintf("SSH disabled %d", i), 404)
+		check(fmt.Sprintf("SSH Tools disabled %d", i), 404)
 		enable("")
-		check(fmt.Sprintf("SSH enabled %d", i), 200)
+		check(fmt.Sprintf("SSH Tools enabled %d", i), 200)
 	}
 
 	// A cached image cannot substitute for a missing installed package.
 	// The failed attempt must leave the graph stopped and the images reusable.
 	disable()
-	ssh := installedPackageDir(t, dir, sshID)
-	held := filepath.Join(dir, "held-ssh")
-	must(t, os.Rename(ssh, held))
+	sshTools := installedPackageDir(t, dir, sshToolsID)
+	held := filepath.Join(dir, "held-ssh-tools")
+	must(t, os.Rename(sshTools, held))
 	enable("MARKETPLACE_PACKAGE_MISSING")
-	must(t, os.Rename(held, ssh))
-	check("failed to enable SSH", 404)
+	must(t, os.Rename(held, sshTools))
+	check("failed to enable SSH Tools", 404)
 	enable("")
-	check("SSH recovered", 200)
+	check("SSH Tools recovered", 200)
 	// An in-place package replacement must stage all affected backends
 	// before committing. Repeat with identical bytes to exercise both slots.
 	var pool installedUsage
 	for i := 1; i <= 4; i++ {
-		installPackage(t, &c, source.ID, sshID)
+		installPackage(t, &c, source.ID, sshToolsID)
 		c.call(t, "GET", layout, "", 200, nil)
-		got := sampleInstallation(t, dir, fmt.Sprintf("SSH replacement %d", i))
+		got := sampleInstallation(t, dir, fmt.Sprintf("SSH Tools replacement %d", i))
 		if len(got.copies) != libraries+replacements || got.originals != initial.originals {
-			t.Fatal("expected a second image only for SSH and its consumers")
+			t.Fatal("expected a second image only for SSH Tools and its consumers")
 		}
 		if i == 1 {
 			pool = got
@@ -183,7 +183,7 @@ func installedPackageDir(t *testing.T, dir, id string) string {
 }
 
 // Serve the real distributions and one planning-only file manager candidate
-// that requires a version of remote-tools missing from the local catalog.
+// that requires a version of ssh-tools missing from the local catalog.
 func fileImpactRepository(t *testing.T) string {
 	t.Helper()
 	base := strings.TrimSuffix(packageRepository(t), "catalog.json")
@@ -198,7 +198,7 @@ func fileImpactRepository(t *testing.T) string {
 			candidate := item.Versions[0]
 			candidate.Package.Version = brokenVersion
 			candidate.Package.Nexus.DependsOn = maps.Clone(candidate.Package.Nexus.DependsOn)
-			candidate.Package.Nexus.DependsOn["@nexus-terminal/remote-tools"] = brokenVersion
+			candidate.Package.Nexus.DependsOn["@nexus-terminal/ssh-tools"] = brokenVersion
 			index[i].Versions = append(item.Versions, candidate)
 		}
 	}
@@ -237,7 +237,7 @@ func TestNativeFileManagerImpact(t *testing.T) {
 		t.Helper()
 		c.call(t, "GET", fileManagerPath+"/preferences", "", status, nil)
 		c.call(t, "GET", workspacePath+"/layouts/compact", "", 200, nil)
-		c.call(t, "GET", "/api/plugins/%40nexus-terminal%2Fremote-desktop/modes", "", 200, nil)
+		c.call(t, "GET", "/api/plugins/%40nexus-terminal%2Fdesktop-tools/modes", "", 200, nil)
 		c.call(t, "GET", connectionsPath+"/catalog", "", 200, nil)
 	}
 	check(404)
@@ -251,12 +251,12 @@ func TestNativeFileManagerImpact(t *testing.T) {
 		check(200)
 	}
 	addFiles()
-	// The candidate requires a newer version of remote-tools.
+	// The candidate requires a newer version of ssh-tools.
 	var plan catalog.Plan
 	target := catalog.Source{Kind: "repository", RepositoryID: source.ID, PluginID: fileManagerID, Version: brokenVersion}
 	c.call(t, "POST", manager+"/install-plan", encode(t, target), 200, &plan)
 	if len(plan.Steps) != 0 || len(plan.Blockers) != 1 || plan.Blockers[0].Code != "PLUGIN_DEPENDENCY_VERSION_MISMATCH" ||
-		!slices.Equal(plan.Blockers[0].Path, []string{fileManagerID, "@nexus-terminal/remote-tools"}) {
+		!slices.Equal(plan.Blockers[0].Path, []string{fileManagerID, "@nexus-terminal/ssh-tools"}) {
 		t.Fatalf("expected conflict before downloading or registering the candidate, got %+v", plan)
 	}
 	check(200)

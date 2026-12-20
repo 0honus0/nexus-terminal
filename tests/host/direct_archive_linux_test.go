@@ -76,8 +76,8 @@ func TestNativeDirectArchives(t *testing.T) {
 				expected = append(expected, "seen-tty")
 				_, err := os.Stat(filepath.Join(root, "seen-tty"))
 				must(t, err)
-				run(t, "extract", extract, "", "REMOTE_TOOLS_ARCHIVE_PASSWORD_REQUIRED")
-				run(t, "extract", extract, rand.Text(), "REMOTE_TOOLS_ARCHIVE_PASSWORD_INVALID")
+				run(t, "extract", extract, "", "SSH_TOOLS_ARCHIVE_PASSWORD_REQUIRED")
+				run(t, "extract", extract, rand.Text(), "SSH_TOOLS_ARCHIVE_PASSWORD_INVALID")
 				entries, err := os.ReadDir(dir)
 				must(t, err)
 				if len(entries) != 0 {
@@ -112,7 +112,7 @@ func TestNativeDirectArchives(t *testing.T) {
 		must(t, os.Remove(filepath.Join(peer.root, "usr/bin/zip")))
 		run(t, "compress", map[string]any{
 			"format": "zip", "paths": []string{"/fixture/" + name}, "destination": "/fixture/missing.zip",
-		}, "", "REMOTE_TOOLS_ARCHIVE_TOOL_MISSING")
+		}, "", "SSH_TOOLS_ARCHIVE_TOOL_MISSING")
 		if _, err := os.Stat(filepath.Join(root, "missing.zip")); !os.IsNotExist(err) {
 			t.Fatal("archive published despite missing tool")
 		}

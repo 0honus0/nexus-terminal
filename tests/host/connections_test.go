@@ -328,7 +328,7 @@ func TestNativeConnectionHandshakeLifecycle(t *testing.T) {
 		t.Fatal("test exited before disable")
 	default:
 	}
-	const record = manager + "/plugins/%40nexus-terminal%2Fremote-tools"
+	const record = manager + "/plugins/%40nexus-terminal%2Fssh-tools"
 	var impact struct{ Revision string }
 	c.call(t, "GET", record+"/runtime-impact", "", 200, &impact)
 	nativeOperation(t, c, "PATCH", record, map[string]any{"enabled": false, "impactRevision": impact.Revision}, "")

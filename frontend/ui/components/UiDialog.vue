@@ -341,6 +341,13 @@
 		min-height: 0;
 		padding: 18px var(--_dialog-padding-inline) var(--ui-dialog-padding, 26px);
 	}
+	/* 让滚动视口借用弹窗内边距显示控件焦点环，内容位置与可用宽度保持不变。 */
+	.ui-dialog__body > :deep([data-ui-scroll-viewport]) {
+		--_dialog-focus-space: min(6px, var(--_dialog-padding-inline), var(--_dialog-section-padding));
+		margin: calc(-1 * var(--_dialog-focus-space));
+		padding: var(--_dialog-focus-space);
+		scroll-padding: var(--_dialog-focus-space);
+	}
 	.ui-dialog__body:where(:has(+ .ui-dialog__footer)) {
 		padding-block-end: var(--_dialog-section-padding);
 	}

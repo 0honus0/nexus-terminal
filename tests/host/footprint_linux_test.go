@@ -151,7 +151,7 @@ func TestPluginFootprintMatrix(t *testing.T) {
 		}
 		versions[item.ID] = item.Versions[0].Package.Version
 	}
-	for _, name := range []string{"workspace", "ssh", "connections", "credentials", "remote-tools", "file-manager", "oidc", "passkey", "remote-desktop", "theme"} {
+	for _, name := range []string{"workspace", "connections", "credentials", "ssh-tools", "file-manager", "oidc", "passkey", "desktop-tools", "remote-desktop", "theme"} {
 		if versions["@nexus-terminal/"+name] == "" {
 			t.Fatalf("incomplete official catalog, missing %s", name)
 		}

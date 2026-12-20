@@ -61,6 +61,17 @@ for (const [width, height, visible] of [
 			if (metrics.field[0] < metrics.body[0] - 1 || metrics.field[1] > metrics.body[1] + 1)
 				errors.push('field clipped within body at ' + [h, y]);
 			await expect(field).toBeFocused();
+			const clearance = await field.evaluate((input) => {
+				const viewport = input.closest('[data-ui-scroll-viewport]')!;
+				const frame = viewport.getBoundingClientRect();
+				const bounds = input.getBoundingClientRect();
+				return {
+					inline: Math.min(bounds.left - frame.left, frame.right - bounds.right),
+					overflow: viewport.scrollWidth - viewport.clientWidth,
+				};
+			});
+			expect(clearance.inline).toBeGreaterThanOrEqual(4);
+			expect(clearance.overflow).toBe(0);
 		}
 		await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
 		await expect(dialog).toHaveCount(0);

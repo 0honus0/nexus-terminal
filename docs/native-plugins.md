@@ -6,23 +6,23 @@ Nexus 在 Linux glibc 上通过 CGO 加载原生动态库。接口参考了 [CLI
 
 ## 构建和安装
 
-本体可独立运行。市场按清单规划依赖，安装工作区需要八个包，包括工作区本身、连接、凭据、SSH、远程工具、文档存储、公共界面和基础工具。市场首次安装默认勾选可用的文件管理器，取消后可单独加装。文件管理器的启停不打断终端连接。详见[四种安装组合的测量](plugin-footprint.md)。官方插件在同级的 [plugin 仓库](../../plugin/README.md)。每个插件用一份清单声明前端、后端和依赖。以下命令从宿主仓库根目录执行。
+本体可独立运行。市场按清单规划依赖，安装工作区需要七个包，包括工作区本身、连接、凭据、SSH 工具、文档存储、公共界面和基础工具。市场首次安装默认勾选可用的文件管理器，取消后可单独加装。文件管理器的启停不打断终端连接。详见[四种安装组合的测量](plugin-footprint.md)。官方插件在同级的 [plugin 仓库](../../plugin/README.md)。每个插件用一份清单声明前端、后端和依赖。以下命令从宿主仓库根目录执行。
 
-| 插件                                                      | 后端 | 功能                                   |
-| --------------------------------------------------------- | ---- | -------------------------------------- |
-| [公共界面](../../plugin/plugins/ui/README.md)             | 无   | 卡片、页签、列表焦点和触控缩放         |
-| [基础工具](../../plugin/plugins/utils/README.md)          | 无   | 网络地址格式化、SSH 地址解析和标签分组 |
-| [文档存储](../../plugin/plugins/document/README.md)       | Rust | 分块读写和列表传输策略                 |
-| [SSH](../../plugin/plugins/ssh/README.md)                 | Rust | 私有连接、指纹校验、PTY 和 SFTP 通道   |
-| [远程工具](../../plugin/plugins/remote-tools/README.md)   | Rust | SSH 拨号、文件操作、压缩解压和状态采样 |
-| [凭据](../../plugin/plugins/credentials/README.md)        | Rust | 密码和密钥管理、引用检查               |
-| [连接](../../plugin/plugins/connections/README.md)        | Rust | 连接档案、标签、跳板和代理             |
-| [工作区](../../plugin/plugins/workspace/README.md)        | Rust | 终端、挂起恢复、命令、布局、外观       |
-| [文件管理器](../../plugin/plugins/file-manager/README.md) | Rust | 浏览、预览、编辑、传输、收藏、历史     |
-| [远程桌面](../../plugin/plugins/remote-desktop/README.md) | Rust | RDP、VNC、可选 guacd                   |
-| [OIDC](../../plugin/plugins/oidc/README.md)               | Rust | 身份绑定、授权登录                     |
-| [通行密钥](../../plugin/plugins/passkey/README.md)        | Rust | WebAuthn 登记与登录                    |
-| [主题](../../plugin/plugins/theme/README.md)              | 无   | 浏览器外观                             |
+| 插件                                                      | 后端 | 功能                                                |
+| --------------------------------------------------------- | ---- | --------------------------------------------------- |
+| [公共界面](../../plugin/plugins/ui/README.md)             | 无   | 卡片、页签、列表焦点和触控缩放                      |
+| [基础工具](../../plugin/plugins/utils/README.md)          | 无   | 网络地址格式化、SSH 地址解析和标签分组              |
+| [文档存储](../../plugin/plugins/document/README.md)       | Rust | 分块读写和列表传输策略                              |
+| [SSH 工具](../../plugin/plugins/ssh-tools/README.md)      | Rust | SSH 拨号、指纹校验、PTY、SFTP、传输、归档和状态采样 |
+| [凭据](../../plugin/plugins/credentials/README.md)        | Rust | 密码和密钥管理、引用检查                            |
+| [连接](../../plugin/plugins/connections/README.md)        | Rust | 连接档案、标签、跳板和代理                          |
+| [工作区](../../plugin/plugins/workspace/README.md)        | Rust | 终端、挂起恢复、命令、布局、外观                    |
+| [文件管理器](../../plugin/plugins/file-manager/README.md) | Rust | 浏览、预览、编辑、传输、收藏、历史                  |
+| [桌面工具](../../plugin/plugins/desktop-tools/README.md)  | Rust | RDP、VNC、可选 guacd                                |
+| [远程桌面](../../plugin/plugins/remote-desktop/README.md) | 无   | 连接选择、证书提示和桌面窗口                        |
+| [OIDC](../../plugin/plugins/oidc/README.md)               | Rust | 身份绑定、授权登录                                  |
+| [通行密钥](../../plugin/plugins/passkey/README.md)        | Rust | WebAuthn 登记与登录                                 |
+| [主题](../../plugin/plugins/theme/README.md)              | 无   | 浏览器外观                                          |
 
 各后端独立生成 Rust `cdylib`。连接、凭据和工作区通过清单依赖 [文档存储](../../plugin/plugins/document/README.md)，以 RPC 获取分块及列表传输策略。第三方插件也可使用 [Go SDK](../sdk/go/README.md) 或其他支持 C ABI 的语言。
 
@@ -112,7 +112,9 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory ../plugin/dist/native
 
 已加载的原生库在进程退出前保持映射。停用会撤销回调并调用关闭函数，宿主不会强制调用 `dlclose`。即使注册失败，已经映射的副本也可能占用空间。管理后台通过 `marketplace.cleanup` 主题和 `GET /api/plugins/%40nexus-terminal%2Fmarketplace/manager/cleanup` 获取 `{"restartRequired":true}` 时提示「重启 Nexus 可释放空间」。管理员自行选择重启时间。进程退出释放映射，下次启动时清理旧副本，再为启用的插件生成新副本。请勿手动删除正在使用的影子目录。
 
-## Linux amd64 实测
+## Linux amd64 历史实测
+
+本节记录当时的安装组合和独立 SSH 包。当前 SSH 协议已并入 SSH 工具，以下数字不代表新组合。
 
 2026-12-12 在 Linux amd64 上使用 Go 1.27.5 和 Rust 1.100.1 构建。含内嵌前端的宿主为 17,929,768 字节，本机 Docker 报告镜像为 33,745,815 字节。下表按十进制 MB 统计文件长度。通过 `TestNativeFootprint` 在临时目录安装并重启，另用 `TestNativeImage` 验证容器内安装、停启与读写。
 
@@ -132,7 +134,7 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory ../plugin/dist/native
 
 - 回环 SSH 使用隔离的回显终端和内存文件系统。终端保存浏览器提交的 xterm 画面及最近 128 KiB 输出。有效画面可结合后续输出与窗口变化恢复。画面过期时回放现有输出，必要时提示恢复不完整。自定义提示符无法可靠识别时，工作区拒绝自动切换目录。
 - 跨连接可选 SFTP 中转、SCP（OpenSSH `-O`）、rsync 或自动选择。直传需要源机已有访问目标的独立公钥授权，并核对目标会话的主机公钥。目标密码、私钥和 SSH agent 不转交源机。只有预检确认未派发且已清理时才允许回退。执行失败或结果未知时先核对两端文件。
-- ZIP、加密 ZIP、tar.gz、tar.bz2 由 SSH 服务器上的工具处理，缺少依赖时需手动安装。远端归档没有固定的整包容量或项数上限。解压检查路径、重名、覆盖和文件类型，仅接受普通文件和目录。取消时已发布的文件可能保留。工具要求与暂存空间见[远程工具](../../plugin/plugins/remote-tools/README.md)。插件市场安装包另有独立的[下载与解包规则](plugin-architecture.md)。
+- ZIP、加密 ZIP、tar.gz、tar.bz2 由 SSH 服务器上的工具处理，缺少依赖时需手动安装。远端归档没有固定的整包容量或项数上限。解压检查路径、重名、覆盖和文件类型，仅接受普通文件和目录。取消时已发布的文件可能保留。工具要求与暂存空间见[SSH 工具](../../plugin/plugins/ssh-tools/README.md)。插件市场安装包另有独立的[下载与解包规则](plugin-architecture.md)。
 - OIDC 使用回环 HTTPS 身份服务，通行密钥使用本地签名和注册流程测试。桌面测试覆盖 noVNC 画面、Guacamole 与 IronRDP 证书和 TLS 握手。真实 Windows 登录、外部 guacd、实体认证器和 arm64 运行仍需对应环境验证。
 - 仅使用本版宿主和插件数据格式。跨机恢复范围及预装要求见[部署说明](host-guide.md#数据与功能范围)。
 
