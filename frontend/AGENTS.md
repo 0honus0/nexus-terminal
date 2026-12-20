@@ -2,9 +2,11 @@
 
 与[仓库规则](../AGENTS.md)共同使用。浏览器 SDK 位于 `plugin/sdk`，只显式导出插件可用的契约。
 
+本端复审依据见 [H02](../docs/decisions/02-state.md)、[H03](../docs/decisions/03-settings.md)、[H04](../docs/decisions/04-ui.md)、[H05](../docs/decisions/05-logs.md)。按仓库规则同步记录后续决策。
+
 ## 模块依赖
 
-- `shell/startup` 装配应用，按接收方的接口只传递所需字段。保留可信来源、稳定身份与取消信号。认证继续检查服务端授权、唯一性与实例有效性。
+- `shell/startup` 装配应用，按接收方的接口只传递所需字段。保留可信来源、稳定身份与取消信号。认证只接受服务端登记的有效实例和唯一方法。插件只读取 SDK 公开的主题模式和样式变量。见 [H07](../docs/decisions/07-extensions.md)。
 - `platform` 不引入 `plugin` 或 `shell`，包括类型依赖。平台按操作接收参数，禁止传入完整的插件上下文、贡献注册表或窗口实例。
 - `plugin/runtime` 统一管理激活、就绪、依赖和撤销。由 `PluginRuntime.statuses` 按插件和版本提供综合状态、失败原因和入口，浏览器 SDK 导出同一份 `PluginStatus` 枚举。市场、安装向导和桌面直接使用该结果，禁止各自缓存或重新推断状态。
 - 安装任务进度、启用意图和服务准入各由所属模块维护。无应用入口的扩展也有独立状态，加载中或失败时保留用户布局。

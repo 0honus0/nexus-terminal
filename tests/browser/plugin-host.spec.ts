@@ -3609,7 +3609,7 @@ test('普通 HTTP 下应用窗口仍可运行 SDK 任务和宿主 HTTP 与 WS �
 	);
 	await expect(application.locator(".window-tab[data-tone='info']")).toHaveCount(1);
 	await expect(application.locator('.window-tabs__list')).toHaveCSS('flex-wrap', 'nowrap');
-	await expect(application.getByRole('tab', { name: 'Two' })).toHaveCSS('font-size', '13px');
+	await expect(application.getByRole('tab', { name: 'Two' })).toHaveCSS('font-size', '12.5px');
 	await expect(application.getByRole('tab', { name: 'Two' })).toHaveCSS('line-height', '18px');
 
 	await application.getByRole('button', { name: 'Close tab Two' }).click();
@@ -4648,7 +4648,11 @@ for (const later of [false, true]) {
 		await expect(pluginDetails.locator('.install-back-link')).toBeEnabled();
 		await expect(pluginDetails.locator('.install-primary')).toHaveAttribute('aria-busy', 'true');
 		await expect.poll(layout).toEqual(initialLayout);
-		const progress = pluginDetails.locator('[data-ui="progress-row"]');
+		const bar = pluginDetails.getByRole('progressbar');
+		await expect(bar).toHaveAccessibleName('Installing plugins…');
+		await expect(bar).toHaveAttribute('value', '25');
+		await expect(bar).toHaveCSS('height', '7px');
+		const progress = pluginDetails.locator('.install-progress-item');
 		await expect(progress.filter({ hasText: 'Support' })).toHaveAttribute('data-state', 'running');
 		await expect(progress.filter({ hasText: 'Counter' })).toHaveAttribute('data-state', 'pending');
 		await expect(progress.getByRole('img', { name: 'Installing', exact: true })).toHaveCount(1);
@@ -4662,11 +4666,14 @@ for (const later of [false, true]) {
 		host.setOperations([operation]);
 		await expect(progress.filter({ hasText: 'Support' })).toHaveAttribute('data-state', 'succeeded');
 		await expect(progress.filter({ hasText: 'Counter' })).toHaveAttribute('data-state', 'running');
+		await expect(bar).toHaveAttribute('value', '75');
 
 		installed = true;
 		host.setRuntime([runtime]);
 		host.setOperations([{ ...operation, state: 'succeeded', completedPackages: [dependency, pluginId] }]);
 		await expect(currentStage).toHaveText('Installed — setup required');
+		await expect(bar).toHaveAccessibleName('Installed — setup required');
+		await expect(bar).toHaveAttribute('value', '100');
 		const affected = pluginDetails.getByRole('region', { name: 'Affected plugins', exact: true });
 		await expect(affected.getByRole('listitem')).toHaveText(
 			Array.from({ length: 8 }, (_, index) => `@example/affected-${index}`),

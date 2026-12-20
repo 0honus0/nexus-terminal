@@ -101,7 +101,9 @@ func TestNativeFootprint(t *testing.T) {
 		t.Helper()
 		c.call(t, "GET", layout, "", status, nil)
 		c.call(t, "GET", fileManagerPath+"/preferences", "", status, nil)
-		c.call(t, "GET", "/api/plugins/%40nexus-terminal%2Fremote-desktop/modes", "", status, nil)
+		c.call(t, "GET", "/api/plugins/%40nexus-terminal%2Fremote-desktop/modes", "", 200, nil)
+		c.call(t, "GET", connectionsPath+"/catalog", "", 200, nil)
+		c.call(t, "GET", credentialsPath, "", 200, nil)
 		got := sampleInstallation(t, dir, label)
 		if got.originals != initial.originals || got.libraries != initial.libraries ||
 			got.shadows != initial.shadows || !maps.EqualFunc(got.copies, initial.copies, os.SameFile) {

@@ -3,12 +3,18 @@
 	import { useResizeObserver } from '@vueuse/core';
 	import { TabsList, TabsRoot, TabsTrigger } from 'reka-ui';
 	import { useI18n } from 'vue-i18n';
-	import { computed, nextTick, onScopeDispose, ref, watch } from 'vue';
+	import { computed, onScopeDispose, ref, watch, type Component } from 'vue';
 	import { UiButton, UiContextMenu, UiDropdownMenu } from '../../ui/ui-components-api.js';
 	import { useUiMotion } from '../../ui/ui-motion-api.js';
 	import type { WindowChrome } from './window-chrome.js';
 
-	const { chrome, title, compact } = defineProps<{ chrome: WindowChrome; title: string; compact: boolean }>();
+	const { chrome, title, compact, icon, color } = defineProps<{
+		chrome: WindowChrome;
+		title: string;
+		compact: boolean;
+		icon?: Component;
+		color?: string;
+	}>();
 	const { t } = useI18n({ useScope: 'global' });
 	const { fadeIn } = useUiMotion();
 	const tabs = computed(() => chrome.tabs.value);
@@ -20,16 +26,20 @@
 		return activeTab;
 	}
 
-	useResizeObserver(() => tabsList.value?.$el, revealActiveTab);
+	useResizeObserver(
+		() => tabsList.value?.$el,
+		([entry]) => {
+			if (entry.target.scrollWidth > entry.target.clientWidth) revealActiveTab();
+		},
+	);
 	watch(
-		() => [chrome.tabs.value?.activeId, chrome.tabs.value?.items.length] as const,
-		async ([activeId], [previousId]) => {
-			await nextTick();
-			if (activeId !== tabs.value?.activeId) return;
+		[() => tabs.value?.activeId, () => tabs.value?.items.length, () => tabs.value?.id],
+		([activeId], [previousId]) => {
 			const activeTab = revealActiveTab();
 			const label = activeTab?.querySelector<HTMLElement>('.window-tab__label');
 			if (label && previousId !== undefined && activeId !== previousId) fadeIn(label);
 		},
+		{ flush: 'post' },
 	);
 
 	// Fullscreen touch tabs use native momentum scrolling. Draggable windows
@@ -112,7 +122,7 @@
 
 <template>
 	<TabsRoot
-		v-if="tabs"
+		v-if="tabs && (tabs.items.length || tabs.addLabel)"
 		:key="tabs.id"
 		:model-value="tabs.activeId"
 		activation-mode="manual"
@@ -120,7 +130,12 @@
 		:class="{ 'is-compact': compact }"
 		@update:model-value="(value) => chrome.tab(tabs!.id, 'select', String(value))"
 	>
+		<slot v-if="!tabs.items.length" />
+		<span v-else-if="icon && !compact" class="window-tabs__badge" :title="title" aria-hidden="true">
+			<component :is="icon" :size="15" :style="{ color }" />
+		</span>
 		<TabsList
+			v-if="tabs.items.length"
 			ref="tabsList"
 			class="window-tabs__list"
 			:aria-label="title"
@@ -236,29 +251,39 @@
 <style scoped>
 	.window-tabs {
 		--_tab-add-space: 0px;
+		--_tab-height: min(30px, calc(var(--_titlebar-height, 44px) - 10px));
 		display: flex;
-		align-items: stretch;
+		align-items: center;
 		flex: 1;
-		gap: 2px;
+		gap: 6px;
 		min-width: 0;
 		container-type: inline-size;
 	}
+	.window-tabs__badge {
+		display: grid;
+		place-items: center;
+		flex: none;
+		inline-size: 25px;
+		block-size: 25px;
+		border-radius: 8px;
+		color: var(--ui-primary);
+		background: color-mix(in srgb, var(--ui-primary) 11%, transparent);
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-primary) 15%, transparent);
+	}
 	.window-tabs:has(> [data-ui='button']) {
-		--_tab-add-space: calc(var(--ui-button-height) + 2px);
+		--_tab-add-space: calc(var(--ui-button-height, 28px) + 6px);
 	}
 	.window-tabs__list {
-		--_tab-top-radius: 10px;
-		--_tab-bottom-radius: 8px;
-		--_tab-gap: 5px;
-		--_tab-hover-inset: 0px;
+		--_tab-radius: 9px;
+		--_tab-gap: 3px;
 		display: flex;
-		align-items: stretch;
+		align-items: center;
 		gap: var(--_tab-gap);
 		min-width: 0;
 		flex-wrap: nowrap;
 		overflow: auto hidden;
-		padding-inline: var(--_tab-bottom-radius);
-		scroll-padding-inline: var(--_tab-bottom-radius);
+		padding-inline: 1px;
+		scroll-padding-inline: 4px;
 		scrollbar-width: none;
 		overscroll-behavior-x: contain;
 		touch-action: none;
@@ -278,43 +303,34 @@
 		display: flex;
 		align-items: center;
 		flex: none;
-		max-width: clamp(76px, calc(100cqi - var(--_tab-add-space) - 2 * var(--_tab-bottom-radius)), 210px);
-		color: color-mix(in srgb, var(--ui-text) 25%, var(--ui-muted));
-		transition: color var(--ui-motion-duration, 150ms) ease;
+		block-size: var(--_tab-height);
+		max-width: clamp(80px, calc(100cqi - var(--_tab-add-space) - 36px), 196px);
+		border: 1px solid transparent;
+		border-radius: var(--_tab-radius);
+		color: color-mix(in srgb, var(--ui-text) 28%, var(--ui-muted));
+		transition:
+			background-color var(--ui-motion-duration, 140ms) ease,
+			border-color var(--ui-motion-duration, 140ms) ease,
+			box-shadow var(--ui-motion-duration, 140ms) ease,
+			color var(--ui-motion-duration, 140ms) ease;
 	}
 	.window-tab[data-active='false'] + .window-tab[data-active='false']::before {
 		position: absolute;
 		inset-block: 0;
-		inset-inline-start: calc((var(--_tab-gap) + 1px) / -2);
+		inset-inline-start: calc((var(--_tab-gap) + 3px) / -2);
 		inline-size: 1px;
-		block-size: min(16px, 50%);
+		block-size: min(14px, 46%);
 		margin-block: auto;
 		border-radius: 1px;
-		background: color-mix(in srgb, var(--ui-text) 24%, transparent);
+		background: color-mix(in srgb, var(--ui-text) 18%, transparent);
 		pointer-events: none;
 		content: '';
-		transition: opacity var(--ui-motion-duration, 150ms) ease;
+		transition: opacity var(--ui-motion-duration, 140ms) ease;
 	}
 	@media (hover: hover) {
-		.window-tabs__list {
-			--_tab-hover-inset: clamp(3px, calc(var(--_titlebar-height) - 30px), 6px);
-		}
-		.window-tab[data-active='false']::after {
-			position: absolute;
-			inset: 0 0 var(--_tab-hover-inset);
-			z-index: -1;
-			border-radius: var(--_tab-top-radius);
-			background: color-mix(in srgb, var(--ui-text) 10%, transparent);
-			pointer-events: none;
-			opacity: 0;
-			content: '';
-			transition: opacity var(--ui-motion-duration, 150ms) ease;
-		}
 		.window-tab[data-active='false']:hover {
+			background: color-mix(in srgb, var(--ui-text) 5.5%, transparent);
 			color: var(--ui-text);
-		}
-		.window-tab[data-active='false']:hover::after {
-			opacity: 1;
 		}
 		.window-tab[data-active='false']:hover::before,
 		.window-tab:hover + .window-tab[data-active='false']::before {
@@ -341,43 +357,26 @@
 	}
 	.window-tab[data-active='true'] {
 		z-index: 1;
-		border-radius: var(--_tab-top-radius) var(--_tab-top-radius) 0 0;
-		background: var(--_window-tab-surface);
+		border-color: color-mix(in srgb, var(--_tab-tone, var(--ui-primary)) 22%, var(--ui-border));
+		background: var(--_window-tab-surface, var(--ui-surface));
 		color: var(--ui-text);
+		box-shadow:
+			0 2px 8px -4px light-dark(rgba(34, 24, 68, 0.18), rgba(0, 0, 0, 0.5)),
+			inset 0 1px 0 var(--ui-tile-rim, rgba(255, 255, 255, 0.85));
 	}
-	.window-tab[data-active='true']::before,
 	.window-tab[data-active='true']::after {
 		position: absolute;
-		bottom: 0;
-		width: calc(var(--_tab-bottom-radius) + 1px);
-		height: var(--_tab-bottom-radius);
+		inset-inline: 11px;
+		inset-block-end: 0;
+		block-size: 2px;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--_tab-tone, var(--ui-primary)) 78%, transparent);
 		pointer-events: none;
 		content: '';
 	}
-	.window-tab[data-active='true']::before {
-		right: calc(100% - 1px);
-		background: radial-gradient(
-			circle at top left,
-			transparent calc(var(--_tab-bottom-radius) - 0.5px),
-			var(--_window-tab-surface) var(--_tab-bottom-radius)
-		);
-	}
-	.window-tab[data-active='true']::after {
-		left: calc(100% - 1px);
-		background: radial-gradient(
-			circle at top right,
-			transparent calc(var(--_tab-bottom-radius) - 0.5px),
-			var(--_window-tab-surface) var(--_tab-bottom-radius)
-		);
-	}
-	.window-tab[data-tone='warning'][data-active='true'],
-	.window-tab[data-tone='danger'][data-active='true'],
-	.window-tab[data-tone='info'][data-active='true'] {
-		box-shadow: inset 0 2.5px 0 var(--_tab-tone);
-	}
 	.window-tab__dot {
-		width: 7px;
-		height: 7px;
+		width: 6.5px;
+		height: 6.5px;
 		border-radius: 50%;
 		background: var(--_tab-tone);
 		flex: none;
@@ -385,7 +384,7 @@
 	}
 	.window-tab[data-active='true'] .window-tab__dot,
 	.window-tab:is([data-tone='warning'], [data-tone='danger']) .window-tab__dot {
-		box-shadow: 0 0 0 3px color-mix(in srgb, var(--_tab-tone) 18%, transparent);
+		box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--_tab-tone) 18%, transparent);
 	}
 	.window-tab__spinner {
 		color: var(--_tab-tone);
@@ -404,24 +403,27 @@
 	.window-tab__trigger {
 		display: flex;
 		align-items: center;
-		gap: 7px;
+		gap: 6.5px;
 		min-width: 0;
 		background: none;
 		border: 0;
 		color: inherit;
 		height: 100%;
-		padding: 0 9px var(--_tab-hover-inset);
+		padding: 0 10px;
 		font: inherit;
-		font-size: 13px;
-		font-weight: 460;
+		font-size: 12.5px;
+		font-weight: 500;
 		line-height: 18px;
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		cursor: pointer;
 	}
+	.window-tab[data-active='true'] .window-tab__trigger {
+		font-weight: 620;
+	}
 	.window-tab:has(> [data-ui='button']) .window-tab__trigger {
-		padding-inline-end: 6px;
+		padding-inline-end: 4px;
 	}
 	.window-tab__label {
 		min-width: 0;
@@ -431,22 +433,27 @@
 	}
 	.window-tab > :deep([data-ui='button']) {
 		flex: none;
-		--ui-button-height: var(--_window-tab-close-height, min(28px, calc(var(--_titlebar-height) - 12px)));
-		margin-block-end: var(--_tab-hover-inset);
-		margin-inline-end: 1px;
-		border-radius: 999px;
-		opacity: 0.56;
-		transition: opacity var(--ui-motion-duration, 120ms) ease;
+		--ui-button-height: 20px;
+		--ui-button-radius: 6px;
+		margin-inline-end: 4px;
+		opacity: 0.45;
+		transition:
+			opacity var(--ui-motion-duration, 120ms) ease,
+			background-color var(--ui-motion-duration, 120ms) ease;
 	}
 	.window-tab:hover > :deep([data-ui='button']),
 	.window-tab:focus-within > :deep([data-ui='button']),
 	.window-tab[data-active='true'] > :deep([data-ui='button']) {
+		opacity: 0.85;
+	}
+	.window-tab > :deep([data-ui='button']:hover) {
 		opacity: 1;
 	}
 	.window-tabs > :deep([data-ui='button']) {
 		flex: none;
 		align-self: center;
-		border-radius: 999px;
+		--ui-button-height: 26px;
+		--ui-button-radius: 8px;
 		color: var(--ui-muted);
 	}
 	.window-tabs > :deep([data-ui='button']:hover) {

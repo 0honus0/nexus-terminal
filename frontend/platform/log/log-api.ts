@@ -44,6 +44,7 @@ export interface LogHistoryApi {
 export class LogApi {
 	readonly #writer: LogWriterApi;
 	readonly #history = new LogHistory();
+	#session = 0;
 	readonly #notices = shallowRef<readonly Readonly<LogNotice>[]>([]);
 	readonly #messages = shallowReactive(new Map<AbortSignal, LogMessages>());
 	readonly notices = shallowReadonly(this.#notices);
@@ -81,6 +82,13 @@ export class LogApi {
 		return this.#history;
 	}
 
+	/** 注销时移除旧会话历史和通知，失效的重试不能再写回。 */
+	resetSession(): void {
+		this.#session++;
+		this.#setNotices([]);
+		this.#history.clear();
+	}
+
 	dismissNotice(id: string): void {
 		this.#setNotices(this.#notices.value.filter((notice) => notice.id !== id));
 	}
@@ -89,12 +97,14 @@ export class LogApi {
 		const notice = this.#notices.value.find((item) => item.id === id);
 		if (!notice?.retry) return;
 		const { owner, retry, id: _id, time: _time, ...fields } = notice;
+		const session = this.#session;
 		this.dismissNotice(id);
-		if (retry.signal.aborted) return;
+		if (retry.signal.aborted || session !== this.#session) return;
 		try {
 			await retry.run();
 		} catch {
-			if (!retry.signal.aborted) this.#report({ ...fields, userVisible: true }, owner, retry);
+			if (session === this.#session && !retry.signal.aborted)
+				this.#report({ ...fields, userVisible: true }, owner, retry);
 		}
 	}
 

@@ -11,12 +11,48 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
-
-	"github.com/0honus0/nexus-terminal/internal/platform/policy"
 )
 
+func fixtureMethods() []Login {
+	return []Login{
+		{PluginID: "@example/first", LoginSpec: LoginSpec{ID: "redirect", Start: "start", Finish: "finish", Redirect: true}},
+		{PluginID: "@example/second", LoginSpec: LoginSpec{ID: "inline", Start: "options", Finish: "verify"}},
+	}
+}
+
+type loginFixture struct {
+	active func(string) bool
+	probe  func(context.Context, string, string) bool
+	last   func(string, string) bool
+	call   func(context.Context, string, []byte) ([]byte, error)
+}
+
+type loginHook struct {
+	*loginFixture
+	id string
+}
+
+func (h loginHook) ReadyAt(ctx context.Context, origin string) bool {
+	return h.probe(ctx, h.id, origin)
+}
+
+func (h loginHook) LastReady(origin string) bool { return h.last != nil && h.last(h.id, origin) }
+
+func (h loginHook) Login(ctx context.Context, v []byte) ([]byte, error) { return h.call(ctx, h.id, v) }
+
+func (f *loginFixture) methods() []Login {
+	var result []Login
+	for _, m := range fixtureMethods() {
+		if f.active(m.PluginID) {
+			m.Provider = loginHook{f, m.PluginID}
+			result = append(result, m)
+		}
+	}
+	return result
+}
+
 func TestPluginLogin(t *testing.T) {
-	for _, method := range policy.LoginMethods() {
+	for _, method := range fixtureMethods() {
 		t.Run(method.ID, func(t *testing.T) {
 			db := testDB(t)
 			s, mux := start(t, db)
@@ -24,13 +60,15 @@ func TestPluginLogin(t *testing.T) {
 				t.Fatal(err)
 			}
 			active, ready := true, false
-			s.AuthActive = func(id string) bool { return active && id == method.PluginID }
-			s.AuthReady = func(context.Context, string, string) bool { return ready }
+			var fixture loginFixture
+			s.LoginMethods = fixture.methods
+			fixture.active = func(id string) bool { return active && id == method.PluginID }
+			fixture.probe = func(context.Context, string, string) bool { return ready }
 			s.Origin = func(*http.Request) string { return "https://localhost" }
 			wrongStep := true
 			var challenge string
 			state := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-			s.AuthCall = func(_ context.Context, id string, data []byte) ([]byte, error) {
+			fixture.call = func(_ context.Context, id string, data []byte) ([]byte, error) {
 				var req struct {
 					Session, Origin, Path, Method string
 					Body                          map[string]json.RawMessage
@@ -126,12 +164,13 @@ func TestSlowProviderDoesNotBlockMethodList(t *testing.T) {
 		// its current operation returns. The response must not wait for it.
 		release := make(chan struct{})
 		var probe context.Context
-		slow, fast := policy.LoginMethods()[0], policy.LoginMethods()[1]
-		s := &Service{
-			AuthActive: func(id string) bool { return id == slow.PluginID || id == fast.PluginID },
-			Origin:     func(r *http.Request) string { return "https://" + r.Host },
-			AuthCall:   func(context.Context, string, []byte) ([]byte, error) { panic("unexpected login") },
-			AuthReady: func(ctx context.Context, id, origin string) bool {
+		slow, fast := fixtureMethods()[0], fixtureMethods()[1]
+		s := &Service{Origin: func(r *http.Request) string { return "https://" + r.Host }}
+		fixture := loginFixture{
+			active: func(id string) bool { return id == slow.PluginID || id == fast.PluginID },
+
+			call: func(context.Context, string, []byte) ([]byte, error) { panic("unexpected login") },
+			probe: func(ctx context.Context, id, origin string) bool {
 				if id == slow.PluginID {
 					probe = ctx
 					<-release
@@ -139,6 +178,7 @@ func TestSlowProviderDoesNotBlockMethodList(t *testing.T) {
 				return origin == "https://localhost"
 			},
 		}
+		s.LoginMethods = fixture.methods
 		started := time.Now()
 		list := s.methods(request("state", "", nil), true)
 		synctest.Wait()
@@ -157,7 +197,7 @@ func TestSlowProviderDoesNotBlockMethodList(t *testing.T) {
 
 func TestBusyLoginKeepsOnlyConfirmedMethods(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		provider := policy.LoginMethods()[0]
+		provider := fixtureMethods()[0]
 		const origin = "https://localhost"
 		for _, tc := range []struct {
 			host                  string
@@ -168,18 +208,20 @@ func TestBusyLoginKeepsOnlyConfirmedMethods(t *testing.T) {
 			{"localhost", false, true, false},
 			{"localhost", true, false, false},
 		} {
-			s := &Service{
-				Origin:     func(r *http.Request) string { return "https://" + r.Host },
-				AuthActive: func(id string) bool { return id == provider.PluginID && tc.active },
-				AuthReady: func(ctx context.Context, _, _ string) bool {
+			s := &Service{Origin: func(r *http.Request) string { return "https://" + r.Host }}
+			fixture := loginFixture{
+
+				active: func(id string) bool { return id == provider.PluginID && tc.active },
+				probe: func(ctx context.Context, _, _ string) bool {
 					if tc.busy {
 						<-ctx.Done()
 					}
 					return false
 				},
-				AuthLastReady: func(id, current string) bool { return id == provider.PluginID && current == origin },
-				AuthCall:      func(context.Context, string, []byte) ([]byte, error) { panic("unexpected login") },
+				last: func(id, current string) bool { return id == provider.PluginID && current == origin },
+				call: func(context.Context, string, []byte) ([]byte, error) { panic("unexpected login") },
 			}
+			s.LoginMethods = fixture.methods
 			r := request("state", "", nil)
 			r.Host = tc.host
 			list := s.methods(r, true)
@@ -187,7 +229,8 @@ func TestBusyLoginKeepsOnlyConfirmedMethods(t *testing.T) {
 				t.Fatalf("%+v: %v", tc, list)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), methodListTimeout)
-			ready := s.ready(ctx, provider.PluginID, origin)
+			provider.Provider = loginHook{&fixture, provider.PluginID}
+			ready := s.ready(ctx, provider, origin)
 			cancel()
 			if ready {
 				t.Fatal("display hint authorized login")
@@ -203,17 +246,19 @@ func TestLoginMethodsUseEachRequestsOrigin(t *testing.T) {
 		t.Fatal(err)
 	}
 	ids := []string{"password"}
-	methods := policy.LoginMethods()
+	methods := fixtureMethods()
 	for _, m := range methods {
 		ids = append(ids, m.ID)
 	}
 	second := methods[0]
-	s.AuthActive = func(string) bool { return true }
+	var fixture loginFixture
+	s.LoginMethods = fixture.methods
+	fixture.active = func(string) bool { return true }
 	s.Origin = func(r *http.Request) string { return "https://" + r.Host }
-	s.AuthReady = func(_ context.Context, id, origin string) bool {
+	fixture.probe = func(_ context.Context, id, origin string) bool {
 		return origin == "https://localhost" || (id == second.PluginID && origin == "https://second.example")
 	}
-	s.AuthCall = func(context.Context, string, []byte) ([]byte, error) {
+	fixture.call = func(context.Context, string, []byte) ([]byte, error) {
 		t.Fatal("unavailable method dispatched")
 		return nil, nil
 	}
@@ -240,7 +285,7 @@ func TestLoginMethodsUseEachRequestsOrigin(t *testing.T) {
 			t.Fatalf("%s returned %v", tc.host, got)
 		}
 	}
-	for _, m := range policy.LoginMethods() {
+	for _, m := range fixtureMethods() {
 		r := request(strings.TrimPrefix(baseURL(m), "/api/auth/")+m.Start, "{}", nil)
 		r.Host = "localhost:8443"
 		w := httptest.NewRecorder()
@@ -274,10 +319,12 @@ func TestCloseDrainsTimedOutMethodProbe(t *testing.T) {
 		s, _ := start(t, testDB(t))
 		release := make(chan struct{})
 		entered := make(chan struct{})
-		s.AuthActive = func(id string) bool { return id == policy.LoginMethods()[0].PluginID }
+		var fixture loginFixture
+		s.LoginMethods = fixture.methods
+		fixture.active = func(id string) bool { return id == fixtureMethods()[0].PluginID }
 		s.Origin = func(*http.Request) string { return "https://localhost" }
-		s.AuthCall = func(context.Context, string, []byte) ([]byte, error) { panic("unexpected login") }
-		s.AuthReady = func(ctx context.Context, id, origin string) bool {
+		fixture.call = func(context.Context, string, []byte) ([]byte, error) { panic("unexpected login") }
+		fixture.probe = func(ctx context.Context, id, origin string) bool {
 			close(entered)
 			<-release
 			return true
@@ -305,11 +352,13 @@ func TestMethodDisabledWhileWaitingForOtherProbe(t *testing.T) {
 		s, _ := start(t, testDB(t))
 		release := make(chan struct{})
 		active := true
-		s.AuthActive = func(string) bool { return active }
+		var fixture loginFixture
+		s.LoginMethods = fixture.methods
+		fixture.active = func(string) bool { return active }
 		s.Origin = func(*http.Request) string { return "https://localhost" }
-		s.AuthCall = func(context.Context, string, []byte) ([]byte, error) { panic("unexpected login") }
-		s.AuthReady = func(_ context.Context, id, origin string) bool {
-			if id == policy.LoginMethods()[1].PluginID {
+		fixture.call = func(context.Context, string, []byte) ([]byte, error) { panic("unexpected login") }
+		fixture.probe = func(_ context.Context, id, origin string) bool {
+			if id == fixtureMethods()[1].PluginID {
 				<-release
 				return false
 			}

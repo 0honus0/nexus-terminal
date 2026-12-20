@@ -45,7 +45,7 @@ fn read(host: &dyn Host, provider: &str, id: &str) -> Response {
 - `host.rpc().call` 返回 `Result<(u16, Value), Problem>`。依赖返回的 200 至 599 状态码和正文直接交给调用方，省略正文时为 null。无效状态码返回 `INVALID_RESPONSE`，回调失败通过 `Err` 返回。
 - `host.storage().commit(key, &value, SecretChange { id, value: Some(text) })` 原子更新普通记录和密文，`None` 删除密文。用 `host.secret().get(id)?` 取得 `Option<String>`。`host.storage().delete(key)` 只删除普通记录。
 - `host.references().get()?` 读取直接调用方的引用，`set(Value::Null)` 清理该关系，`list()?` 返回指向当前插件的值列表。存储、密文和引用的读取会区分显式 null 与缺少字段。
-- `host.crypto().seal(text)?` 和 `host.crypto().open(ciphertext)?` 用于当前安装的密文。`host.auth().account()?` 返回用户名，需要宿主授权。
+- `host.crypto().seal(text)?` 和 `host.crypto().open(ciphertext)?` 用于当前安装的密文。`host.auth().account()?` 仅可在已登录请求作用域读取用户名。
 
 从旧版源码迁移时，将 `host.get/set` 移到 `host.storage()`，将 `host.cancelled()` 移到 `host.request()`。测试替身只需实现 `Host::invoke`，按[宿主回调表](../../docs/native-plugins.md#宿主回调)模拟回执。C ABI 仍为 v1。
 
@@ -98,15 +98,19 @@ fn reset() -> bool {
 
 每次关闭只允许尝试重置一次。成功时 SDK 返回 0，此后宿主可以用新的回调表重新调用 `nexus_plugin_init`。提前、重复或并发重置均返回非零值。发生处理函数 panic 导致 SDK 实例锁中毒时，关闭后仍会尝试一次清理，但即使重置函数返回 `true` 也会拒绝复用。重置函数返回 `false` 或发生 panic 时，该映射同样无法再次初始化。此处的 panic 捕获要求使用 Rust 的展开模式。
 
+## 注册登录方式
+
+清单声明 [登录接口](../../docs/native-plugins.md)，在 `export_plugin!` 的事件列表注册 `LOGIN_STATUS` 和 `LOGIN_HANDLE`。前者用 `LoginStatus` 读取来源并返回就绪结果，后者用 `Request` 接收当前步骤。只有完成步骤验证成功后才返回 `authenticated: true`。配置管理仍由已登录的 `http.handle` 提供。
+
 ## 在等待依赖时让出执行权
 
-同时注册 `http.handle` 和 `http.resume` 的插件可以在一次 HTTP 请求中让宿主代为等待一次依赖调用。例如工作区创建会话时，`http.handle` 返回以下内部对象。
+同时注册 `http.handle` 和 `http.resume` 的插件可以在一次 HTTP 请求中让宿主代为等待一次依赖调用。例如申请一个资源时，`http.handle` 返回以下内部对象。
 
 ```json
 {
-	"rpc": { "pluginId": "@nexus-terminal/connections", "method": "dial", "input": { "id": "…" } },
-	"state": { "connectionId": "…" },
-	"discard": { "pluginId": "@nexus-terminal/ssh", "method": "ssh.close" }
+	"rpc": { "pluginId": "@example/resources", "method": "resource.open", "input": { "id": "…" } },
+	"state": { "requestId": "…" },
+	"discard": { "pluginId": "@example/resources", "method": "resource.close" }
 }
 ```
 

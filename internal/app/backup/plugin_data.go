@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/0honus0/nexus-terminal/internal/platform/policy"
 	"github.com/0honus0/nexus-terminal/internal/platform/storage"
 	"github.com/0honus0/nexus-terminal/internal/plugin/catalog"
 	"github.com/0honus0/nexus-terminal/internal/plugin/runtime"
@@ -56,12 +55,11 @@ func validateStorage(rows []row) error {
 }
 
 func (a *archive) validatePlugins() error {
-	grants := policy.PortableStorage()
 	dependencies := make(map[string]map[string]string, len(a.Packages))
 	for i, p := range a.Packages {
 		e := &a.Entries[i+1]
 		_, duplicate := dependencies[p.PluginID]
-		if duplicate || p.PluginID != e.PluginID || !slices.Contains(grants, p.PluginID) {
+		if duplicate || p.PluginID != e.PluginID || !catalog.ValidName(p.PluginID) || p.PluginID == a.Entries[0].PluginID {
 			return errMismatch
 		}
 		if !catalog.ValidVersion(p.PluginVersion) || p.PluginVersion != e.PluginVersion || !reflect.DeepEqual(e.Table, storageTable) {
@@ -70,14 +68,6 @@ func (a *archive) validatePlugins() error {
 		dependencies[p.PluginID] = p.DependsOn
 		if err := validateStorage(e.Rows); err != nil {
 			return err
-		}
-	}
-	// Dependencies in the portable set are part of the same snapshot.
-	for _, p := range a.Packages {
-		for id := range p.DependsOn {
-			if _, included := dependencies[id]; !included && slices.Contains(grants, id) {
-				return errDependency
-			}
 		}
 	}
 	seen := map[[2]string]bool{}

@@ -99,7 +99,7 @@ func TestHostArchitecture(t *testing.T) {
 					t.Errorf("%s: %s must not import %s", files.Position(n.Pos()), from, target)
 				}
 			case *ast.BasicLit:
-				if n.Kind != token.STRING || from == "platform/policy" {
+				if n.Kind != token.STRING {
 					continue
 				}
 				value, _ := strconv.Unquote(n.Value)
@@ -113,7 +113,7 @@ func TestHostArchitecture(t *testing.T) {
 							t.Errorf("%s: built-in identity %s belongs to its owner or host assembly", files.Position(n.Pos()), match[0])
 						}
 					default:
-						t.Errorf("%s: external plugin ID %s belongs in internal/platform/policy", files.Position(n.Pos()), match[0])
+						t.Errorf("%s: external plugin ID %s does not belong in the host", files.Position(n.Pos()), match[0])
 					}
 				}
 			}

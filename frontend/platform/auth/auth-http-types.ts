@@ -30,8 +30,6 @@ export const AuthMethodSchema = z.object({
 	baseURL: z.string().min(1),
 });
 
-export type AuthMethod = z.infer<typeof AuthMethodSchema>;
-
 export const AuthStateSchema = z.object({
 	initialized: z.boolean(),
 	account: AuthAccountSchema.nullable(),

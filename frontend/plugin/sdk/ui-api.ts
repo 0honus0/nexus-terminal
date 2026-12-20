@@ -2,9 +2,6 @@ export {
 	UiButton,
 	UiDialog,
 	UiTransition,
-	UiToastStack,
-	UiResizeHandle,
-	uiResizeEdges,
 	vSelectableAction,
 	UiSelect,
 	UiActionCard,
@@ -13,10 +10,8 @@ export {
 	UiField,
 	UiSwitch,
 	UiSlider,
-	UiTabs,
 	UiBadge,
 	UiEmptyState,
-	UiCard,
 	UiDropdownMenu,
 	UiList,
 	UiListItem,
@@ -24,15 +19,11 @@ export {
 	UiScrollArea,
 	UiSection,
 	UiFormRow,
-	UiToolbar,
 	UiProgress,
-	UiProgressRow,
 } from '../../ui/ui-components-api.js';
 
 export type {
 	UiButtonAppearance,
-	UiToastItem,
-	UiToastStackProps,
 	UiButtonTone,
 	UiControlDensity,
 	UiButtonDensity,
@@ -42,7 +33,6 @@ export type {
 	UiSelectDensity,
 	UiSelectProps,
 	UiDialogSize,
-	UiResizeHandleProps,
 	UiDialogProps,
 	UiActionCardProps,
 	UiMenuItem,
@@ -51,11 +41,8 @@ export type {
 	UiFieldProps,
 	UiSwitchProps,
 	UiSliderProps,
-	UiTab,
-	UiTabsProps,
 	UiBadgeProps,
 	UiEmptyStateProps,
-	UiCardProps,
 	UiDropdownMenuProps,
 	UiListItemProps,
 	UiLoadingTilesProps,
@@ -63,13 +50,13 @@ export type {
 	UiSectionProps,
 	UiFormRowProps,
 	UiProgressProps,
-	UiProgressState,
-	UiProgressRowProps,
 	UiTransitionProps,
 } from '../../ui/ui-component-types.js';
+
+export { useUiThemeMode } from '../../ui/ui-theme-api.js';
 
 export type { UiTheme, UiThemeMode, UiThemeTokens } from '../../ui/ui-theme-types.js';
 
 export { UiErrorCode, UiErrorCodeSchema } from '../../ui/ui-error-types.js';
 
-export { useUiMotionSettings, type UiMotionSettings } from '../../ui/ui-motion-api.js';
+export { useUiMotion, useUiMotionSettings, type UiMotionSettings } from '../../ui/ui-motion-api.js';

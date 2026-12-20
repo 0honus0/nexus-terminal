@@ -5,28 +5,22 @@ import (
 	"encoding/json"
 )
 
-// AuthReady reports marketplace configuration. Without a fixed public
-// origin this registry is shared by all sites; login requests use AuthReadyAt.
-func (s *Service) AuthReady(ctx context.Context, id string) bool {
-	return s.AuthReadyAt(ctx, id, s.PublicOrigin)
-}
-
-func (s *Service) AuthReadyAt(ctx context.Context, id, origin string) bool {
-	inst := s.instance(id)
-	if inst == nil || !inst.authMethods {
+func (inst *Instance) ReadyAt(ctx context.Context, origin string) bool {
+	s := inst.service
+	if !inst.methods["login.status"] {
 		return false
 	}
-	input, err := json.Marshal(map[string]any{"method": "auth.status", "input": map[string]string{"origin": origin}})
+	input, err := json.Marshal(map[string]string{"origin": origin})
 	if err != nil {
 		return false
 	}
 	// Record the result before releasing the slot, so a later configuration
 	// write cannot be overtaken by an earlier status response.
-	if s.acquire(ctx, inst, "rpc.handle") != nil {
+	if s.acquire(ctx, inst, "login.status") != nil {
 		return false
 	}
 	defer s.release(inst)
-	raw, err := inst.dispatch(ctx, "rpc.handle", input)
+	raw, err := inst.dispatch(ctx, "login.status", input)
 	var response struct {
 		Status int
 		Body   struct{ Ready bool }
@@ -60,20 +54,16 @@ func (inst *Instance) recordAuth(origin string, ready bool) {
 	}
 }
 
-// AuthLastReady is only for rendering the login method list on timeout.
-func (s *Service) AuthLastReady(id, origin string) bool {
+// LastReady is only for rendering the login method list on timeout.
+func (inst *Instance) LastReady(origin string) bool {
+	s := inst.service
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	inst := s.active[id]
-	return inst != nil && inst.authMethods && !inst.paused && inst.authOrigins[origin]
+	return s.active[inst.id] == inst && !inst.paused && inst.authOrigins[origin]
 }
 
-func (s *Service) AuthCall(ctx context.Context, id string, input []byte) ([]byte, error) {
-	inst := s.instance(id)
-	if inst == nil || !inst.authMethods {
-		return nil, errUnavailable
-	}
-	data, err := s.invoke(ctx, inst, "http.handle", input)
+func (inst *Instance) Login(ctx context.Context, input []byte) ([]byte, error) {
+	data, err := inst.service.invoke(ctx, inst, "login.handle", input)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}

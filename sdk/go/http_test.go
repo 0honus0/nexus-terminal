@@ -99,10 +99,16 @@ func TestEmptyBinaryResponse(t *testing.T) {
 }
 
 func TestLoginChallengeResponse(t *testing.T) {
-	b := backend{handle: func(Storage, Request) Response {
+	b := backend{ready: func(_ Storage, origin string) bool { return origin == "https://site.test" }, login: func(Storage, Request) Response {
 		return Response{Status: 200, ChallengeID: "opaque-id", Body: map[string]string{"redirect": "local"}}
 	}}
-	raw := b.dispatch("http.handle", []byte(`{"method":"POST","path":"/auth/start","body":{}}`))
+	if got := string(b.dispatch("login.status", []byte(`{"origin":"https://site.test"}`))); got != `{"status":200,"body":{"ready":true}}` {
+		t.Fatal(got)
+	}
+	if b.dispatch("rpc.handle", []byte(`{"method":"login.handle"}`)) != nil {
+		t.Fatal("login exposed as RPC")
+	}
+	raw := b.dispatch("login.handle", []byte(`{"method":"POST","path":"/auth/start","body":{}}`))
 	var response map[string]any
 	if err := json.Unmarshal(raw, &response); err != nil || response["challengeId"] != "opaque-id" || response["authenticated"] != nil {
 		t.Fatal(string(raw), err)

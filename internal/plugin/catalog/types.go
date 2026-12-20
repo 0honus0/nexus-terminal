@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
+	"github.com/0honus0/nexus-terminal/internal/platform/auth"
 	"github.com/Masterminds/semver/v3"
 	"github.com/google/uuid"
 )
@@ -47,7 +48,8 @@ type Nexus struct {
 	I18n             map[string]Translation `json:"i18n,omitempty"`
 	Mandatory        bool                   `json:"mandatory,omitempty"`
 	RequiredFor      []string               `json:"requiredFor,omitempty"`
-	AuthMethods      bool                   `json:"authMethods,omitempty"`
+	Login            *auth.LoginSpec        `json:"login,omitempty"`
+	Prelogin         bool                   `json:"prelogin,omitempty"`
 }
 
 type Entry struct {
@@ -226,6 +228,12 @@ func validRangeVersion(value string) bool {
 
 func (m Manifest) Validate() error {
 	n := m.Nexus
+	if n.Prelogin && n.Entry.Frontend == "" {
+		return errInvalid
+	}
+	if n.Login != nil && (!n.Login.Valid() || n.Entry.Frontend == "" || n.Entry.Backend == "" || n.Prelogin) {
+		return errInvalid
+	}
 	if !ValidName(m.Name) || !ValidVersion(m.Version) || m.Type != "module" || !validLabel(m.DisplayName) ||
 		(n.Kind != "application" && n.Kind != "extension") || (n.Entry.Backend == "" && n.Entry.Frontend == "") ||
 		(n.Icon != "" && (len(n.Icon) > 64 || !iconName.MatchString(n.Icon))) ||

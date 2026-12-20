@@ -6,22 +6,25 @@ Nexus 在 Linux glibc 上通过 CGO 加载原生动态库。接口参考了 [CLI
 
 ## 构建和安装
 
-本体可独立运行。市场按清单规划依赖，工作区必需连接、凭据、SSH 和远程工具。市场首次安装默认勾选可用的文件管理器，取消后可单独加装。文件管理器的启停不打断终端连接。详见[四种安装组合的测量](plugin-footprint.md)。官方插件在同级的 [plugin 仓库](../../plugin/README.md)。每个插件用一份清单声明前端、后端和依赖。以下命令从宿主仓库根目录执行。
+本体可独立运行。市场按清单规划依赖，安装工作区需要八个包，包括工作区本身、连接、凭据、SSH、远程工具、文档存储、公共界面和基础工具。市场首次安装默认勾选可用的文件管理器，取消后可单独加装。文件管理器的启停不打断终端连接。详见[四种安装组合的测量](plugin-footprint.md)。官方插件在同级的 [plugin 仓库](../../plugin/README.md)。每个插件用一份清单声明前端、后端和依赖。以下命令从宿主仓库根目录执行。
 
-| 插件                                                      | 后端 | 功能                                 |
-| --------------------------------------------------------- | ---- | ------------------------------------ |
-| [SSH](../../plugin/plugins/ssh/README.md)                 | Rust | 私有连接、指纹校验、PTY 和 SFTP 通道 |
-| [远程工具](../../plugin/plugins/remote-tools/README.md)   | Rust | 私有文件操作、压缩解压和状态采样     |
-| [凭据](../../plugin/plugins/credentials/README.md)        | Rust | 密码和密钥管理、引用检查             |
-| [连接](../../plugin/plugins/connections/README.md)        | Rust | 连接档案、标签、跳板和代理           |
-| [工作区](../../plugin/plugins/workspace/README.md)        | Rust | 终端、挂起恢复、命令、布局、外观     |
-| [文件管理器](../../plugin/plugins/file-manager/README.md) | Rust | 浏览、预览、编辑、传输、收藏、历史   |
-| [远程桌面](../../plugin/plugins/remote-desktop/README.md) | Rust | RDP、VNC、可选 guacd                 |
-| [OIDC](../../plugin/plugins/oidc/README.md)               | Rust | 身份绑定、授权登录                   |
-| [通行密钥](../../plugin/plugins/passkey/README.md)        | Rust | WebAuthn 登记与登录                  |
-| [主题](../../plugin/plugins/theme/README.md)              | 无   | 浏览器外观                           |
+| 插件                                                      | 后端 | 功能                                   |
+| --------------------------------------------------------- | ---- | -------------------------------------- |
+| [公共界面](../../plugin/plugins/ui/README.md)             | 无   | 卡片、页签、列表焦点和触控缩放         |
+| [基础工具](../../plugin/plugins/utils/README.md)          | 无   | 网络地址格式化、SSH 地址解析和标签分组 |
+| [文档存储](../../plugin/plugins/document/README.md)       | Rust | 分块读写和列表传输策略                 |
+| [SSH](../../plugin/plugins/ssh/README.md)                 | Rust | 私有连接、指纹校验、PTY 和 SFTP 通道   |
+| [远程工具](../../plugin/plugins/remote-tools/README.md)   | Rust | SSH 拨号、文件操作、压缩解压和状态采样 |
+| [凭据](../../plugin/plugins/credentials/README.md)        | Rust | 密码和密钥管理、引用检查               |
+| [连接](../../plugin/plugins/connections/README.md)        | Rust | 连接档案、标签、跳板和代理             |
+| [工作区](../../plugin/plugins/workspace/README.md)        | Rust | 终端、挂起恢复、命令、布局、外观       |
+| [文件管理器](../../plugin/plugins/file-manager/README.md) | Rust | 浏览、预览、编辑、传输、收藏、历史     |
+| [远程桌面](../../plugin/plugins/remote-desktop/README.md) | Rust | RDP、VNC、可选 guacd                   |
+| [OIDC](../../plugin/plugins/oidc/README.md)               | Rust | 身份绑定、授权登录                     |
+| [通行密钥](../../plugin/plugins/passkey/README.md)        | Rust | WebAuthn 登记与登录                    |
+| [主题](../../plugin/plugins/theme/README.md)              | 无   | 浏览器外观                             |
 
-九个后端各自生成一个 Rust `cdylib`。连接和凭据共同使用的 [document](../../plugin/shared/rust/document/README.md) 库在编译时链接，市场中无需单独安装。第三方插件也可使用 [Go SDK](../sdk/go/README.md) 或其他支持 C ABI 的语言。
+各后端独立生成 Rust `cdylib`。连接、凭据和工作区通过清单依赖 [文档存储](../../plugin/plugins/document/README.md)，以 RPC 获取分块及列表传输策略。第三方插件也可使用 [Go SDK](../sdk/go/README.md) 或其他支持 C ABI 的语言。
 
 在 Linux glibc amd64 或 arm64 上使用本机架构构建。构建机需要 C 编译器、glibc 开发文件、Rust 1.89 或更高版本、Cargo、Python 3.11 或更高版本、Bash、Node.js 26.13.1 和 pnpm 12.18.0。宿主构建和联调另需 Go 1.27.5。宿主和插件分别编译，运行时无需 Node。选择与部署环境兼容的 glibc 版本。
 
@@ -32,7 +35,7 @@ python3 ../plugin/scripts/check-packages.py ../plugin/dist/native/catalog.json
 python3 -m http.server 8765 --bind 127.0.0.1 --directory ../plugin/dist/native
 ```
 
-单独构建工作区及必需依赖的五个后端可执行 `bash ../plugin/scripts/package-native.sh http://127.0.0.1:8765 ../plugin/dist/headless`。在命令末尾加上插件目录名可以只生成指定后端包。该模式用于开发测试，登录插件安装时需要完整的前端入口。
+单独构建工作区及必需的后端依赖可执行 `bash ../plugin/scripts/package-native.sh http://127.0.0.1:8765 ../plugin/dist/headless`。在命令末尾加上插件目录名可以只生成指定后端包。该模式用于开发测试，登录插件安装时需要完整的前端入口。
 
 同机原生宿主在市场添加 `http://127.0.0.1:8765/catalog.json`，核对来源、依赖和权限后安装。容器内的回环地址指向容器本身，需用容器可访问的仓库地址重新打包。项目镜像提供 glibc 加载器、libc、libm、libgcc_s 和证书。原生桌面模式下，浏览器会接收该连接的凭据，请使用 HTTPS 并禁用敏感请求日志。Guacamole 模式需要额外部署 guacd。
 
@@ -45,7 +48,7 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory ../plugin/dist/native
 ```json
 {
 	"schemaVersion": 1,
-	"pluginId": "@nexus-terminal/file-manager",
+	"pluginId": "@example/application",
 	"version": "0.0.1",
 	"methods": ["http.handle", "ws.handle", "stream.handle", "plugin.tick", "plugin.stop"]
 }
@@ -55,13 +58,15 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory ../plugin/dist/native
 
 - `http.handle` 返回 `{status, body?, headers?, data?, stream?}`。允许 2xx，204 无正文。错误使用 4xx 或 5xx 和 `{"code":"稳定标识"}`。宿主过滤响应头和内容类型，禁止插件设置会话 Cookie。
 - 注册 `http.resume` 后，`http.handle` 可返回 `{rpc,state,discard?}`，让宿主在实例外等待一次依赖调用。原实例在恢复时复核会话归属并处理结果。取消、暂停或替换导致结果无法交付时，宿主按声明调用依赖的关闭方法。详见 [Rust SDK](../sdk/rust/README.md)。
-- 非登录插件可注册 `request.resume` 和必需的 `plugin.stop`。在 `http.handle` 或 `rpc.handle` 中返回 `{"wait":"票据"}`，宿主释放本实例调用槽，在原请求中每 20 ms 以 `request.resume` 和 `{"id":"票据"}` 续调。等待期间复用同一票据（1 至 128 个 ASCII 字母、数字、点、下划线或短横线），结束时返回原来约定的响应。每次调用仍是串行的。首次让出后最多等待 4 分钟，原请求更早的截止时间有效。不能跨调用借用回调或输入内存，也不能持有可覆盖其他写入的旧快照。
+- 普通 HTTP 和 RPC 处理程序可注册 `request.resume` 和必需的 `plugin.stop`。在 `http.handle` 或 `rpc.handle` 中返回 `{"wait":"票据"}`，宿主释放本实例调用槽，在原请求中每 20 ms 以 `request.resume` 和 `{"id":"票据"}` 续调。等待期间复用同一票据（1 至 128 个 ASCII 字母、数字、点、下划线或短横线），结束时返回原来约定的响应。每次调用仍是串行的。首次让出后最多等待 4 分钟，原请求更早的截止时间有效。不能跨调用借用回调或输入内存，也不能持有可覆盖其他写入的旧快照。
 - 请求取消、超时或暂停导致续调中断时，宿主只向原实例投递 `{"id":"票据","cancel":true}`，暂停回滚后排空。此时只能调用依赖的关闭方法，成功返回 `{}`。实例被替换或停用时，`plugin.stop` 负责回收所有剩余任务。票据需由插件限量并支持重复取消；成功返回的资源已经移交，不能因同时取消而重复释放。此能力不变更 ABI v1 函数表。没有注册该事件的插件不进入续调；不认识该事件的旧宿主拒绝插件注册，更新时先升级宿主。
 - `stream.handle` 按 `{id,event}` 处理 read、close，返回 `{data?,done,error?}`。宿主写完一块再读下一块。上传通过 `upload.read` 逐块消费，单次最多 256 KiB。请求取消、注销和停用会中断等待，实例替换后旧流不能转发到新实例。
 - `ws.handle` 处理 open、message、poll 和 close。事件含连接 ID、路径、查询参数、来源、会话摘要和可选二进制帧。返回有序帧数组与可选关闭码。每次 `poll` 立即返回。宿主默认从 4 ms 开始轮询，连续空响应时逐次加倍，最多 64 ms。仅当 `poll` 无帧且无关闭码时，插件可返回 `{"pollAfterMs":1000}` 建议下一次轮询间隔。宿主将正整数限制在 4 至 1000 ms，缺省或非正值沿用默认退避。发出帧或收到客户端消息后恢复 4 ms 轮询。客户端输入、关闭和会话撤销独立于轮询定时器。仅在可预知下次产生数据的时间或只检查会话存续时使用此建议，其他请求触发的插件内部关闭要等到下次轮询才会通知客户端。
-- `rpc.handle` 接收 `{method,input}`，返回 `{status,body}`。仅可调用清单声明的直接依赖。依赖图拒绝环路。宿主对凭据解析和引用变更加以限制。私有方法没有浏览器路由。
+- `rpc.handle` 接收 `{method,input}`，返回 `{status,body}`。仅可调用清单声明的直接依赖。依赖图拒绝环路。内部插件互信，公开 RPC 可由声明依赖的插件直接使用，宿主不按业务方法设置调用方名单。RPC 没有浏览器路由。调用方不能直接读取其他插件的存储或密钥。
 - 每个实例串行接收调用。可选 `plugin.tick` 每 250 ms 处理后台任务，`plugin.stop` 在排空后调用，仅允许通过依赖关闭资源。注册时无法写入存储。业务方法返回后不能继续使用宿主回调。暂停或停用会取消在途定时任务及下游调用，进入原生库后需要插件检查 `request.cancelled` 并主动返回。被占用或暂停的实例保留 WebSocket 和流的关闭事件，恢复后先清理。定时任务和停止事件成功时返回 `{}`，业务错误返回 `{status,body:{code}}`。宿主仅记录插件标识、事件和稳定错误码。
-- 登录扩展由 `internal/platform/policy/plugins.go` 显式授权。清单需声明匹配的 `authMethods`，插件还需通过 `auth.status` 就绪检查。公开的登录步骤通过宿主认证模块调用，挑战与浏览器绑定。配置、注册和绑定仍须登录。
+- 登录插件同时提供前后端入口，在 `nexus.login` 声明 `{"id":"example","start":"begin","finish":"complete","redirect":false}`。可选字段 `redirect` 默认值为 `false`。三段名称均以 ASCII 字母或数字开头，后续可含字母、数字、短横线和下划线，最多 64 个字符。保留方法 ID `password`，开始和完成步骤必须不同。浏览器通过 `ctx.contribute` 登记同一 ID。原生库同时注册 `login.status` 和 `login.handle`，缺一或与清单不一致会被拒绝。
+- `login.status` 接收 `{"origin":"https://example.org"}`，返回 `{"status":200,"body":{"ready":true}}`。空来源仅查询整体配置。登录请求按实际来源复核。仅 `login.handle` 接收宿主生成的 `POST /auth/<步骤>` 请求对象，成功返回 `{status:200,body:{}}`，只有完成步骤才设置顶层 `authenticated:true`。宿主管理浏览器挑战、限流、会话和取消。普通 HTTP 和 RPC 无法直接调用登录钩子。
+- 启用登录插件意味着信任它的认证结果。匿名页面只加载就绪登录入口及其所需的公开依赖。有前端的必需依赖须在自己的清单声明 `nexus.prelogin: true` 才能匿名加载。仅后端依赖只提供状态。若出现同名方法或依赖链包含私有前端，该登录入口暂停提供。普通业务接口和配置操作始终要求登录。
 - 重定向登录的起始响应在顶层返回 `challengeId`，由 32 字节随机值按无填充 base64url 编码。完成时浏览器插件在请求体提供同一字段。宿主用它选择本次挑战的浏览器 Cookie，移除该字段后向插件传递业务参数。协议数据、回跳解析和校验由登录插件负责。宿主只在完成阶段接受认证成功。
 
 ## 宿主回调
@@ -85,11 +90,11 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory ../plugin/dist/native
 | `references.get`    | `{}`                            | `{value}`                | `host.references().get`    | `nexus.GetReferences`  |
 | `references.set`    | `{value}`                       | `{}`                     | `host.references().set`    | `nexus.SetReferences`  |
 | `references.list`   | `{}`                            | `{values}`               | `host.references().list`   | `nexus.ListReferences` |
-| `auth.account`      | `{}`，仅通行密钥                | `{username}`             | `host.auth().account`      | `nexus.Account`        |
+| `auth.account`      | `{}`，仅已登录请求              | `{username}`             | `host.auth().account`      | `nexus.Account`        |
 
 运行时按实例绑定命名空间。普通键和独立密文的 ID 均由 1 至 128 个 ASCII 字母、数字、点、下划线或连字符组成。单次存储请求含键和值的上限为 1 MiB。`storage.commit` 在同一事务内发布普通 JSON 值并更新一个密文。内部的 `secret.value` 接受字符串或表示删除的 null。普通键的写入和删除不影响同名密文。平台用 AES-GCM 将独立密文绑定到安装、插件 ID 和记录 ID，直接复制数据目录时必须一并保护 `backend.key`。
 
-需要随备份跨机恢复的秘密使用独立密文记录。备份仅导出显式授权的命名空间，在加密归档内携带可移植数据，还原时用目标机密钥重封。插件自行维护普通 JSON 的内部结构。`crypto.seal` 用于仅在当前安装有效的值。停用保留存储，撤销状态主题。
+需要随备份跨机恢复的秘密使用独立密文记录。备份自动导出所有已安装原生插件的命名空间，包括已停用的插件和空命名空间，在加密归档内携带可移植数据，还原时用目标机密钥重封。插件自行维护普通 JSON 的内部结构。`crypto.seal` 用于仅在当前安装有效的值。停用保留存储，撤销状态主题。
 
 `references.get` 和 `references.set` 仅在直接依赖的同步 RPC 中可用。宿主绑定调用方和提供方，写入 null 清除此对关系。提供方用 `references.list` 读取指向自己的所有值，并自行解释其内容。保留消费者数据时引用继续生效，市场拒绝清除仍被引用的提供方数据。
 

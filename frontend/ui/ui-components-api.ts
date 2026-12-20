@@ -22,13 +22,9 @@ export { default as UiSwitch } from './components/UiSwitch.vue';
 
 export { default as UiSlider } from './components/UiSlider.vue';
 
-export { default as UiTabs } from './components/UiTabs.vue';
-
 export { default as UiBadge } from './components/UiBadge.vue';
 
 export { default as UiEmptyState } from './components/UiEmptyState.vue';
-
-export { default as UiCard } from './components/UiCard.vue';
 
 export { default as UiDropdownMenu } from './components/UiDropdownMenu.vue';
 
@@ -45,5 +41,3 @@ export { default as UiFormRow } from './components/UiFormRow.vue';
 export { default as UiToolbar } from './components/UiToolbar.vue';
 
 export { default as UiProgress } from './components/UiProgress.vue';
-
-export { default as UiProgressRow } from './components/UiProgressRow.vue';

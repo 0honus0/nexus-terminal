@@ -99,6 +99,9 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	if ctx == nil {
 		return
 	}
+	if req.Session != "" {
+		ctx = context.WithValue(ctx, accountKey{}, true)
+	}
 	ctx = req.readBody(ctx, w, r, inst)
 	if ctx == nil {
 		return
@@ -119,8 +122,9 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 		web.Fail(w, 500, "PLUGIN_CALL_FAILED")
 		return
 	}
-	if inst.authMethods && s.RefreshAuth != nil && r.Method != "GET" && r.Method != "HEAD" {
-		s.RefreshAuth(context.WithoutCancel(ctx))
+	if inst.methods["login.status"] && s.RefreshAuth != nil && r.Method != "GET" && r.Method != "HEAD" {
+		// Probes run outside the authenticated call and its transfer handles.
+		s.RefreshAuth(context.WithoutCancel(r.Context()))
 	}
 	respond(ctx, w, inst, r.Method, data)
 }

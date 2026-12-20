@@ -277,6 +277,8 @@
 						:compact="compact"
 						:chrome="item.pluginView.chrome"
 						:title="title"
+						:icon="item.application.icon"
+						:color="item.application.color"
 					>
 						<div class="application-window__identity">
 							<component
@@ -436,16 +438,15 @@
 		border-bottom-color: color-mix(in srgb, var(--ui-border) 34%, transparent);
 	}
 	.application-window__titlebar:has(.window-tabs) {
-		--_window-tab-surface: var(--ui-surface);
-		--_window-tab-top-inset: 6px;
-		--_titlebar-tab-inset: max(var(--_window-tab-top-inset), var(--_titlebar-height) - 36px);
-		--ui-button-height: min(36px, calc(var(--_titlebar-height) - 7px));
-		align-items: stretch;
-		gap: 6px;
-		/* 标题栏增高时把空间留在标签上方，标签行保持贴合内容区。 */
-		padding: calc(var(--_titlebar-safe-top) + var(--_titlebar-tab-inset)) 8px 0 0;
-		border-bottom: 0;
-		background: color-mix(in srgb, var(--ui-window-header, var(--ui-background)) 88%, var(--ui-text) 5%);
+		--_window-tab-surface: light-dark(
+			rgba(255, 255, 255, 0.94),
+			color-mix(in srgb, var(--ui-surface) 92%, #ffffff 8%)
+		);
+		--_titlebar-tab-inset: 0px;
+		--ui-button-height: min(30px, calc(var(--_titlebar-height) - 10px));
+		align-items: center;
+		gap: 8px;
+		padding: var(--_titlebar-safe-top) 10px 0 12px;
 	}
 	.application-window__identity {
 		display: flex;

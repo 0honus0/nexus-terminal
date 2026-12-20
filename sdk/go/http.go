@@ -81,6 +81,8 @@ type backend struct {
 	mu             sync.Mutex
 	name, version  string
 	handle         Handler
+	login          Handler
+	ready          func(Storage, string) bool
 	rpc            RPCHandler
 	socket         func(Storage, SocketRequest) SocketResponse
 	stream         func(Storage, StreamRequest) StreamResponse
@@ -98,6 +100,11 @@ func RegisterHTTP(manifest []byte, handle Handler) {
 		return
 	}
 	instance.name, instance.version, instance.handle = pkg.Name, pkg.Version, handle
+}
+
+// RegisterLogin supplies the two isolated hooks for a manifest login declaration.
+func RegisterLogin(ready func(Storage, string) bool, handle Handler) {
+	instance.ready, instance.login = ready, handle
 }
 
 func RegisterRPC(fn RPCHandler) { instance.rpc = fn }
@@ -118,6 +125,7 @@ func (b *backend) registration() any {
 		name    string
 		enabled bool
 	}{
+		{"login.status", b.ready != nil}, {"login.handle", b.login != nil},
 		{"http.handle", b.handle != nil}, {"rpc.handle", b.rpc != nil}, {"ws.handle", b.socket != nil}, {"stream.handle", b.stream != nil},
 		{"plugin.tick", b.onTick != nil}, {"plugin.stop", b.onStop != nil},
 	} {
@@ -142,12 +150,24 @@ func (b *backend) dispatch(method string, input []byte) []byte {
 	switch {
 	case method == "plugin.register":
 		result = b.registration()
-	case method == "http.handle" && b.handle != nil:
+	case method == "login.status" && b.ready != nil:
+		var req struct {
+			Origin *string `json:"origin"`
+		}
+		if !decode(&req) || req.Origin == nil {
+			return nil
+		}
+		result = Response{Status: 200, Body: map[string]bool{"ready": b.ready(host, *req.Origin)}}
+	case method == "login.handle" && b.login != nil, method == "http.handle" && b.handle != nil:
 		var req Request
 		if !decode(&req) || req.Method == "" || req.Path == "" {
 			result = Problem(400, "HTTP_INVALID_REQUEST")
 		} else {
-			result = b.handle(host, req)
+			handle := b.handle
+			if method == "login.handle" {
+				handle = b.login
+			}
+			result = handle(host, req)
 		}
 	case method == "rpc.handle" && b.rpc != nil:
 		var req struct {

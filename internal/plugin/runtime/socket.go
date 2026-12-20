@@ -119,8 +119,7 @@ func (s *Service) serveSocket(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	defer s.sockets.Done()
 
-	// Like the browser SDK, pass through the first offered subprotocol.
-	// In particular Guacamole and binary desktop clients require negotiation.
+	// Negotiate the first subprotocol offered by the browser SDK.
 	var opts websocket.AcceptOptions
 	if first, _, _ := strings.Cut(r.Header.Get("Sec-WebSocket-Protocol"), ","); first != "" {
 		opts.Subprotocols = []string{strings.TrimSpace(first)}
@@ -248,6 +247,9 @@ func (p *pluginSocket) call(ctx context.Context, req socketRequest) (socketRespo
 	input, err := json.Marshal(req)
 	if err != nil {
 		return socketResponse{}, err
+	}
+	if p.meta.Session != "" {
+		ctx = context.WithValue(ctx, accountKey{}, true)
 	}
 	data, err := p.inst.service.invoke(ctx, p.inst, "ws.handle", input)
 	if err != nil {

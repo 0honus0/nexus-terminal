@@ -143,6 +143,19 @@ button svg {
 	white-space: nowrap;
 }
 
+/* 保留平移和双指缩放，轻触操作无需等待浏览器识别双击缩放。 */
+:where(
+	[data-ui='button'],
+	[data-ui='action-card'],
+	[data-ui='select'],
+	[data-ui='switch'],
+	[data-ui-part='section-trigger'],
+	[data-ui='select-content'] [role='option'],
+	.ui-menu__item
+) {
+	touch-action: manipulation;
+}
+
 /* 只禁选操作控件与拖动区域，不用禁选来隐藏文字鼠标或插入光标。 */
 :where(
 	button,

@@ -1,5 +1,7 @@
 # 本体与插件架构
 
+设计取舍与复审依据见[架构决策索引](decisions/README.md)。
+
 ## 宿主
 
 [Host.Serve](../host.go) 接收 context 和已绑定的监听器，由调用方指定数据目录与静态文件系统。独立程序在 [cmd/nexus](../cmd/nexus/main.go) 处理环境变量和退出信号。服务启动后监听器归宿主管理。关闭时取消 HTTP 请求、停止市场任务、关闭已登记资源并释放数据库。
@@ -8,15 +10,15 @@
 
 两端按职责分组，具体模块各自管理状态和生命周期。新增功能先确定归属，只创建有实现的目录。
 
-| 分组        | Go 宿主 `internal/`                                                                                                               | 浏览器 `frontend/`                                                               |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `app/`      | `settings` 维护偏好、修订与发布，`backup` 组织快照与恢复，`marketplace` 管理仓库、安装和启停                                      | 设置、备份、市场和日志应用，分别位于 `settings`、`backup`、`marketplace`、`log`  |
-| `plugin/`   | `catalog` 校验清单与依赖，`assets` 校验解包，`runtime` 绑定实例、调用权限与引用，`native` 管理动态库                              | `runtime` 管理贡献与依赖作用域，`sdk` 定义浏览器对外入口                         |
-| `platform/` | `auth` 管理身份和会话，`policy` 集中显式授权，`storage` 管理存储与密钥，`state` 提供状态订阅，`web` 处理 HTTP，`version` 提供版本 | `auth`、`state`、`http`、`ws`、`task`、`errors` 和 `log` 提供基础服务            |
-| `shell/`    | 由根包 `host.go` 装配                                                                                                             | `startup` 装配应用与运行时，`desktop`、`window` 和 `layout` 管理桌面、窗口和布局 |
-| `ui/`       | —                                                                                                                                 | 基础控件、主题和公开样式部件                                                     |
+| 分组        | Go 宿主 `internal/`                                                                                        | 浏览器 `frontend/`                                                               |
+| ----------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `app/`      | `settings` 维护偏好、修订与发布，`backup` 组织快照与恢复，`marketplace` 管理仓库、安装和启停               | 设置、备份、市场和日志应用，分别位于 `settings`、`backup`、`marketplace`、`log`  |
+| `plugin/`   | `catalog` 校验清单与依赖，`assets` 校验解包，`runtime` 绑定实例、调用权限与引用，`native` 管理动态库       | `runtime` 管理贡献与依赖作用域，`sdk` 定义浏览器对外入口                         |
+| `platform/` | `auth` 管理身份和会话，`storage` 管理存储与密钥，`state` 提供状态订阅，`web` 处理 HTTP，`version` 提供版本 | `auth`、`state`、`http`、`ws`、`task`、`errors` 和 `log` 提供基础服务            |
+| `shell/`    | 由根包 `host.go` 装配                                                                                      | `startup` 装配应用与运行时，`desktop`、`window` 和 `layout` 管理桌面、窗口和布局 |
+| `ui/`       | —                                                                                                          | 基础控件、主题和公开样式部件                                                     |
 
-Go、Rust 和 C 的对外契约保留在根目录 `sdk/`。独立功能放在相邻的 `plugin/plugins/<名称>/src/`，按需设 `browser`、`backend`、`shared`。普通插件只需声明依赖。登录入口、账户读取、敏感 RPC 和可移植备份另由 [policy](../internal/platform/policy/plugins.go) 明确授权，不能由清单自行授予。原生代码与本体共享进程权限。
+Go、Rust 和 C 的对外契约保留在根目录 `sdk/`。独立功能放在相邻的 `plugin/plugins/<名称>/src/`，按需设 `browser`、`backend`、`shared`。普通插件按清单声明直接依赖，使用对方公开的服务或 RPC。插件间不设业务方法白名单，私有存储和密钥按插件隔离。[H07](decisions/07-extensions.md) 规定登录实例注册、已登录请求的账号读取和服务端存储自动备份。原生代码与本体共享进程权限。
 
 初始契约直接建表，不在用户目录上执行历史迁移。版本常量与 package.json 由测试核对。浏览器通过 Zod 校验 HTTP 和 WebSocket 数据。Go 单元测试与真实浏览器、SDK 安装测试共同验证跨语言契约。
 
@@ -24,7 +26,7 @@ Go、Rust 和 C 的对外契约保留在根目录 `sdk/`。独立功能放在相
 
 目录模块判断入口格式、平台和版本约束，安装预览与执行共用相同判定。解包模块另行检查包内实体、路径和摘要。市场模块掌握事务与变更顺序，卸载时由运行时检查引用，平台在同一事务内清除指定命名空间。宿主与插件分别负责自己的缓存策略。
 
-备份在空插件目录下也要能还原本体设置，并需协调多个已停用的插件，因此保留为内置应用。`app/backup` 按授权范围在同一快照中读取设置、已提交的插件存储和引用。归档中的 `preferences` 和 `storage` 是逻辑表名。`storage` 的第 2 版声明用 `id` 和 `secret` 共同标识一行，普通 JSON 和加密记录允许同名。平台负责用本机密钥解密和重新加密，插件自行解释文档、索引和业务字段。
+备份在空插件目录下也要能还原本体设置，并需协调多个已停用的插件，因此保留为内置应用。`app/backup` 在同一快照中读取设置、所有已安装原生插件的已提交存储和引用。归档中的 `preferences` 和 `storage` 是逻辑表名。`storage` 的第 2 版声明用 `id` 和 `secret` 共同标识一行，普通 JSON 和加密记录允许同名。平台负责用本机密钥解密和重新加密，插件自行解释文档、索引和业务字段。
 
 恢复前核对安装版本、依赖、存储声明和引用范围。市场串行协调变更，暂停相关实例后，备份应用先取得设置写锁，再开启 SQLite 事务。设置、平台存储和插件引用各自检查所管理表的触发器和外键，并在同一事务内写入。事务内不调用插件。提交成功后发布本机设置修订并重新激活相关实例。写入失败则回滚并恢复原实例。详见[恢复范围](host-guide.md#数据与功能范围)。
 
@@ -90,16 +92,16 @@ Go、Rust 和 C 的对外契约保留在根目录 `sdk/`。独立功能放在相
 
 浏览器插件在 `activate` 中通过 `ctx.contribute({ themes })` 注册主题。`nexus-terminal/browser/ui` 导出 `UiTheme` 和 `UiThemeTokens`。每项主题包含插件内唯一 `id`、名称、`light` 或 `dark` 模式，以及需要覆盖的 `--ui-*` 变量。名称也可由接收当前语言的函数返回，变量值沿用对应 CSS 属性的语法。
 
-| 外观     | 变量                                                                                                                                      |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| 全局配色 | `--ui-background`、`--ui-surface`、`--ui-text`、`--ui-muted`、`--ui-border`、`--ui-primary`、`--ui-primary-hover`、`--ui-primary-text`    |
-| 桌面壁纸 | `--ui-wallpaper-silk`、`--ui-wallpaper-grid`、`--ui-wallpaper-dunes`、`--ui-wallpaper-minimal`。逐个覆盖可保留用户的壁纸选择。            |
-| 窗口外观 | `--ui-window-header`、`--ui-window-radius`。圆角用于非全屏窗口。                                                                          |
-| 公共控件 | `--ui-control-radius`、`--ui-card-radius`、`--ui-section-radius`、`--ui-dialog-radius`、`--ui-dialog-overlay`。组件可按用途设定局部外观。 |
-| 按钮提示 | `--ui-tooltip-background`、`--ui-tooltip-border`、`--ui-tooltip-text`                                                                     |
+| 外观     | 变量                                                                                                                                             |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 全局配色 | `--ui-background`、`--ui-surface`、`--ui-text`、`--ui-muted`、`--ui-border`、`--ui-primary`、`--ui-primary-hover`、`--ui-primary-text`           |
+| 桌面壁纸 | `--ui-wallpaper-silk`、`--ui-wallpaper-grid`、`--ui-wallpaper-dunes`、`--ui-wallpaper-minimal`。逐个覆盖可保留用户的壁纸选择。                   |
+| 窗口外观 | `--ui-window-header`、`--ui-window-radius`。圆角用于非全屏窗口。                                                                                 |
+| 公共控件 | `--ui-control-radius`、`--ui-action-card-radius`、`--ui-section-radius`、`--ui-dialog-radius`、`--ui-dialog-overlay`。组件可按用途设定局部外观。 |
+| 按钮提示 | `--ui-tooltip-background`、`--ui-tooltip-border`、`--ui-tooltip-text`                                                                            |
 
 用户在「设置 → 外观 → 主题来源」选择预设。本体保存选择、应用覆盖，并在插件停用后回退到内置主题。窗口和弹窗标题栏高度、桌面壁纸选择及减少动态效果仍由本体设置管理。主题通过变量调整外观，焦点、窗口交互和弹层结构由宿主组件管理。
 
-插件的磁贴配色由插件维护。根元素的 `data-ui-desktop-style` 提供 `pastel`、`glass`、`ceramic` 和 `cream` 风格，插件应为未指定或未知风格提供默认值。
+插件用 `color-scheme` 和 `light-dark()` 跟随深浅色。脚本使用 `nexus-terminal/browser/ui` 的 `useUiThemeMode()` 读取最终模式的只读计算属性，覆盖预览、系统跟随和主题停用回退。插件的磁贴配色由插件维护。根元素的 `data-ui-desktop-style` 提供 `pastel`、`glass`、`ceramic` 和 `cream` 风格，插件应为未指定或未知风格提供默认值。
 
 需要实时编辑的主题可在覆盖值中使用 `var()` 引用插件自己的 CSS 变量。变量名使用插件专用前缀，相关样式随插件实例释放。浅色和深色可分别注册，用户在同一入口选择。

@@ -223,7 +223,7 @@ impl References<'_> {
 pub struct Auth<'a>(&'a dyn Host);
 
 impl Auth<'_> {
-    /// Requires an explicit account-read grant from the host.
+    /// Available during an authenticated browser request.
     pub fn account(&self) -> Result<String, Problem> {
         string(self.0.invoke(c"auth.account", json!({}))?, "username")
     }

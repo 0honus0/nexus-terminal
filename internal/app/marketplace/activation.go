@@ -105,6 +105,7 @@ func (s *Service) stage(ctx context.Context, next registry, id string, batch *ac
 		}
 		a.entry = entry
 		p.entryURL = frontendBase + entry.Path()
+		p.entryRevision = entry.Revision()
 	}
 	if p.pkg.Native() {
 		var err error
@@ -115,6 +116,9 @@ func (s *Service) stage(ctx context.Context, next registry, id string, batch *ac
 			}
 			return assetIssue(err, invalidBackend)
 		}
+	}
+	if p.pkg.Nexus.Login != nil {
+		p.login = a.instance
 	}
 	next[id] = p
 	batch.staged = append(batch.staged, a)
@@ -142,6 +146,8 @@ func (s *Service) activate(ctx context.Context, next registry, batch *activation
 	batch.staged = nil
 	s.mu.Lock()
 	s.installed = next
+	s.logins = next.logins()
+	s.public = next.publicEntries(s.logins)
 	s.authRevision++
 	s.mu.Unlock()
 	s.RefreshAuth(ctx)
@@ -187,7 +193,7 @@ func (p plugin) runtime() *runtimeInfo {
 		if p.blocked != nil {
 			info.Issues[0] = *p.blocked
 		}
-	} else if p.pkg.Nexus.AuthMethods && !p.authReady {
+	} else if p.pkg.Nexus.Login != nil && !p.authReady {
 		info.Readiness = readiness{State: "pending", Reason: &configurationReason{Code: "PLUGIN_CONFIGURATION_REQUIRED"}}
 	}
 	return &info

@@ -85,6 +85,8 @@ export interface PluginContextApi extends PluginServiceScopeApi {
 
 /** 浏览器插件入口。每次启用注入新作用域并重新执行 activate。 */
 export interface PluginModuleApi {
+	/** 可选的入口样式 URL。运行时负责挂载，并在激活失败或停用时移除。 */
+	readonly stylesheet?: string;
 	activate(context: PluginContextApi): void | Promise<void>;
 
 	/** 仅对成功激活的实例执行。调用时对应的信号已取消。 */

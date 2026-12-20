@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/0honus0/nexus-terminal/internal/platform/auth"
 	"github.com/0honus0/nexus-terminal/internal/plugin/assets"
 	"github.com/0honus0/nexus-terminal/internal/plugin/runtime"
 )
@@ -22,7 +23,7 @@ type Service struct {
 	Assets    *assets.Store
 	Backends  *runtime.Service
 	Publish   func(pluginID, name string, value any)
-	AuthReady func(context.Context, string) bool
+	AuthReady func(context.Context, auth.LoginProvider) bool
 
 	repositoryMu sync.Mutex
 	refreshes    map[string]*refresh
@@ -30,6 +31,8 @@ type Service struct {
 	mu sync.Mutex
 	// Published maps and operation values are immutable. Readers never wait for a download.
 	installed    registry
+	logins       []auth.Login
+	public       map[string]string
 	authRevision uint64
 	operations   []operation
 	queue        chan operation
@@ -94,6 +97,8 @@ func (s *Service) shutdown() {
 	s.mu.Lock()
 	current := s.installed
 	s.installed = nil
+	s.logins = nil
+	s.public = nil
 	s.authRevision++
 	s.mu.Unlock()
 	order, _ := current.order()

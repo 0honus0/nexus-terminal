@@ -1,5 +1,16 @@
 <script setup lang="ts">
-	import { AppWindow, ArrowRight, Check, ChevronLeft, Package, Puzzle } from '@lucide/vue';
+	import {
+		AppWindow,
+		ArrowRight,
+		Check,
+		ChevronLeft,
+		Circle,
+		CircleCheck,
+		CircleX,
+		LoaderCircle,
+		Package,
+		Puzzle,
+	} from '@lucide/vue';
 	import { useTimeoutFn } from '@vueuse/core';
 	import { computed, ref, useId, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
@@ -7,8 +18,7 @@
 	import { pluginStatusForVersion } from '../../plugin/runtime/plugin-status-api.js';
 	import type { PluginManifest } from '../../plugin/runtime/plugin-manifest-types.js';
 	import { resolvePluginIconAppearance } from '../../plugin/runtime/plugin-browser-api.js';
-	import type { UiProgressState } from '../../ui/ui-component-types.js';
-	import { UiBadge, UiButton, UiProgressRow, UiTransition } from '../../ui/ui-components-api.js';
+	import { UiBadge, UiButton, UiProgress, UiTransition } from '../../ui/ui-components-api.js';
 	import MarketplaceNotice from './MarketplaceNotice.vue';
 	import MarketplaceDependencyResult from './MarketplaceDependencyResult.vue';
 	import MarketplaceOperationButton from './MarketplaceOperationButton.vue';
@@ -258,17 +268,20 @@
 		return map;
 	});
 
+	const installIcons = { pending: Circle, running: LoaderCircle, succeeded: CircleCheck, failed: CircleX };
+	type InstallState = keyof typeof installIcons;
+
 	const installationRows = computed(() =>
 		(plan.value?.steps ?? []).map<{
 			id: string;
 			name: string;
-			state: UiProgressState;
+			state: InstallState;
 			configureKey?: string;
 		}>(({ package: pack }) => {
 			const completed = succeeded.value || operation.value?.completedPackages?.includes(pack.name);
 			const step = operation.value?.step;
 			const current = step?.pluginId === pack.name && (step.phase === 'download' || step.phase === 'register');
-			const state: UiProgressState = completed
+			const state: InstallState = completed
 				? 'succeeded'
 				: current
 					? failed.value
@@ -709,14 +722,12 @@
 									</span>
 								</div>
 
-								<div class="install-progress-bar" aria-hidden="true">
-									<div
-										class="install-progress-bar__fill"
-										:class="{ 'is-done': succeeded, 'is-failed': failed }"
-										:style="{ width: `${progressPercent}%` }"
-									/>
-								</div>
-
+								<UiProgress
+									class="install-progress-bar"
+									:label="progressHeading"
+									:value="progressPercent"
+									:class="{ 'is-done': succeeded, 'is-failed': failed }"
+								/>
 								<ul class="install-progress">
 									<li
 										v-for="row in installationRows"
@@ -724,14 +735,17 @@
 										class="install-progress-item"
 										:data-state="row.state"
 									>
-										<UiProgressRow
-											:label="row.name"
-											:state="row.state"
-											:status-label="t('marketplace.installFlow.progress.' + row.state)"
-											:show-progress="false"
-											status-display="icon"
+										<component
+											:is="installIcons[row.state]"
+											:size="18"
+											class="install-progress-item__icon"
+											role="img"
+											:aria-label="t('marketplace.installFlow.progress.' + row.state)"
 										/>
-										<span class="install-progress-item__status">
+										<span class="install-progress-item__label" :title="row.name">{{
+											row.name
+										}}</span>
+										<span class="install-progress-item__status" aria-hidden="true">
 											{{ t('marketplace.installFlow.progress.' + row.state) }}
 										</span>
 										<UiButton
@@ -1285,24 +1299,17 @@
 		color: var(--ui-danger);
 	}
 	.install-progress-bar {
-		height: 7px;
-		border-radius: 999px;
-		background: color-mix(in srgb, var(--ui-text) 8%, var(--ui-background));
-		overflow: hidden;
-	}
-	.install-progress-bar__fill {
-		height: 100%;
-		border-radius: 999px;
-		background: var(--ui-primary);
-		transition:
+		--ui-progress-height: 7px;
+		--ui-progress-track: color-mix(in srgb, var(--ui-text) 8%, var(--ui-background));
+		--ui-progress-transition:
 			width calc(320ms * var(--ui-motion-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1),
 			background-color calc(240ms * var(--ui-motion-scale, 1)) ease;
 	}
-	.install-progress-bar__fill.is-done {
-		background: var(--ui-success);
+	.install-progress-bar.is-done {
+		--ui-progress-color: var(--ui-success);
 	}
-	.install-progress-bar__fill.is-failed {
-		background: var(--ui-danger);
+	.install-progress-bar.is-failed {
+		--ui-progress-color: var(--ui-danger);
 	}
 	.install-progress {
 		margin: 0;
@@ -1323,9 +1330,28 @@
 		);
 		min-inline-size: 0;
 	}
-	.install-progress-item :deep([data-ui='progress-row']) {
+	.install-progress-item__icon {
+		flex: none;
+		color: var(--ui-muted);
+	}
+	.install-progress-item__label {
 		flex: 1;
 		min-inline-size: 0;
+		line-height: 32px;
+		font-size: 13px;
+		text-overflow: ellipsis;
+		overflow: hidden;
+		white-space: nowrap;
+	}
+	@keyframes install-spin {
+		to {
+			transform: rotate(360deg);
+		}
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		html[data-ui-motion='full'] .install-progress-item[data-state='running'] .install-progress-item__icon {
+			animation: install-spin calc(1s * var(--ui-motion-scale, 1)) linear infinite;
+		}
 	}
 	.install-progress-item__status {
 		font-size: 12px;
@@ -1333,15 +1359,15 @@
 		white-space: nowrap;
 		flex: none;
 	}
-	.install-progress-item[data-state='running'] .install-progress-item__status {
+	.install-progress-item[data-state='running'] :is(.install-progress-item__icon, .install-progress-item__status) {
 		color: var(--ui-primary);
 		font-weight: 600;
 	}
-	.install-progress-item[data-state='succeeded'] .install-progress-item__status {
+	.install-progress-item[data-state='succeeded'] :is(.install-progress-item__icon, .install-progress-item__status) {
 		color: var(--ui-success);
 		font-weight: 560;
 	}
-	.install-progress-item[data-state='failed'] .install-progress-item__status {
+	.install-progress-item[data-state='failed'] :is(.install-progress-item__icon, .install-progress-item__status) {
 		color: var(--ui-danger);
 		font-weight: 600;
 	}

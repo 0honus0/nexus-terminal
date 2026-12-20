@@ -58,6 +58,8 @@ it('按清单替换共享控件，停用时释放组件，版本不匹配时保�
 		dependsOn: {},
 
 		load: async () => ({
+			stylesheet: '/fixtures/test-ui.css',
+
 			activate(ctx: PluginContextApi) {
 				ctx.provide('components', { getVersionBadge: () => initial });
 				ctx.self.readiness.set({ state: 'ready' });
@@ -69,6 +71,8 @@ it('按清单替换共享控件，停用时释放组件，版本不匹配时保�
 		version: '1.1.0',
 
 		load: async () => ({
+			stylesheet: '/fixtures/test-ui.css',
+
 			activate(ctx: PluginContextApi) {
 				ctx.provide('components', { getVersionBadge: () => updated });
 				ctx.self.readiness.set({ state: 'ready' });
@@ -105,7 +109,10 @@ it('按清单替换共享控件，停用时释放组件，版本不匹配时保�
 		load: async () => ({ activate }),
 	};
 	try {
+		const styles = () => document.head.querySelectorAll('link[rel="stylesheet"][href="/fixtures/test-ui.css"]');
+
 		await runtime.sync([consumer, provider]);
+		expect(styles()).toHaveLength(1);
 		const entry = runtime.contributions.value[0];
 		if (entry?.kind !== 'applications') throw new Error('Missing application');
 		const view = new PluginViewScope(entry, log, vi.fn());
@@ -116,11 +123,13 @@ it('按清单替换共享控件，停用时释放组件，版本不匹配时保�
 			expect(app.get(badge).attributes('data-tone')).toBe('neutral');
 
 			await runtime.sync([consumer, upgrade]);
+			expect(styles()).toHaveLength(1);
 			await nextTick();
 			expect(app.get(badge).attributes('data-tone')).toBe('primary');
 			expect(unmounted).toHaveBeenCalledTimes(1);
 
 			await runtime.sync([consumer, { ...upgrade, enabled: false }]);
+			expect(styles()).toHaveLength(0);
 			expect(app.find(badge).exists()).toBe(false);
 			expect(unmounted).toHaveBeenCalledTimes(2);
 
@@ -129,6 +138,7 @@ it('按清单替换共享控件，停用时释放组件，版本不匹配时保�
 			expect(app.find(badge).exists()).toBe(false);
 
 			await runtime.sync([consumer, upgrade]);
+			expect(styles()).toHaveLength(1);
 			await nextTick();
 			expect(app.get(badge).text()).toBe('3.2.1');
 			expect(activate).toHaveBeenCalledOnce();

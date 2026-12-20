@@ -44,6 +44,17 @@ export const PluginIconSchema = z
 	.max(64)
 	.regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u);
 
+const LoginSegmentSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u);
+
+const LoginSpecSchema = z
+	.strictObject({
+		id: LoginSegmentSchema,
+		start: LoginSegmentSchema,
+		finish: LoginSegmentSchema,
+		redirect: z.boolean().optional(),
+	})
+	.refine(({ id, start, finish }) => id !== 'password' && start !== finish);
+
 const PluginProvidersSchema = z.record(PluginPackageNameSchema, VersionRangeSchema);
 
 export function validOptionalServices(
@@ -86,10 +97,16 @@ export const PluginManifestSchema = z
 					z.object({ description: z.string().optional(), displayName: PluginDisplayNameSchema.optional() }),
 				)
 				.optional(),
-			/** 后端插件是否提供登录方式。 */
-			authMethods: z.boolean().optional(),
+			login: LoginSpecSchema.optional(),
+			prelogin: z.boolean().optional(),
 		}),
 	})
+	.refine(
+		({ nexus }) =>
+			(!nexus.login || (!!nexus.entry.backend && !!nexus.entry.frontend && !nexus.prelogin)) &&
+			(!nexus.prelogin || !!nexus.entry.frontend),
+		{ path: ['nexus', 'login'], message: 'PLUGIN_LOGIN_INVALID' },
+	)
 	.refine(({ name, nexus }) => !Object.hasOwn(nexus.dependsOn ?? {}, name), {
 		path: ['nexus', 'dependsOn'],
 		message: 'PLUGIN_SELF_DEPENDENCY',

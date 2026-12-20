@@ -86,12 +86,11 @@ func (h Host) Serve(ctx context.Context, listener net.Listener) (err error) {
 		Username: accounts.Username, PublicOrigin: h.PublicOrigin, Revoke: hub.Revoke}
 	plugins := &marketplace.Service{DB: db, Publish: hub.Publish, Builtins: []string{marketplace.PluginID, settings.PluginID, backup.PluginID}, Assets: files, Backends: backends}
 	backups := &backup.Service{DB: db, Settings: prefs, Publish: hub.Publish, Market: plugins, Storage: records}
-	accounts.AuthActive = plugins.AuthActive
-	accounts.AuthReady = backends.AuthReadyAt
-	accounts.AuthLastReady = backends.AuthLastReady
-	accounts.AuthCall = backends.AuthCall
+	accounts.LoginMethods = plugins.LoginMethods
 	accounts.Origin = func(r *http.Request) string { return web.RequestOrigin(r, h.PublicOrigin) }
-	plugins.AuthReady = backends.AuthReady
+	plugins.AuthReady = func(ctx context.Context, provider auth.LoginProvider) bool {
+		return provider.ReadyAt(ctx, h.PublicOrigin)
+	}
 	backends.RefreshAuth = plugins.RefreshAuth
 	backends.CleanupChanged = plugins.PublishCleanup
 	if err = accounts.Init(ctx); err != nil {

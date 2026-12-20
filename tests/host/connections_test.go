@@ -133,21 +133,21 @@ func (f *localConnection) expectEvent(t *testing.T, want string) {
 
 func TestNativeConnections(t *testing.T) {
 	var f localConnection
-	f.start(t, "@nexus-terminal/connections")
+	f.start(t, "@nexus-terminal/workspace")
 	c := &f.owner
 	var problem struct{ Code string }
 	c.call(t, "DELETE", credentialsPath+"/"+f.credentialID, "", 409, &problem)
 	if problem.Code != "CREDENTIALS_IN_USE" {
 		t.Fatal("missing credential reference")
 	}
-	input := map[string]any{"connection": f.profile, "connectionId": f.id}
+	input := map[string]any{"connectionId": f.id}
 	var challenge struct {
 		Result struct {
-			Issue struct{ Code, Fingerprint string }
+			State, Fingerprint string
 		}
 	}
-	c.call(t, "POST", connectionsPath+"/connections/test", encode(t, input), 200, &challenge)
-	if challenge.Result.Issue.Code != "CONNECTIONS_TARGET_HOST_KEY_CONFIRM" || challenge.Result.Issue.Fingerprint != f.pin || len(f.events) != 0 {
+	c.call(t, "POST", workspacePath+"/sessions/test", encode(t, input), 200, &challenge)
+	if challenge.Result.State != "confirm-host" || challenge.Result.Fingerprint != f.pin || len(f.events) != 0 {
 		t.Fatal("host verification did not precede authentication")
 	}
 	f.host.crash(t)
@@ -163,14 +163,34 @@ func TestNativeConnections(t *testing.T) {
 	}
 	f.host.start(t, f.dir)
 	c.connect(t, &f.host, false)
-	input["targetFingerprint"] = f.pin
-	var response struct{ Result struct{ OK bool } }
-	c.call(t, "POST", connectionsPath+"/connections/test", encode(t, input), 200, &response)
-	if !response.Result.OK {
+	input["hostKeyFingerprint"] = f.pin
+	var response struct{ Result struct{ State string } }
+	c.call(t, "POST", workspacePath+"/sessions/test", encode(t, input), 200, &response)
+	if response.Result.State != "tested" {
 		t.Fatal("saved credentials did not survive restart")
 	}
 	f.expectEvent(t, "authenticated")
 	f.expectEvent(t, "released")
+	var list struct{ Items []struct{ ID string } }
+	c.call(t, "GET", workspacePath+"/sessions", "", 200, &list)
+	if len(list.Items) != 0 {
+		t.Fatal("test created a session")
+	}
+	input["rememberTarget"] = true
+	c.call(t, "POST", workspacePath+"/sessions/test", encode(t, input), 200, &response)
+	f.expectEvent(t, "authenticated")
+	f.expectEvent(t, "released")
+	c.call(t, "POST", workspacePath+"/sessions/test", encode(t, map[string]string{"connectionId": f.id}), 200, &response)
+	if response.Result.State != "tested" {
+		t.Fatal("saved trust was not reused")
+	}
+	f.expectEvent(t, "authenticated")
+	f.expectEvent(t, "released")
+	c.call(t, "PATCH", credentialsPath+"/"+f.credentialID, encode(t, map[string]any{"patch": map[string]string{"type": "privateKey", "privateKey": "opaque fixture", "passphrase": "unused"}}), 200, nil)
+	c.call(t, "POST", workspacePath+"/sessions/test", encode(t, input), 502, &problem)
+	if problem.Code != "SSH_PRIVATE_KEY_REQUIRED" {
+		t.Fatal("expected a private key error only at SSH login", problem.Code)
+	}
 	c.call(t, "DELETE", connectionsPath+"/connections/"+f.id, "", 204, nil)
 	c.call(t, "DELETE", credentialsPath+"/"+f.credentialID, "", 204, nil)
 }
@@ -279,44 +299,46 @@ func TestNativeWorkspaceConnection(t *testing.T) {
 	}
 }
 
-// Hold a draft before its server banner. A completed catalog write and a
+// Hold a connection test before its server banner. A completed catalog write and a
 // real disable/reset must both be independent of the outstanding request.
 func TestNativeConnectionHandshakeLifecycle(t *testing.T) {
 	var f localConnection
-	f.start(t, "@nexus-terminal/connections")
+	f.start(t, "@nexus-terminal/workspace")
 	c := &f.owner
 	slow, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	must(t, err)
 	defer slow.Close()
 	draft := map[string]any{"name": "Pending", "type": "ssh", "host": "127.0.0.1", "port": slow.Addr().(*net.TCPAddr).Port, "credentialId": f.credentialID}
-	input := encode(t, map[string]any{"connection": draft})
+	var pending struct{ ID string }
+	c.call(t, "POST", connectionsPath+"/connections", encode(t, map[string]any{"connection": draft}), 201, &pending)
+	input := encode(t, map[string]any{"connectionId": pending.ID})
 	done := make(chan error, 1)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
-	go func() { done <- c.request(ctx, "POST", connectionsPath+"/connections/test", input, 200, nil) }()
+	go func() { done <- c.request(ctx, "POST", workspacePath+"/sessions/test", input, 200, nil) }()
 	must(t, slow.SetDeadline(time.Now().Add(4*time.Second)))
 	peer, err := slow.Accept()
 	must(t, err)
 	defer peer.Close()
-	f.profile["name"] = "Saved during draft"
+	f.profile["name"] = "Saved during test"
 	path := connectionsPath + "/connections/" + f.id
 	must(t, c.request(ctx, "PUT", path, encode(t, map[string]any{"connection": f.profile}), 200, nil))
 	select {
 	case <-done:
-		t.Fatal("draft exited before disable")
+		t.Fatal("test exited before disable")
 	default:
 	}
-	const record = manager + "/plugins/%40nexus-terminal%2Fconnections"
+	const record = manager + "/plugins/%40nexus-terminal%2Fremote-tools"
 	var impact struct{ Revision string }
 	c.call(t, "GET", record+"/runtime-impact", "", 200, &impact)
 	nativeOperation(t, c, "PATCH", record, map[string]any{"enabled": false, "impactRevision": impact.Revision}, "")
 	select {
 	case err := <-done:
 		if err == nil {
-			t.Fatal("disabled draft completed")
+			t.Fatal("disabled test completed")
 		}
 	case <-ctx.Done():
-		t.Fatal("disable did not retire the draft")
+		t.Fatal("disable did not retire the test")
 	}
 	must(t, peer.SetReadDeadline(time.Now().Add(3*time.Second)))
 	_, err = io.Copy(io.Discard, peer)

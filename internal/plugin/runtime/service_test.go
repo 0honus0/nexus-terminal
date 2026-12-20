@@ -78,24 +78,24 @@ func TestAuthOriginHints(t *testing.T) {
 	}
 	defer s.Close()
 	const id, origin = "login", "https://example.test"
-	inst := &Instance{service: &s, id: id, authMethods: true, request: t.Context(), slot: make(chan struct{}, 1)}
+	inst := &Instance{service: &s, id: id, methods: map[string]bool{"login.status": true}, request: t.Context(), slot: make(chan struct{}, 1)}
 	s.active[id] = inst
 	defer delete(s.active, id)
 	inst.recordAuth("", true)
-	if s.AuthLastReady(id, origin) || s.AuthLastReady(id, "") {
+	if inst.LastReady(origin) || inst.LastReady("") {
 		t.Fatal("global status confirmed an individual origin")
 	}
 	inst.recordAuth(origin, true)
-	if !s.AuthLastReady(id, origin) || s.AuthLastReady(id, origin+":8443") {
+	if !inst.LastReady(origin) || inst.LastReady(origin+":8443") {
 		t.Fatal("origin mismatch")
 	}
 	resume := s.Pause(id)
-	if s.AuthLastReady(id, origin) {
+	if inst.LastReady(origin) {
 		t.Fatal("paused provider visible")
 	}
 	resume()
 	inst.recordAuth(origin, false)
-	if s.AuthLastReady(id, origin) {
+	if inst.LastReady(origin) {
 		t.Fatal("negative status kept a previous hint")
 	}
 	for _, method := range []string{"storage.set", "storage.delete"} {
@@ -103,7 +103,7 @@ func TestAuthOriginHints(t *testing.T) {
 		if _, err := inst.callback(method, []byte(`{"key":"config","value":1}`)); err != nil {
 			t.Fatal(err)
 		}
-		if s.AuthLastReady(id, origin) {
+		if inst.LastReady(origin) {
 			t.Fatal("stale hint after", method)
 		}
 	}
@@ -114,8 +114,8 @@ func TestAuthOriginHints(t *testing.T) {
 	if len(inst.authOrigins) > maxAuthOrigins {
 		t.Fatal("unbounded origin cache")
 	}
-	s.active[id] = &Instance{authMethods: true}
-	if s.AuthLastReady(id, origin) {
+	s.active[id] = &Instance{methods: map[string]bool{"login.status": true}}
+	if inst.LastReady(origin) {
 		t.Fatal("replacement inherited old hints")
 	}
 }

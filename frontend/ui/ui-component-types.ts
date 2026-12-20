@@ -173,20 +173,6 @@ export interface UiSliderProps {
 	name?: string;
 }
 
-export interface UiTab {
-	value: string;
-	label: string;
-	disabled?: boolean;
-	icon?: Component;
-}
-
-export interface UiTabsProps {
-	options: readonly UiTab[];
-	label: string;
-	defaultValue?: string;
-	/** 共同占位避免切换跳高；隐藏页不参与焦点和交互。 */ stableHeight?: boolean;
-}
-
 /** 展示语义由调用方决定；组件不订阅或推导业务状态。 */
 export interface UiBadgeProps {
 	tone?: UiButtonTone;
@@ -200,17 +186,6 @@ export interface UiEmptyStateProps {
 	icon?: Component;
 	/** 让整组内容略高于可用空间的中心，保留组件总高度。 */
 	raised?: boolean;
-}
-
-/** 通用条目卡片：主区域可点击；标签、右上标记和右下操作由插槽提供，不推导业务状态。 */
-export interface UiCardProps {
-	title: string;
-	/** 主操作的无障碍名称；省略时由卡片内容生成。 */
-	actionLabel?: string;
-	description?: string;
-	icon?: Component;
-	tone?: UiButtonTone;
-	disabled?: boolean;
 }
 
 /** 点击触发的动作菜单，与选择框和右键菜单互斥；业务只接收稳定的选项 ID。 */
@@ -263,20 +238,6 @@ export interface UiFormRowProps {
 export interface UiProgressProps {
 	label: string;
 	/** Omit for indeterminate work; explicit zero remains determinate. */
-	value?: number;
-}
-
-export type UiProgressState = 'pending' | 'running' | 'succeeded' | 'failed';
-
-export interface UiProgressRowProps {
-	density?: 'default' | 'compact';
-	/** 是否显示横向进度条。 */
-	showProgress?: boolean;
-	/** icon 通过带有无障碍名称的图标表达状态。percent 和 label 分别显示百分比和文案。 */
-	statusDisplay?: 'percent' | 'label' | 'icon';
-	label: string;
-	state: UiProgressState;
-	statusLabel: string;
 	value?: number;
 }
 

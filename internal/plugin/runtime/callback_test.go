@@ -9,34 +9,41 @@ import (
 )
 
 func TestDependencyCallbackScopes(t *testing.T) {
-	s := Service{}
+	const provider = "@test/provider"
+	s := Service{Username: func(context.Context) (string, error) { return "owner", nil }}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	caller := Instance{service: &s, id: "@test/client", dependsOn: map[string]string{credentials: "*"}, request: ctx}
+	caller := Instance{service: &s, id: "@test/client", dependsOn: map[string]string{provider: "*"}, request: ctx}
 	invoke := func(id, method string) error {
 		data, _ := json.Marshal(map[string]any{"pluginId": id, "method": method, "input": map[string]string{}})
 		_, err := caller.callback("plugin.call", data)
 		return err
 	}
 	for _, v := range []struct{ id, method string }{
-		{caller.id, "get"}, {connections, "list"}, {credentials, "resolve"}, {credentials, "references"}, {credentials, "auth.status"},
+		{caller.id, "get"}, {"@test/undeclared", "list"}, {provider, "auth.status"},
 	} {
 		if err := invoke(v.id, v.method); !errors.Is(err, errInvalid) {
 			t.Fatal(v, err)
 		}
 	}
-	if err := invoke(credentials, "get"); !errors.Is(err, errUnavailable) {
-		t.Fatal(err)
+	for _, method := range []string{"get", "resolve", "references"} {
+		if err := invoke(provider, method); !errors.Is(err, errUnavailable) {
+			t.Fatal(method, err)
+		}
 	}
 	if _, err := caller.callback("auth.account", nil); err == nil {
-		t.Fatal("ordinary plugin read login identity")
+		t.Fatal("anonymous plugin read login identity")
+	}
+	caller.request = context.WithValue(ctx, accountKey{}, true)
+	if v, err := caller.callback("auth.account", nil); err != nil || string(v) != `{"username":"owner"}` {
+		t.Fatal(string(v), err)
 	}
 	cancel()
 	state, err := caller.callback("request.cancelled", []byte("{}"))
 	if err != nil || string(state) != `{"cancelled":true}` {
 		t.Fatal(string(state), err)
 	}
-	if err := invoke(credentials, "get"); !errors.Is(err, errInvalid) {
+	if err := invoke(provider, "get"); !errors.Is(err, errInvalid) {
 		t.Fatal(err)
 	}
 	caller.request = context.WithValue(t.Context(), stopKey{}, true)
@@ -52,8 +59,3 @@ func TestResponseHeaders(t *testing.T) {
 		t.Fatal(w)
 	}
 }
-
-const (
-	connections = "@nexus-terminal/connections"
-	credentials = "@nexus-terminal/credentials"
-)

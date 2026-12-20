@@ -761,7 +761,10 @@ describe('插件登录入口和回跳', () => {
 			await app.auth.refresh();
 			expect(app.inventory).toBe(inventory);
 			expect(reads).toHaveLength(1);
+			app.log.report({ source: 'test', level: 'warn', code: 'OLD_SESSION', userVisible: true });
 			await app.auth.logout();
+			expect(app.log.history.entries.value.some((entry) => entry.code === 'OLD_SESSION')).toBe(false);
+			expect(app.log.notices.value.some((entry) => entry.code === 'OLD_SESSION')).toBe(false);
 			expect(reads[0].aborted).toBe(true);
 			expect(app.inventory).toBeUndefined();
 			pending.resolve(Response.json({ items: [] }));

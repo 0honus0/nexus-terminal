@@ -3,7 +3,7 @@ export const backupMessages = {
 		backup: {
 			title: 'Backup and Restore',
 			description:
-				'Back up preferences and data from authorized plugins. Install matching plugin versions before restoring.',
+				'Back up preferences and installed plugins’ server data, including secrets. Install matching versions before restoring.',
 			file: 'Choose a backup file',
 			replaceFile: 'Replace file',
 			cancel: 'Cancel',
@@ -18,7 +18,7 @@ export const backupMessages = {
 			wrongVersion: '{pluginId}: requires {required}, installed {installed}.',
 			requiresPlugins: 'Install the plugin versions used in the backup before restoring.',
 			restoreWarning:
-				'Restoring overwrites the listed tables and temporarily stops affected plugins. Your account and sign-in methods stay unchanged.',
+				'Restoring pauses affected plugins and overwrites the listed tables. Restored sign-in bindings can change who has access. Your local account and password stay the same.',
 			rows: '{pluginId} · {count} row | {pluginId} · {count} rows',
 			tile: {
 				title: 'Backup and Restore',
@@ -57,7 +57,7 @@ export const backupMessages = {
 	zh: {
 		backup: {
 			title: '备份与恢复',
-			description: '备份偏好设置和已获备份授权的插件数据。恢复前请先安装相同版本的插件。',
+			description: '备份偏好设置和已安装插件的服务端数据，包含密钥。恢复前请先安装相同版本的插件。',
 			file: '选择备份文件',
 			replaceFile: '更换文件',
 			cancel: '取消',
@@ -71,7 +71,8 @@ export const backupMessages = {
 			missingPlugin: '{pluginId}：请安装 {required}。',
 			wrongVersion: '{pluginId}：需要 {required}，当前为 {installed}。',
 			requiresPlugins: '恢复前需安装与备份中版本一致的插件。',
-			restoreWarning: '恢复将覆盖下列数据表并暂时停用受影响的插件。账号和登录方式保持不变。',
+			restoreWarning:
+				'恢复将暂停受影响的插件并覆盖下列数据表。恢复登录绑定可能改变哪些人能登录。本体账号和密码保持不变。',
 			rows: '{pluginId} · {count} 行',
 			tile: {
 				title: '备份与恢复',

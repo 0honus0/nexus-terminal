@@ -9,6 +9,8 @@ extern "C" {
 #endif
 
 #define NEXUS_ABI_VERSION 1
+#define NEXUS_LOGIN_STATUS "login.status"
+#define NEXUS_LOGIN_HANDLE "login.handle"
 #define NEXUS_METHOD_MAX 128
 #define NEXUS_BUFFER_MAX (4 * 1024 * 1024)
 

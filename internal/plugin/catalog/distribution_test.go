@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/0honus0/nexus-terminal/internal/platform/auth"
 	"github.com/0honus0/nexus-terminal/internal/plugin/native"
 )
 
@@ -65,7 +66,7 @@ func TestNativeManifestShape(t *testing.T) {
 		}
 	}
 	pkg.Nexus.Entry = Entry{Backend: "native/backend.so"}
-	pkg.Nexus.AuthMethods = true
+	pkg.Nexus.Login = &auth.LoginSpec{ID: "example", Start: "begin", Finish: "end"}
 	if pkg.Native() {
 		t.Fatal("accepted unsupported authentication provider")
 	}
@@ -179,14 +180,13 @@ func TestNativeInstallPlan(t *testing.T) {
 	}
 }
 
-func TestAuthMethodRequiresDedicatedLoginPluginAndDualEntry(t *testing.T) {
+func TestLoginRequiresDualEntryRegardlessOfPackageName(t *testing.T) {
 	m := example("sample", "1.0.0", nil).Package
-	m.Nexus.AuthMethods = true
-	for _, id := range []string{"@nexus-terminal/passkey", "@nexus-terminal/oidc", "@other/passkey", "unrelated"} {
+	m.Nexus.Login = &auth.LoginSpec{ID: "example", Start: "begin", Finish: "end"}
+	for _, id := range []string{"@test/login", "@other/custom", "unrelated"} {
 		m.Name = id
 		m.Nexus.Entry = Entry{Frontend: "web/index.js", Backend: "native/backend.so"}
-		want := id == "@nexus-terminal/passkey" || id == "@nexus-terminal/oidc"
-		if m.Native() != want || m.Supported() != (want && native.Supported()) || !m.ValidInstalledEntry() {
+		if m.Validate() != nil || !m.Native() || m.Supported() != native.Supported() || !m.ValidInstalledEntry() {
 			t.Errorf("%s native=%v, supported=%v, installed entry=%v", id, m.Native(), m.Supported(), m.ValidInstalledEntry())
 		}
 		m.Nexus.Entry = Entry{Frontend: "web/index.js"}
@@ -196,6 +196,23 @@ func TestAuthMethodRequiresDedicatedLoginPluginAndDualEntry(t *testing.T) {
 		m.Nexus.Entry = Entry{Backend: "native/backend.so"}
 		if m.Native() || m.ValidInstalledEntry() {
 			t.Errorf("%s backend-only login", id)
+		}
+	}
+}
+
+func TestLoginDeclarationValidation(t *testing.T) {
+	m := example("@example/login", "1.0.0", nil).Package
+	m.Nexus.Entry = Entry{Frontend: "web/index.js", Backend: "native/backend.so"}
+	for _, spec := range []auth.LoginSpec{
+		{ID: "password", Start: "begin", Finish: "end"},
+		{ID: "invalid/path", Start: "begin", Finish: "end"},
+		{ID: "ok", Start: "begin", Finish: "begin"},
+		{ID: "ok", Start: "../begin", Finish: "end"},
+		{ID: "ok", Start: "begin", Finish: ""},
+	} {
+		m.Nexus.Login = &spec
+		if m.Validate() == nil {
+			t.Fatal("invalid login declaration accepted", spec)
 		}
 	}
 }

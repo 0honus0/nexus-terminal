@@ -35,10 +35,7 @@ type Service struct {
 	DB            *sql.DB
 	SecureCookies bool
 	Origin        func(*http.Request) string
-	AuthActive    func(id string) bool
-	AuthReady     func(ctx context.Context, id, origin string) bool
-	AuthLastReady func(id, origin string) bool
-	AuthCall      func(ctx context.Context, id string, input []byte) ([]byte, error)
+	LoginMethods  func() []Login
 	pluginLimiter rateLimiter
 
 	limiter rateLimiter

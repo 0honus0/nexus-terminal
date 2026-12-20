@@ -21,6 +21,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/0honus0/nexus-terminal/internal/platform/auth"
 	"github.com/0honus0/nexus-terminal/internal/platform/storage"
 	"github.com/0honus0/nexus-terminal/internal/plugin/assets"
 	"github.com/0honus0/nexus-terminal/internal/plugin/catalog"
@@ -206,7 +207,7 @@ func (h *testHost) previewWithDescription(t *testing.T, intercept func(http.Resp
 	return plan
 }
 
-func TestRevokedLoginGrantDoesNotBlockStartup(t *testing.T) {
+func TestMissingLoginPackageDoesNotBlockStartup(t *testing.T) {
 	var h testHost
 	h.start(t)
 	plan := h.preview(t, nil)
@@ -216,7 +217,7 @@ func TestRevokedLoginGrantDoesNotBlockStartup(t *testing.T) {
 		pkg := plan.Steps[0].Package
 		pkg.Name = id
 		pkg.Nexus.Entry.Backend = "native/backend.so"
-		pkg.Nexus.AuthMethods = true
+		pkg.Nexus.Login = &auth.LoginSpec{ID: "temp", Start: "begin", Finish: "complete"}
 		raw, err := json.Marshal(pkg)
 		check(t, err)
 		_, err = h.db.Exec("INSERT INTO market_installed VALUES (?,?,?,?,?)", id, string(raw), plan.Target.RepositoryID, uuid.NewString(), enabled)
@@ -224,15 +225,15 @@ func TestRevokedLoginGrantDoesNotBlockStartup(t *testing.T) {
 	}
 	h.restart(t)
 	current := h.market.snapshot()
-	if !current[appID].running() || current["previous-login"].issue != invalidBackend {
+	if !current[appID].running() || current["previous-login"].issue == "" {
 		t.Fatal("startup did not isolate the unavailable login provider")
 	}
 	for _, id := range []string{"previous-login", "disabled-login"} {
 		p, ok := current[id]
-		if !ok || p.running() || p.entryURL != "" || h.market.AuthActive(id) {
-			t.Fatal("revoked provider lost or active", id)
+		if !ok || p.running() || p.entryURL != "" || len(h.market.LoginMethods()) != 0 {
+			t.Fatal("missing provider lost or active", id)
 		}
-		h.command(t, "PATCH", "/plugins/"+id, map[string]any{"enabled": true}, invalidBackend)
+		h.command(t, "PATCH", "/plugins/"+id, map[string]any{"enabled": true}, current["previous-login"].issue)
 		h.command(t, "POST", "/uninstall", map[string]any{"pluginId": id, "revision": current.impact(id).Revision, "data": "keep"}, "")
 	}
 }
@@ -668,7 +669,7 @@ func TestInventoryIsolatedFromRegistry(t *testing.T) {
 	h.command(t, "POST", "/install", plan.confirmation(), "")
 	inventory := h.market.Inventory()
 	p := inventory.Installed[appID]
-	if p.Version != "1.0.0" || p.Native || p.AuthMethods || p.DependsOn[themeID] == "" {
+	if p.Version != "1.0.0" || p.Native || p.DependsOn[themeID] == "" {
 		t.Fatal(p)
 	}
 	p.DependsOn[themeID] = "*changed*"

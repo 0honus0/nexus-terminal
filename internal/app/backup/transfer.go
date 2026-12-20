@@ -8,7 +8,6 @@ import (
 
 	"github.com/0honus0/nexus-terminal/internal/app/marketplace"
 	"github.com/0honus0/nexus-terminal/internal/app/settings"
-	"github.com/0honus0/nexus-terminal/internal/platform/policy"
 	"github.com/0honus0/nexus-terminal/internal/platform/storage"
 	"github.com/0honus0/nexus-terminal/internal/platform/version"
 	"github.com/0honus0/nexus-terminal/internal/plugin/runtime"
@@ -40,14 +39,13 @@ func (s *Service) capture(ctx context.Context) (*archive, error) {
 		}
 		contents.Entries = []entry{{settings.PluginID, version.Host, settingsTable, []row{{ID: "owner", Value: value}}}}
 		capturedBytes := len(value)
-		for _, id := range policy.PortableStorage() {
-			pkg, ok := inventory.Installed[id]
-			if !ok {
+		// Empty namespaces are significant: restore must clear stale target rows.
+		for _, id := range slices.Sorted(maps.Keys(inventory.Installed)) {
+			pkg := inventory.Installed[id]
+			if !pkg.Native {
 				continue
 			}
-			if !pkg.Native || pkg.AuthMethods {
-				return errMismatch
-			}
+
 			e := entry{id, pkg.Version, storageTable, []row{}}
 			err := e.captureRows(ctx, tx, s.Storage, &capturedBytes)
 			if err != nil {
@@ -98,13 +96,16 @@ func (a *archive) checkTarget(inventory marketplace.Inventory) ([]targetRequirem
 			requirements = append(requirements, targetRequirement{p.PluginID, p.PluginVersion, target.Version})
 			continue
 		}
-		if !target.Native || target.AuthMethods {
+		if !target.Native {
 			return nil, errMismatch
 		}
 		if !maps.Equal(p.DependsOn, target.DependsOn) {
 			return nil, errDependency
 		}
 		for _, id := range slices.Sorted(maps.Keys(p.DependsOn)) {
+			if inventory.Installed[id].Native && !a.includes(id) {
+				return nil, errDependency
+			}
 			required := p.DependsOn[id]
 			constraint, err := semver.NewConstraint(required)
 			installed, bad := semver.StrictNewVersion(inventory.Installed[id].Version)

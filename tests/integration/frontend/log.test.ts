@@ -5,6 +5,26 @@ import { LogApi } from '../../../frontend/platform/log/log-api.js';
 import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
 
 describe('浏览器日志', () => {
+	it('注销清空历史和通知并忽略上一会话的迟到重试', async () => {
+		const log = new LogApi({ write: vi.fn() });
+		const pending = Promise.withResolvers<void>();
+		const owner = new AbortController();
+		log.reportOwned(
+			owner.signal,
+			{ source: 'test', level: 'error', code: 'READ_FAILED', userVisible: true },
+			{
+				signal: owner.signal,
+
+				run: () => pending.promise,
+			},
+		);
+		const retry = log.retryNotice(log.notices.value[0]!.id);
+		log.resetSession();
+		pending.reject(new Error('late'));
+		await retry;
+		expect(log.notices.value).toEqual([]);
+		expect(log.history.entries.value).toEqual([]);
+	});
 	it('保留当前实例最近 500 条记录，输出异常时仍可查询，清空不影响通知', () => {
 		const writer = {
 			write: vi.fn(() => {

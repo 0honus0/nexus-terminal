@@ -159,6 +159,9 @@ func nativeLibrary(t *testing.T, id, version string) []byte {
 		cc = "cc"
 	}
 	cmd := exec.CommandContext(t.Context(), cc, "-shared", "-fPIC", "-I../../../sdk/native", `-DVERSION="`+version+`"`, `-DPLUGIN_ID="`+id+`"`, "-o", file, "testdata/backend.c")
+	if id == loginID {
+		cmd.Args = append(cmd.Args, "-DTEST_LOGIN")
+	}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("compiling native fixture: %v %s", err, out)
 	}

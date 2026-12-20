@@ -145,7 +145,7 @@ func ListReferences(s Storage) ([]any, error) {
 	return values, nil
 }
 
-// Account requires an explicit account-read grant from the host.
+// Account is available during an authenticated browser request.
 func Account(s Storage) (string, error) {
 	return stringField(s, "auth.account", struct{}{}, "username")
 }

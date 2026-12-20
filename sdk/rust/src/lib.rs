@@ -7,6 +7,16 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+/// Dedicated login hooks are never routed through a public RPC.
+pub const LOGIN_STATUS: &str = "login.status";
+pub const LOGIN_HANDLE: &str = "login.handle";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoginStatus {
+    pub origin: String,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {

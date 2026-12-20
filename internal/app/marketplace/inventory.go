@@ -8,10 +8,9 @@ import (
 
 // PackageInfo exposes the installed properties needed to coordinate plugin data.
 type PackageInfo struct {
-	Version     string
-	DependsOn   map[string]string
-	Native      bool
-	AuthMethods bool
+	Version   string
+	DependsOn map[string]string
+	Native    bool
 }
 
 // Inventory binds a preview to the exact packages,
@@ -27,7 +26,7 @@ func (s *Service) Inventory() Inventory {
 	for id, p := range current {
 		installed[id] = PackageInfo{
 			Version: p.pkg.Version, DependsOn: maps.Clone(p.pkg.Nexus.DependsOn),
-			Native: p.pkg.Native(), AuthMethods: p.pkg.Nexus.AuthMethods,
+			Native: p.pkg.Native(),
 		}
 	}
 	return Inventory{Installed: installed, Revision: revision(current.baseline())}

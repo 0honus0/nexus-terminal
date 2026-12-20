@@ -409,7 +409,7 @@
 		--_ui-button-fill: light-dark(transparent, var(--ui-surface-input, var(--_ui-button-surface)));
 		--_ui-button-edge: light-dark(
 			transparent,
-			color-mix(in srgb, var(--ui-card-border, var(--_ui-button-border)) 82%, transparent)
+			color-mix(in srgb, var(--ui-button-subtle-border, var(--_ui-button-border)) 82%, transparent)
 		);
 		--_ui-button-fill-hover: color-mix(in srgb, var(--_ui-button-color) 9%, var(--_ui-button-surface));
 		--_ui-button-edge-hover: color-mix(in srgb, var(--_ui-button-color) 40%, var(--_ui-button-border));

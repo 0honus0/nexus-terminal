@@ -11,7 +11,7 @@ import {
 	type InjectionKey,
 	type Ref,
 } from 'vue';
-import type { AppUiThemeInfo, AppUiState, UiRemoveRegistration, UiTheme } from './ui-theme-types.js';
+import type { AppUiThemeInfo, AppUiState, UiRemoveRegistration, UiTheme, UiThemeMode } from './ui-theme-types.js';
 import type { UiErrorCode } from './ui-error-types.js';
 
 /**
@@ -25,6 +25,7 @@ import type { UiErrorCode } from './ui-error-types.js';
  * 选择通过宿主注入的响应式引用读写；持久化、跨客户端同步和失败回退由设置模块负责。
  */
 export interface UiThemeApi {
+	readonly mode: ComputedRef<UiThemeMode>;
 	readonly themes: ComputedRef<readonly AppUiThemeInfo[]>;
 	readonly state: ComputedRef<AppUiState>;
 	/** 验证并立即更新选择；后台保存由宿主设置模块协调。 */
@@ -63,12 +64,21 @@ export class UiThemes implements UiThemeApi {
 		return { selectedThemeId, previewThemeId, activeThemeId: this.#registered.has(current) ? current : '' };
 	});
 
-	constructor(root: HTMLElement, selected: Ref<string>, locale: Readonly<Ref<string>>) {
+	readonly mode: ComputedRef<UiThemeMode>;
+
+	constructor(
+		root: HTMLElement,
+		selected: Ref<string>,
+		locale: Readonly<Ref<string>>,
+		baseMode: Readonly<Ref<UiThemeMode>> = ref('light'),
+	) {
+		const active = computed(() => this.#registered.get(this.#preview.value ?? selected.value)?.theme);
+		this.mode = computed(() => active.value?.mode ?? baseMode.value);
 		this.#root = root;
 		this.#selected = selected;
 		this.#locale = locale;
 		this.#stop = watchEffect(() => {
-			const theme = this.#registered.get(this.#preview.value ?? selected.value)?.theme;
+			const theme = active.value;
 			this.#release();
 			if (!theme) return;
 			for (const [name, token] of Object.entries(theme.tokens)) {
@@ -156,4 +166,9 @@ export function useUiThemes(): UiThemeApi {
 	const themes = inject(themesKey);
 	if (!themes) throw new CodedError<UiErrorCode>('UI_THEME_NOT_INSTALLED');
 	return themes;
+}
+
+/** 当前实际主题模式，包含系统设置、主题预览和卸载回退。 */
+export function useUiThemeMode(): ComputedRef<UiThemeMode> {
+	return useUiThemes().mode;
 }

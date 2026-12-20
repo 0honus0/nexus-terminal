@@ -219,7 +219,11 @@
 
 		set: (themeId) => preferences.update({ themeId }),
 	});
-	const themes = new UiThemes(document.documentElement, selectedTheme, locale);
+	const baseMode = computed(() => {
+		const mode = displayedSettings.value.theme;
+		return mode === 'dark' || (mode === 'system' && dark.value) ? 'dark' : 'light';
+	});
+	const themes = new UiThemes(document.documentElement, selectedTheme, locale, baseMode);
 	provideUiThemes(themes);
 	onScopeDispose(() => themes.close());
 	const registeredThemes = new Map<PluginThemeEntry, () => void>();
@@ -243,10 +247,9 @@
 	onScopeDispose(() => registeredThemes.clear());
 
 	watch(
-		[dark, () => displayedSettings.value.theme],
-		([systemDark, mode]) => {
-			document.documentElement.dataset.uiMode =
-				mode === 'dark' || (mode === 'system' && systemDark) ? 'dark' : 'light';
+		baseMode,
+		(mode) => {
+			document.documentElement.dataset.uiMode = mode;
 		},
 		{ immediate: true },
 	);

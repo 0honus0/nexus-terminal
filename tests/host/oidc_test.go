@@ -222,6 +222,14 @@ func TestNativeOIDC(t *testing.T) {
 	if strings.Contains(status, "fixture-only") || !strings.Contains(status, "fixture-owner") {
 		t.Fatal("unexpected bound OIDC status")
 	}
+	// A round trip through a different installation must preserve the client
+	// secret. The subsequent real token exchange checks it on the original origin.
+	for _, pkg := range packageIndex(t) {
+		if pkg.ID == "@nexus-terminal/credentials" {
+			loginBackupRoundTrip(t, &owner, repo, source.ID, pkg.ID, dir)
+			break
+		}
+	}
 	path := method(true)
 	const record = manager + "/plugins/%40nexus-terminal%2Foidc"
 	var impact struct{ Revision string }
@@ -279,4 +287,59 @@ func TestNativeOIDC(t *testing.T) {
 			t.Fatalf("browser login: %v %s", err, output)
 		}
 	}
+}
+
+func loginBackupRoundTrip(t *testing.T, owner *device, repo, sourceID, vault, sourceDir string) {
+	t.Helper()
+	installPackage(t, owner, sourceID, vault)
+	owner.call(t, "POST", credentialsPath, `{"credential":{"type":"password","name":"Roundtrip","username":"owner","password":"vault-fixture"}}`, 201, nil)
+	var peer hostProcess
+	dir := t.TempDir()
+	peer.start(t, dir)
+	var other device
+	other.connect(t, &peer, true)
+	var target catalog.Repository
+	other.call(t, "POST", marketBase+"/repositories", encode(t, map[string]string{"url": repo}), 201, &target)
+	for _, id := range []string{vault, oidcID} {
+		installPackage(t, &other, target.ID, id)
+	}
+	transfer := func(from, to *device) {
+		t.Helper()
+		input := map[string]any{"password": "archive-fixture"}
+		var file json.RawMessage
+		from.call(t, "POST", backup+"/export", encode(t, input), 200, &file)
+		input["file"] = file
+		var preview struct {
+			Token, JobID string
+			Tables       []struct {
+				PluginID string
+				Rows     int
+			}
+		}
+		to.call(t, "POST", backup+"/preview", encode(t, input), 200, &preview)
+		rows := map[string]int{}
+		for _, e := range preview.Tables {
+			rows[e.PluginID] = e.Rows
+		}
+		if rows[oidcID] != 2 || rows[vault] < 2 {
+			t.Fatalf("missing plugin data: %v", rows)
+		}
+		confirmPluginRestore(t, to, input, preview.Token, preview.JobID)
+		var config string
+		to.call(t, "GET", oidcPlugin+"/configuration", "", 200, &config)
+		if strings.Contains(config, "fixture-only") || !strings.Contains(config, "fixture-owner") {
+			t.Fatal("configuration missing or exposed a secret")
+		}
+	}
+	transfer(owner, &other)
+	key := func(path string) string {
+		b, err := os.ReadFile(filepath.Join(path, "backend.key"))
+		must(t, err)
+		return string(b)
+	}
+	if key(dir) == key(sourceDir) {
+		t.Fatal("installation key copied")
+	}
+	owner.call(t, "DELETE", oidcPlugin+"/configuration?expectedRevision=1", "", 200, nil)
+	transfer(&other, owner)
 }

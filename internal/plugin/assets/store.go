@@ -18,10 +18,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/0honus0/nexus-terminal/internal/plugin/catalog"
 	"github.com/0honus0/nexus-terminal/internal/plugin/native"
+	"github.com/google/uuid"
 )
 
 const stagingPrefix = ".staging-"
@@ -183,6 +182,8 @@ func (s *Store) Stage(key string, manifest catalog.Manifest) (*Entry, error) {
 
 // Path returns the escaped path relative to the frontend route.
 func (e *Entry) Path() string { return e.path }
+
+func (e *Entry) Revision() string { return e.revision }
 
 func (e *Entry) Close() {
 	e.cancel()

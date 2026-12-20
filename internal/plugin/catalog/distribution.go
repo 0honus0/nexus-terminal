@@ -10,7 +10,6 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/0honus0/nexus-terminal/internal/platform/policy"
 	"github.com/0honus0/nexus-terminal/internal/plugin/native"
 )
 
@@ -39,31 +38,20 @@ func validFrontend(entry string) bool {
 
 // BrowserOnly also permits a single module at the package root.
 func (m Manifest) BrowserOnly() bool {
-	return !m.Nexus.AuthMethods && m.Nexus.Entry.Backend == "" && validFrontend(m.FrontendPath())
+	return m.Nexus.Login == nil && m.Nexus.Entry.Backend == "" && validFrontend(m.FrontendPath())
 }
 
-// ValidInstalledEntry checks only the stored layout. A revoked login grant
-// must leave the package visible for removal without authorizing activation.
+// ValidInstalledEntry checks the two supported package layouts.
 func (m Manifest) ValidInstalledEntry() bool {
-	return m.BrowserOnly() || m.nativeEntry()
+	return m.BrowserOnly() || m.Native()
 }
 
-// Native requires a currently authorized library, independent of platform support.
 func (m Manifest) Native() bool {
-	if m.Nexus.AuthMethods {
-		if _, allowed := policy.LoginFor(m.Name); !allowed {
-			return false
-		}
-	}
-	return m.nativeEntry()
-}
-
-func (m Manifest) nativeEntry() bool {
 	if m.Nexus.Entry.Backend != "native/backend.so" {
 		return false
 	}
 	if m.Nexus.Entry.Frontend == "" {
-		return !m.Nexus.AuthMethods
+		return m.Nexus.Login == nil
 	}
 	// 浏览器可访问入口所属目录，不能使该目录覆盖后端库。
 	entry := m.FrontendPath()

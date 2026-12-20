@@ -66,6 +66,7 @@ for (const width of [320, 1440]) {
 			await expect(dialog).toHaveCount(0);
 			await opener.click();
 			await expect(requirements).toHaveCount(0);
+			await expect(dialog).toContainText('Restored sign-in bindings can change who has access.');
 			await confirm.click();
 			await expect(dialog).toHaveCount(0);
 			await expect(opener).toBeFocused();

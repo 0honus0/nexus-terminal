@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/0honus0/nexus-terminal/internal/platform/policy"
 	"github.com/0honus0/nexus-terminal/internal/platform/web"
 )
 
@@ -31,13 +30,55 @@ func (s *Service) Username(ctx context.Context) (string, error) {
 	return username, err
 }
 
-func baseURL(m policy.Login) string {
+func baseURL(m Login) string {
 	return "/api/auth/plugins/" + base64.RawURLEncoding.EncodeToString([]byte(m.PluginID)) + "/" + m.ID + "/"
 }
 
-func (s *Service) ready(ctx context.Context, id, origin string) bool {
-	return !s.stopped() && origin != "" && s.AuthActive != nil && s.AuthReady != nil && s.AuthCall != nil &&
-		s.AuthActive(id) && s.AuthReady(ctx, id, origin)
+// LoginSpec is the public declaration. The registry binds identity and
+// callbacks to the activated instance, never to caller-supplied metadata.
+type LoginSpec struct {
+	ID       string `json:"id"`
+	Start    string `json:"start"`
+	Finish   string `json:"finish"`
+	Redirect bool   `json:"redirect"`
+}
+
+var loginSegment = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+
+func (m LoginSpec) Valid() bool {
+	return m.ID != "password" && m.Start != m.Finish && loginSegment.MatchString(m.ID) && loginSegment.MatchString(m.Start) && loginSegment.MatchString(m.Finish)
+}
+
+type LoginProvider interface {
+	ReadyAt(context.Context, string) bool
+	LastReady(string) bool
+	Login(context.Context, []byte) ([]byte, error)
+}
+
+type Login struct {
+	LoginSpec
+	PluginID, Revision string
+	Provider           LoginProvider
+}
+
+func (s *Service) logins() []Login {
+	if s.LoginMethods == nil || s.stopped() {
+		return nil
+	}
+	return s.LoginMethods()
+}
+
+func activeLogin(methods []Login, m Login) bool {
+	for _, current := range methods {
+		if current.PluginID == m.PluginID && current.Revision == m.Revision && current.LoginSpec == m.LoginSpec {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) ready(ctx context.Context, m Login, origin string) bool {
+	return origin != "" && activeLogin(s.logins(), m) && m.Provider.ReadyAt(ctx, origin) && activeLogin(s.logins(), m)
 }
 
 const methodListTimeout = 250 * time.Millisecond
@@ -46,7 +87,7 @@ func (s *Service) methods(r *http.Request, initialized bool) []map[string]any {
 	list := []map[string]any{
 		{"pluginId": nil, "id": "password", "label": "auth.password", "baseURL": "/api/auth/"},
 	}
-	if !initialized || s.Origin == nil || s.AuthActive == nil || s.AuthReady == nil || s.AuthCall == nil {
+	if !initialized || s.Origin == nil || s.LoginMethods == nil {
 		return list
 	}
 	// Status calls share a plugin slot with provider I/O. Give every method
@@ -61,7 +102,7 @@ func (s *Service) methods(r *http.Request, initialized bool) []map[string]any {
 		index int
 		ready bool
 	}
-	methods := policy.LoginMethods()
+	methods := s.logins()
 	results := make(chan result, len(methods))
 	// Admit the whole batch before Close can start waiting on the probes.
 	s.mu.Lock()
@@ -74,7 +115,7 @@ func (s *Service) methods(r *http.Request, initialized bool) []map[string]any {
 	for index, method := range methods {
 		go func() {
 			defer s.probes.Done()
-			ready := s.ready(ctx, method.PluginID, origin)
+			ready := method.Provider.ReadyAt(ctx, origin)
 			if ctx.Err() == nil {
 				results <- result{index, ready}
 			}
@@ -98,14 +139,15 @@ probes:
 	if s.stopped() || r.Context().Err() != nil {
 		return list
 	}
+	current := s.logins()
 	for i, m := range methods {
 		// A different provider may have consumed the rest of the budget.
 		// Recheck that even a successful method is still enabled.
-		if !s.AuthActive(m.PluginID) {
+		if !activeLogin(current, m) {
 			continue
 		}
-		if !completed[i] && s.AuthLastReady != nil {
-			available[i] = s.AuthLastReady(m.PluginID, origin)
+		if !completed[i] {
+			available[i] = m.Provider.LastReady(origin)
 		}
 		if available[i] {
 			list = append(list, map[string]any{"pluginId": m.PluginID, "id": m.ID, "label": m.ID, "baseURL": baseURL(m)})
@@ -118,7 +160,7 @@ var loginProblem = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,127}$`)
 
 func (s *Service) pluginLogin(w http.ResponseWriter, r *http.Request) {
 	step := r.PathValue("step")
-	for _, m := range policy.LoginMethods() {
+	for _, m := range s.logins() {
 		if (step == m.Start || step == m.Finish) && r.URL.Path == baseURL(m)+step {
 			if !s.pluginLimiter.allow(w, r) {
 				return
@@ -127,7 +169,7 @@ func (s *Service) pluginLogin(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 			origin := s.Origin(r)
-			if s.ready(r.Context(), m.PluginID, origin) {
+			if s.ready(r.Context(), m, origin) {
 				s.invoke(w, r, m, step, origin)
 				return
 			}
@@ -146,7 +188,7 @@ func validChallenge(id string) bool {
 	return err == nil && len(data) == 32
 }
 
-func challengeCookie(m policy.Login, secure bool) *http.Cookie {
+func challengeCookie(m Login, secure bool) *http.Cookie {
 	c := &http.Cookie{HttpOnly: true, Secure: secure, Path: baseURL(m), Name: "nexus." + m.ID, MaxAge: 180, SameSite: http.SameSiteStrictMode}
 	if m.Redirect {
 		c.MaxAge = 300
@@ -156,7 +198,7 @@ func challengeCookie(m policy.Login, secure bool) *http.Cookie {
 	return c
 }
 
-func (s *Service) invoke(w http.ResponseWriter, r *http.Request, m policy.Login, step, origin string) {
+func (s *Service) invoke(w http.ResponseWriter, r *http.Request, m Login, step, origin string) {
 	if r.URL.RawQuery != "" {
 		web.Fail(w, 400, "HTTP_INVALID_REQUEST")
 		return
@@ -208,7 +250,7 @@ func (s *Service) invoke(w http.ResponseWriter, r *http.Request, m policy.Login,
 		web.Fail(w, 400, "HTTP_INVALID_REQUEST")
 		return
 	}
-	data, err := s.AuthCall(ctx, m.PluginID, input)
+	data, err := m.Provider.Login(ctx, input)
 	if err != nil {
 		web.Fail(w, 503, "AUTH_METHOD_UNAVAILABLE")
 		return
@@ -234,7 +276,7 @@ func (s *Service) invoke(w http.ResponseWriter, r *http.Request, m policy.Login,
 		web.Fail(w, 502, "PLUGIN_RESPONSE_INVALID")
 		return
 	}
-	if !s.ready(ctx, m.PluginID, origin) {
+	if !s.ready(ctx, m, origin) {
 		web.Fail(w, 503, "AUTH_METHOD_UNAVAILABLE")
 		return
 	}

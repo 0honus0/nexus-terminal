@@ -42,7 +42,6 @@ type Instance struct {
 	lib         *native.Library
 	methods     map[string]bool
 	dependsOn   map[string]string
-	authMethods bool
 	topics      map[string]bool
 	done        chan struct{}
 	pauseSignal chan struct{}
@@ -107,7 +106,7 @@ func (s *Service) Prepare(ctx context.Context, source native.Source, m catalog.M
 		return nil, errInvalid
 	}
 	inst := &Instance{service: s, id: m.Name, slot: make(chan struct{}, 1),
-		methods: make(map[string]bool), dependsOn: m.Nexus.DependsOn, authMethods: m.Nexus.AuthMethods,
+		methods: make(map[string]bool), dependsOn: m.Nexus.DependsOn,
 		done: make(chan struct{}), pauseSignal: make(chan struct{}), topics: make(map[string]bool)}
 	pending := s.loader.Pending()
 	lib, err := s.loader.Open(ctx, source, inst.callback)
@@ -135,7 +134,7 @@ func (s *Service) Prepare(ctx context.Context, source native.Source, m catalog.M
 	}
 	for _, method := range registration.Methods {
 		switch method {
-		case "http.handle", "http.resume", "request.resume", "rpc.handle", "ws.handle", "stream.handle", "plugin.tick", "plugin.stop":
+		case "login.status", "login.handle", "http.handle", "http.resume", "request.resume", "rpc.handle", "ws.handle", "stream.handle", "plugin.tick", "plugin.stop":
 			if !inst.methods[method] {
 				inst.methods[method] = true
 				continue
@@ -144,10 +143,11 @@ func (s *Service) Prepare(ctx context.Context, source native.Source, m catalog.M
 		inst.Close()
 		return nil, errInvalid
 	}
-	if inst.methods["http.resume"] && !inst.methods["http.handle"] ||
-		inst.methods["request.resume"] && (inst.authMethods || !inst.methods["plugin.stop"] || (!inst.methods["http.handle"] && !inst.methods["rpc.handle"])) ||
-		!inst.methods["http.handle"] && !inst.methods["rpc.handle"] && !inst.methods["ws.handle"] ||
-		inst.authMethods && !(inst.methods["http.handle"] && inst.methods["rpc.handle"]) {
+	login := m.Nexus.Login != nil
+	hasHandler := inst.methods["http.handle"] || inst.methods["rpc.handle"] || inst.methods["ws.handle"] || login
+	if !hasHandler || inst.methods["http.resume"] && !inst.methods["http.handle"] ||
+		inst.methods["request.resume"] && (!inst.methods["plugin.stop"] || (!inst.methods["http.handle"] && !inst.methods["rpc.handle"])) ||
+		inst.methods["login.handle"] != login || inst.methods["login.status"] != login {
 		inst.Close()
 		return nil, errInvalid
 	}
@@ -248,6 +248,7 @@ func (s *Service) Pause(id string) func() {
 var errUnavailable = errors.New("HTTP_NOT_FOUND")
 
 type stopKey struct{}
+
 type callKey struct{ id string }
 
 func (s *Service) instance(id string) *Instance {

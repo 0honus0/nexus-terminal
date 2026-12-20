@@ -9,10 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/0honus0/nexus-terminal/internal/platform/policy"
 	"github.com/0honus0/nexus-terminal/internal/platform/state"
 	"github.com/google/uuid"
 )
+
+type accountKey struct{}
 
 var keyPattern = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,128}$`)
 
@@ -43,7 +44,7 @@ func (inst *Instance) callback(method string, input []byte) ([]byte, error) {
 	case "crypto.seal", "crypto.open":
 		return inst.crypt(method, input)
 	case "auth.account":
-		if grant, ok := policy.LoginFor(inst.id); !ok || !grant.ReadAccount || !inst.authMethods || inst.service.Username == nil {
+		if ctx.Value(accountKey{}) == nil || inst.service.Username == nil {
 			return nil, errInvalid
 		}
 		name, err := inst.service.Username(ctx)
@@ -90,10 +91,7 @@ func (inst *Instance) crypt(method string, input []byte) ([]byte, error) {
 }
 
 func (inst *Instance) allowsRPC(id, method string) bool {
-	if id == inst.id || inst.dependsOn[id] == "" || !keyPattern.MatchString(method) || strings.HasPrefix(method, "auth.") {
-		return false
-	}
-	return policy.AllowsRPC(inst.id, id, method)
+	return id != inst.id && inst.dependsOn[id] != "" && keyPattern.MatchString(method) && !strings.HasPrefix(method, "auth.")
 }
 
 func (inst *Instance) rpc(ctx context.Context, input []byte) ([]byte, error) {

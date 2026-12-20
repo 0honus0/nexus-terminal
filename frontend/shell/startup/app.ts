@@ -176,6 +176,7 @@ export class App {
 	#enter(account: 'owner' | null, wasAuthenticated: boolean): void {
 		this.#phase?.abort();
 		this.#phase = new AbortController();
+		if (wasAuthenticated && !account) this.log.resetSession();
 		this.#inventory.value = undefined;
 		clearTimeout(this.#sessionRetry);
 		this.#recoveringState = undefined;

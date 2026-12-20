@@ -12,6 +12,34 @@ import (
 	"github.com/0honus0/nexus-terminal/internal/plugin/catalog"
 )
 
+const backup = "/api/plugins/%40nexus-terminal%2Fbackup"
+
+func confirmPluginRestore(t *testing.T, target *device, input map[string]any, token, jobID string) {
+	t.Helper()
+	const topic = "backup.status"
+	input["token"] = token
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	ws := target.subscribe(t, ctx, "@nexus-terminal/backup", topic)
+	defer ws.CloseNow()
+	type job struct{ ID, State, Error string }
+	type status struct{ Job *job }
+	if snapshot[status](t, ctx, ws, topic).Job != nil {
+		t.Fatal("unexpected job")
+	}
+	var accepted job
+	target.call(t, "POST", backup+"/restore", encode(t, input), 202, &accepted)
+	if accepted.ID != jobID || accepted.ID == token {
+		t.Fatal("unexpected restore job identity")
+	}
+	for _, want := range []string{"restoring", "succeeded"} {
+		current := snapshot[status](t, ctx, ws, topic).Job
+		if current == nil || current.ID != accepted.ID || current.State != want {
+			t.Fatalf("restore failed: %+v", current)
+		}
+	}
+}
+
 // Use two independent host processes and the disposable loopback peer. Only an
 // encrypted file crosses between them. The receiver already owns its key.
 func TestNativeBackupAcrossHosts(t *testing.T) {
@@ -28,8 +56,6 @@ func backupAcrossHosts(t *testing.T, disabled bool) {
 		nativeOperation(t, c, "PATCH", record, map[string]any{"enabled": false, "impactRevision": impact.Revision}, "")
 		c.call(t, "GET", credentialsPath, "", 404, nil)
 	}
-	const backup = "/api/plugins/%40nexus-terminal%2Fbackup"
-	const topic = "backup.status"
 	const workspace = "@nexus-terminal/workspace"
 	var source localConnection
 	source.start(t, workspace, fileManagerID)
@@ -122,27 +148,7 @@ func backupAcrossHosts(t *testing.T, disabled bool) {
 			t.Fatal("expected fresh preview identifiers")
 		}
 	}
-	input["token"] = preview.Token
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	ws := target.subscribe(t, ctx, "@nexus-terminal/backup", topic)
-	defer ws.CloseNow()
-	type job struct{ ID, State, Error string }
-	type status struct{ Job *job }
-	if snapshot[status](t, ctx, ws, topic).Job != nil {
-		t.Fatal("unexpected job")
-	}
-	var accepted job
-	target.call(t, "POST", backup+"/restore", encode(t, input), 202, &accepted)
-	if accepted.ID != preview.JobID || accepted.ID == preview.Token {
-		t.Fatal("unexpected restore job identity")
-	}
-	for _, want := range []string{"restoring", "succeeded"} {
-		current := snapshot[status](t, ctx, ws, topic).Job
-		if current == nil || current.ID != accepted.ID || current.State != want {
-			t.Fatalf("restore failed: %+v", current)
-		}
-	}
+	confirmPluginRestore(t, &target, input, preview.Token, preview.JobID)
 	after, err := os.ReadFile(filepath.Join(dir, "backend.key"))
 	must(t, err)
 	if !bytes.Equal(key, after) {
@@ -188,10 +194,10 @@ func backupAcrossHosts(t *testing.T, disabled bool) {
 	}
 	h.start(t, dir)
 	target.connect(t, &h, false)
-	test := map[string]any{"connection": source.profile, "connectionId": source.id, "targetFingerprint": source.pin}
-	var result struct{ Result struct{ OK bool } }
-	target.call(t, "POST", connectionsPath+"/connections/test", encode(t, test), 200, &result)
-	if !result.Result.OK {
+	test := map[string]any{"connectionId": source.id, "hostKeyFingerprint": source.pin}
+	var result struct{ Result struct{ State string } }
+	target.call(t, "POST", workspacePath+"/sessions/test", encode(t, test), 200, &result)
+	if result.Result.State != "tested" {
 		t.Fatal("restored credential was not usable after restart")
 	}
 	source.expectEvent(t, "authenticated")

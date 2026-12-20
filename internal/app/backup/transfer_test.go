@@ -20,11 +20,11 @@ import (
 )
 
 const (
-	credentialsID = "@nexus-terminal/credentials"
-	connectionsID = "@nexus-terminal/connections"
-	filesID       = "@nexus-terminal/file-manager"
-	desktopID     = "@nexus-terminal/remote-desktop"
-	workspaceID   = "@nexus-terminal/workspace"
+	credentialsID = "@example/vault"
+	connectionsID = "@example/records"
+	filesID       = "@example/files"
+	desktopID     = "@example/client"
+	workspaceID   = "@example/app"
 )
 
 func TestPluginArchiveChecks(t *testing.T) {
@@ -86,12 +86,18 @@ func TestPluginArchiveChecks(t *testing.T) {
 	check(create(filesID, row{ID: "bad", Value: "{"}), errInvalid)
 	check(create(workspaceID, row{ID: "layouts.compact", Value: `{"newSchema": 3}`}), nil)
 	check(create(desktopID, row{ID: "newKey", Value: `true`}), nil)
-	for _, id := range []string{"@nexus-terminal/passkey", "@nexus-terminal/oidc", "unknown"} {
+	check(create("@other/new", favorites), nil)
+	for _, id := range []string{"@nexus-terminal/settings", "invalid/name", ""} {
 		check(create(id, favorites), errMismatch)
 	}
 	incomplete := create(connectionsID, favorites)
 	incomplete.Packages[0].DependsOn = map[string]string{credentialsID: version.Host}
-	check(incomplete, errDependency)
+	check(incomplete, nil)
+	if _, err := incomplete.checkTarget(marketplace.Inventory{Installed: map[string]marketplace.PackageInfo{
+		connectionsID: {Version: version.Host, Native: true, DependsOn: incomplete.Packages[0].DependsOn}, credentialsID: {Version: version.Host, Native: true},
+	}}); err != errDependency {
+		t.Fatal("missing native dependency accepted", err)
+	}
 	missing := create(filesID, favorites)
 	missing.References = nil
 	check(missing, errMismatch)

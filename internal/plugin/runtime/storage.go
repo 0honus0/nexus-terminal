@@ -57,7 +57,7 @@ func (inst *Instance) storage(ctx context.Context, method string, input []byte) 
 	if err != nil {
 		return nil, err
 	}
-	if inst.authMethods {
+	if inst.methods["login.status"] {
 		inst.recordAuth("", false)
 	}
 	return []byte("{}"), nil

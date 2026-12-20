@@ -89,7 +89,8 @@ func (s *Service) prepare(ctx context.Context, previous, next registry, roots []
 			return failed
 		}
 		p := next[id]
-		p.entryURL, p.issue, p.blocked, p.authReady = "", "", nil, false
+		p.entryURL, p.entryRevision = "", ""
+		p.issue, p.blocked, p.authReady, p.login = "", nil, false, nil
 		if p.enabled {
 			p.blocked = next.dependencyIssue(id, cycles)
 		}

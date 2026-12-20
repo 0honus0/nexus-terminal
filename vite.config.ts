@@ -30,9 +30,14 @@ export function backendProxy(target: string, externalOrigin?: string): ProxyOpti
 	};
 }
 
-const externalOrigin = process.env.DEV_EXTERNAL_ORIGIN;
+const publicOrigin = process.env.PUBLIC_ORIGIN || undefined;
+const externalOrigin = publicOrigin ?? process.env.DEV_EXTERNAL_ORIGIN;
 const allowedHosts = externalOrigin === undefined ? [] : [new URL(externalOrigin).hostname];
-const proxy = { '/api': backendProxy(process.env.BACKEND_URL ?? 'http://127.0.0.1:9999', externalOrigin) };
+const target = process.env.BACKEND_URL ?? 'http://127.0.0.1:9999';
+// 配置公网源时，HTTP 和 WebSocket 的原始 Host、Origin 交给宿主统一校验。
+const proxy = {
+	'/api': publicOrigin ? { target, ws: true, changeOrigin: false } : backendProxy(target, externalOrigin),
+};
 
 export default defineConfig({
 	root: fileURLToPath(new URL('./frontend/shell/startup', import.meta.url)),

@@ -102,6 +102,8 @@ function checkModule(input: unknown): PluginModuleApi {
 		throw new CodedError('PLUGIN_MODULE_ACTIVATE_MISSING');
 	if ('deactivate' in input && input.deactivate !== undefined && typeof input.deactivate !== 'function')
 		throw new CodedError('PLUGIN_MODULE_INVALID');
+	if ('stylesheet' in input && input.stylesheet !== undefined && typeof input.stylesheet !== 'string')
+		throw new CodedError('PLUGIN_MODULE_INVALID');
 	return input as PluginModuleApi;
 }
 
@@ -428,6 +430,13 @@ export class PluginRuntime {
 					const loaded = await load(scope.signal);
 					scope.signal.throwIfAborted();
 					const module = checkModule(loaded);
+					if (module.stylesheet) {
+						const link = document.createElement('link');
+						link.rel = 'stylesheet';
+						link.href = module.stylesheet;
+						scope.onDispose(() => link.remove());
+						document.head.append(link);
+					}
 					await scope.run(() => module.activate(context));
 					return module;
 				}),

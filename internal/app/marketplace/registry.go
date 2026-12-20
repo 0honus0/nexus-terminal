@@ -5,20 +5,23 @@ import (
 	"encoding/hex"
 	"encoding/json"
 
+	"github.com/0honus0/nexus-terminal/internal/platform/auth"
 	"github.com/0honus0/nexus-terminal/internal/plugin/catalog"
 )
 
 type registry map[string]plugin
 
 type plugin struct {
-	pkg       catalog.Manifest
-	source    catalog.Source
-	key       string
-	enabled   bool
-	entryURL  string
-	issue     string
-	blocked   *runtimeIssue
-	authReady bool
+	pkg           catalog.Manifest
+	source        catalog.Source
+	key           string
+	enabled       bool
+	entryURL      string
+	entryRevision string
+	issue         string
+	blocked       *runtimeIssue
+	authReady     bool
+	login         auth.LoginProvider
 }
 
 func (p plugin) dependencies() map[string]string {

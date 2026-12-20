@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,10 +17,15 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/0honus0/nexus-terminal/internal/platform/auth"
 	"github.com/0honus0/nexus-terminal/internal/plugin/catalog"
 )
 
-const loginID = "@nexus-terminal/passkey"
+func probeLogin(ctx context.Context, provider auth.LoginProvider) bool {
+	return provider.ReadyAt(ctx, "")
+}
+
+const loginID = "@example/authenticator"
 
 func (h *testHost) graphRepository(t *testing.T, dependencies map[string]map[string]string, upgradable ...string) string {
 	t.Helper()
@@ -35,7 +41,13 @@ func (h *testHost) graphRepository(t *testing.T, dependencies map[string]map[str
 		var releases []any
 		for _, version := range versions {
 			pkg := catalog.Manifest{Name: id, Type: "module", Version: version, PeerDependencies: map[string]string{"nexus-terminal": ">=0.0.1"},
-				Nexus: catalog.Nexus{Kind: "application", Entry: catalog.Entry{Frontend: "web/index.js", Backend: "native/backend.so"}, DependsOn: deps, AuthMethods: id == loginID}}
+				Nexus: catalog.Nexus{Kind: "application", Entry: catalog.Entry{Frontend: "web/index.js", Backend: "native/backend.so"}, DependsOn: deps}}
+			if id == loginID {
+				pkg.Nexus.Login = &auth.LoginSpec{ID: "demo", Start: "begin", Finish: "complete"}
+			}
+			if id == "@sample/public" {
+				pkg.Nexus.Prelogin = true
+			}
 			if !pkg.Supported() {
 				t.Skip("native plugins require glibc")
 			}
@@ -131,7 +143,7 @@ func TestPreloginAccessTracksActiveConfiguration(t *testing.T) {
 	h.installGraph(t, repo, appID, "1.0.0")
 	login := h.market.snapshot()[loginID]
 	other := h.market.snapshot()[appID]
-	if login.runtime().Readiness.State != "pending" || !h.market.AuthActive(loginID) || h.market.AuthActive(appID) {
+	if login.runtime().Readiness.State != "pending" || len(h.market.LoginMethods()) != 1 || h.market.LoginMethods()[0].PluginID != loginID {
 		t.Fatal("incorrect login provider registration")
 	}
 	public := testHost{mux: http.NewServeMux()}
@@ -145,17 +157,28 @@ func TestPreloginAccessTracksActiveConfiguration(t *testing.T) {
 		t.Fatal("unconfigured plugin exposed")
 	}
 	public.request(t, "GET", login.entryURL, nil, 401, nil)
-	h.market.AuthReady = h.backends.AuthReady
-	h.market.RefreshAuth(t.Context())
+	h.market.AuthReady = probeLogin
+	h.backends.RefreshAuth = h.market.RefreshAuth
+	h.backends.SessionID = func(*http.Request) string { return "owner-session" }
+	reads := 0
+	h.backends.Username = func(context.Context) (string, error) {
+		reads++
+		return "owner", nil
+	}
+	h.request(t, "POST", "/api/plugins/"+url.QueryEscape(loginID)+"/configure", map[string]bool{"enabled": true}, 200, nil)
+	if reads != 1 {
+		t.Fatalf("only the authenticated handler may read the account, got %d reads including probes", reads)
+	}
 	public.request(t, "GET", path, nil, 200, &list)
 	if len(list.Items) != 1 || list.Items[0].ID != loginID || list.Items[0].Backend.Readiness.State != "ready" {
 		t.Fatal(list)
 	}
 	public.request(t, "GET", login.entryURL, nil, 200, nil)
+	public.request(t, "GET", frontendBase+url.QueryEscape(loginID)+"/different/entry.js", nil, 401, nil)
 	public.request(t, "GET", other.entryURL, nil, 401, nil)
 	h.command(t, "PATCH", "/plugins/"+url.QueryEscape(loginID), map[string]any{"enabled": false, "impactRevision": h.market.snapshot().impact(loginID).Revision}, "")
 	public.request(t, "GET", login.entryURL, nil, 401, nil)
-	if h.market.AuthActive(loginID) {
+	if len(h.market.LoginMethods()) != 0 {
 		t.Fatal("disabled provider still active")
 	}
 }
@@ -164,7 +187,7 @@ func TestRestoreCommitOutlivesRequest(t *testing.T) {
 	var h testHost
 	h.start(t)
 	repo := h.graphRepository(t, map[string]map[string]string{loginID: nil, appID: nil})
-	h.market.AuthReady = h.backends.AuthReady
+	h.market.AuthReady = probeLogin
 	h.installGraph(t, repo, loginID, "1.0.0")
 	h.installGraph(t, repo, appID, "1.0.0")
 	before := h.market.snapshot()
@@ -258,7 +281,7 @@ func TestLateAuthReadinessCannotPublishDisabledPlugin(t *testing.T) {
 	repo := h.graphRepository(t, map[string]map[string]string{loginID: nil})
 	h.installGraph(t, repo, loginID, "1.0.0")
 	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	h.market.AuthReady = func(context.Context, string) bool {
+	h.market.AuthReady = func(context.Context, auth.LoginProvider) bool {
 		close(entered)
 		<-release
 		return true
@@ -268,7 +291,7 @@ func TestLateAuthReadinessCannotPublishDisabledPlugin(t *testing.T) {
 	h.command(t, "PATCH", "/plugins/"+url.QueryEscape(loginID), map[string]any{"enabled": false, "impactRevision": h.market.snapshot().impact(loginID).Revision}, "")
 	close(release)
 	<-done
-	if p := h.market.snapshot()[loginID]; p.enabled || p.authReady || h.market.AuthActive(loginID) {
+	if p := h.market.snapshot()[loginID]; p.enabled || p.authReady || len(h.market.LoginMethods()) != 0 {
 		t.Fatal("earlier status revived a disabled provider")
 	}
 }
@@ -282,14 +305,52 @@ func TestCancelDuringStartupReadinessWithdrawsStagedEntries(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var entry string
-	h.market.AuthReady = func(context.Context, string) bool {
+	h.market.AuthReady = func(context.Context, auth.LoginProvider) bool {
 		entry = h.market.snapshot()[loginID].entryURL
 		cancel()
 		return true
 	}
-	if err := h.market.Init(ctx); err != context.Canceled || entry == "" || h.market.AuthActive(loginID) {
+	if err := h.market.Init(ctx); err != context.Canceled || entry == "" || len(h.market.LoginMethods()) != 0 {
 		t.Fatal("canceled activation left a registered login provider", err)
 	}
 	h.request(t, "GET", entry, nil, 404, nil)
 	h.request(t, "GET", "/api/plugins/"+url.QueryEscape(loginID)+"/test", nil, 404, nil)
+}
+
+func TestPublicLoginDependenciesFollowRegistration(t *testing.T) {
+	for _, dep := range []string{"@sample/public", "@sample/private"} {
+		t.Run(dep, func(t *testing.T) {
+			var h testHost
+			h.start(t)
+			h.market.AuthReady = probeLogin
+			repo := h.graphRepository(t, map[string]map[string]string{loginID: {dep: "*"}, dep: nil})
+			h.installGraph(t, repo, loginID, "1.0.0")
+			current := h.market.snapshot()
+			public := testHost{mux: http.NewServeMux()}
+			h.market.RegisterPublic(public.mux, func(*http.Request) bool { return false })
+			var list struct{ Items []preloginEntry }
+			public.request(t, "GET", frontendBase+"prelogin", nil, 200, &list)
+			if dep == "@sample/private" {
+				if len(list.Items) != 0 || len(h.market.LoginMethods()) != 0 || current[loginID].authReady {
+					t.Fatal("private dependency exposed")
+				}
+				public.request(t, "GET", current[dep].entryURL, nil, 401, nil)
+				return
+			}
+			if len(list.Items) != 2 || len(h.market.LoginMethods()) != 1 {
+				t.Fatal(list)
+			}
+			public.request(t, "GET", current[dep].entryURL, nil, 200, nil)
+			copy := maps.Clone(current)
+			copy["@example/duplicate"] = current[loginID]
+			if len(copy.logins()) != 0 {
+				t.Fatal("ambiguous login method registered")
+			}
+			h.command(t, "PATCH", "/plugins/"+url.QueryEscape(loginID), map[string]any{"enabled": false, "impactRevision": current.impact(loginID).Revision}, "")
+			public.request(t, "GET", current[dep].entryURL, nil, 401, nil)
+			if len(h.market.LoginMethods()) != 0 {
+				t.Fatal("stale login registration")
+			}
+		})
+	}
 }
