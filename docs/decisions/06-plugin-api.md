@@ -18,4 +18,4 @@
 
 声明依赖的原生插件可以通过提供方的公开 API 获取敏感结果，包括登录材料。只安装可信代码。原生库与宿主同进程，SDK 存储隔离不提供进程沙箱。复审时检查匿名请求、未声明依赖、取消和跨命名空间直接读写仍受限制。增加普通调用方不应修改本体。
 
-[运行时分发](../../internal/plugin/runtime/callback.go) · [调用测试](../../internal/plugin/runtime/callback_test.go) · [引用测试](../../internal/plugin/runtime/references_test.go)
+[运行时分发](../../backend/internal/plugin/runtime/callback.go) · [调用测试](../../backend/internal/plugin/runtime/callback_test.go) · [引用测试](../../backend/internal/plugin/runtime/references_test.go)

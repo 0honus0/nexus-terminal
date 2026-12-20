@@ -12,6 +12,7 @@
 | H06  | [内部插件互信与存储隔离](06-plugin-api.md)  | 生效，登录、账号和备份由 [H07](07-extensions.md) 替代                    |
 | H07  | [扩展注册和自动备份](07-extensions.md)      | 生效                                                                     |
 | H08  | [HTTP 正文与插件并发](08-http-streams.md)   | 生效                                                                     |
+| H09  | [本体目录与测试归属](09-source-layout.md)   | 生效                                                                     |
 
 ## 更新方法
 

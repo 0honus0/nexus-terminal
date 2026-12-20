@@ -412,7 +412,7 @@ it('原始请求和 JSON 请求均以调用方的取消原因为准', async () =
 });
 
 it('插件 HTTP 和 WebSocket 共用归属路径，SDK 暴露同一 HTTP 错误类型', async () => {
-	const { PluginHttpError } = await import('../../../frontend/plugin/sdk/index.js');
+	const { PluginHttpError } = await import('../../../sdk/browser/index.js');
 	const owner = new AbortController();
 	const http = new PluginHttpClient('@test/fixture', owner.signal);
 	const ws = new PluginWsClient('@test/fixture', owner.signal, { report: vi.fn() });

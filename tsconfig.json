@@ -14,5 +14,5 @@
     "skipLibCheck": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["frontend/**/*.ts", "frontend/**/*.vue", "vite.config.ts"]
+  "include": ["sdk/browser/**/*.ts", "frontend/**/*.ts", "frontend/**/*.vue", "vite.config.ts"]
 }

@@ -1,7 +1,7 @@
 import * as vue from 'vue';
 import * as i18n from 'vue-i18n';
-import * as sdk from '../../plugin/sdk/index.js';
-import * as ui from '../../plugin/sdk/ui-api.js';
+import * as sdk from '../../../sdk/browser/index.js';
+import * as ui from '../../../sdk/browser/ui-api.js';
 
 /** 已发布的 ESM 产物通过标准 import map 共享宿主模块，作用域为当前页面。 */
 export function installPluginImports(): void {

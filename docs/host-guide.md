@@ -64,7 +64,7 @@ Go 宿主及其浏览器 SDK 的首发候选版本为 `0.0.1`。普通源码构�
 
 SDK 沿用源码版本。已存在的标签必须指向同一提交，已上传的 SDK 必须与 CI 产物逐字节一致。手动发布沿用默认分支已登记的 `publish-ghcr.yml` 入口，实际执行所选分支的工作流。
 
-嵌入方给 `Host` 传入专用的 `Directory` 及静态文件系统 `Frontend`，绑定随机回环端口后调用 `Host.Serve(ctx, listener)`。退出时取消上下文并等待返回。启动失败也由宿主关闭监听器。系统结束本机宿主进程会中断会话，不能据此保证移动端后台常驻。离线安装需让宿主能通过本机或局域网 HTTP 服务访问可信目录及其全部依赖包。目录内下载地址需指向可达位置。离线环境仍需满足平台和版本约束。
+Go 嵌入方导入 `github.com/0honus0/nexus-terminal/backend`，给 `backend.Host` 传入专用的 `Directory` 及静态文件系统 `Frontend`，绑定随机回环端口后调用 `Host.Serve(ctx, listener)`。退出时取消上下文并等待返回。启动失败也由宿主关闭监听器。系统结束本机宿主进程会中断会话，不能据此保证移动端后台常驻。离线安装需让宿主能通过本机或局域网 HTTP 服务访问可信目录及其全部依赖包。目录内下载地址需指向可达位置。离线环境仍需满足平台和版本约束。
 
 以下命令只验证程序能在对应目标编译，使用外置前端资源。编译通过不代表已在目标设备上完成安装或实机验证。
 
@@ -88,14 +88,28 @@ CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -o dist/nexus-android-arm64 ./c
 
 ## 验证
 
+测试按运行方式和依赖范围组织，详见 [H09](decisions/09-source-layout.md)。
+
+| 位置                                               | 用途                                           | 常用命令                        |
+| -------------------------------------------------- | ---------------------------------------------- | ------------------------------- |
+| `backend/`、`cmd/nexus/` 各包的 `*_test.go`        | 单个包的行为、依赖方向与入口                   | `go test ./...`                 |
+| `backend/integration/`                             | 启动完整宿主，验证插件、登录、备份、重启和传输 | `go test ./backend/integration` |
+| `tests/unit/`                                      | 前端逻辑、构建工具和模块边界                   | `pnpm test:unit`                |
+| `tests/components/`、`tests/integration/frontend/` | Vue 组件和跨模块交互                           | `pnpm test:component`           |
+| `tests/browser/`                                   | Playwright 浏览器端到端流程                    | `pnpm test:browser`             |
+| `tests/integration/sdk/`                           | 独立项目安装 SDK 并交付插件                    | `pnpm test:sdk`                 |
+| `tests/fixtures/`                                  | 测试用宿主启动器、插件样例和跨语言契约数据     | 由对应测试加载                  |
+
+`go test ./...` 会收集后端集成测试。需要真实插件包和容器的用例按环境变量启用。Go SDK 有独立的模块，在 `sdk/go` 运行 `go test ./...`。Rust SDK 通过 `cargo test --manifest-path sdk/rust/Cargo.toml` 验证。
+
 Go 宿主的进程测试会在本机回环地址分配随机端口，使用临时目录、独立测试账户和本地插件仓库。测试会主动终止并重启自己的子进程，无需启动开发服务。
 
 ```sh
-go test -count=1 -v ./cmd/nexus ./tests/host
+go test -count=1 -v ./cmd/nexus ./backend/integration
 go test -shuffle=on -count=10 ./...
 ```
 
-第一条命令中，`cmd/nexus` 在子进程调用实际命令入口，检查启动参数、健康检查和停机。`tests/host` 在独立子进程运行 `Host.Serve`，通过 HTTP 和 WebSocket 验证以下恢复场景。第二条命令打乱测试顺序并重复执行全套 Go 测试，便于排查偶发失败。
+第一条命令中，`cmd/nexus` 在子进程调用实际命令入口，检查启动参数、健康检查和停机。`backend/integration` 在独立子进程运行 `Host.Serve`，通过 HTTP 和 WebSocket 验证以下恢复场景。第二条命令打乱测试顺序并重复执行全套 Go 测试，便于排查偶发失败。
 
 - 两个独立登录会话各打开 8 条状态连接，并发写入不同设置，核对每次推送的修订号和内容。一个会话退出后，所属连接全部关闭，另一个会话仍可写入和接收更新。重启后能读到最后提交的设置。
 - 浏览器插件升级包下载到一半时终止宿主。重启后旧版本资源仍可读取，市场记录中断状态，重试成功后清理旧包和中断记录。
@@ -104,9 +118,9 @@ go test -shuffle=on -count=10 ./...
 单独复测并发订阅和文件传输时可使用以下命令。文件测试需要 Linux、CGO 和[已构建的原生插件包](native-plugins.md)。未指定 `NEXUS_TEST_CATALOG` 时跳过文件测试。
 
 ```sh
-go test -count=1 -v -run '^TestConcurrentSubscribers$' ./internal/platform/state
+go test -count=1 -v -run '^TestConcurrentSubscribers$' ./backend/internal/platform/state
 NEXUS_TEST_CATALOG="$PWD/../plugin/dist/native/catalog.json" NEXUS_TEST_FILE_LOAD=90s \
-  go test -count=1 -timeout=6m -v -run '^TestNativeFileLoad$' ./tests/host
+  go test -count=1 -timeout=6m -v -run '^TestNativeFileLoad$' ./backend/integration
 ```
 
 订阅测试让 32 个客户端同时连接、接收更新、撤销订阅并重连。协程和堆内存统计包含回环客户端。文件测试将终端和文件面板绑定到同一目标，两者各自建立 SSH 连接。测试在内存对端分页读取 4,100 个条目，记录实际枚举次数，检查传输取消、并发上传和下载、终端回显、面板重连和独立关闭。RSS、文件描述符和 CPU 时钟滴答只统计宿主子进程。
@@ -116,7 +130,7 @@ NEXUS_TEST_CATALOG="$PWD/../plugin/dist/native/catalog.json" NEXUS_TEST_FILE_LOA
 完整检查还包括竞态检测、前端、SDK 和容器测试。
 
 ```sh
-gofmt -l cmd internal sdk/go tests/host *.go
+gofmt -l cmd backend sdk/go
 go vet ./...
 go test ./...
 go test -race ./...

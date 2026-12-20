@@ -48,7 +48,9 @@ export default defineConfig({
 
 			configureServer({ watcher }) {
 				// Vue 的仅类型依赖可能在 Vite 根目录之外，源码变化也要让组件重新编译。
-				watcher.add(fileURLToPath(new URL('./frontend', import.meta.url)));
+				watcher.add(
+					['./frontend', './sdk/browser'].map((path) => fileURLToPath(new URL(path, import.meta.url))),
+				);
 			},
 		},
 	],

@@ -29,7 +29,12 @@ export default [
 	},
 	{
 		name: 'nexus/service-construction',
-		files: ['frontend/**/*.{ts,js,mjs,vue}', 'plugins/*/src/**/*.{ts,js,mjs,vue}', 'shared/**/*.{ts,js,mjs,vue}'],
+		files: [
+			'sdk/browser/**/*.ts',
+			'frontend/**/*.{ts,js,mjs,vue}',
+			'plugins/*/src/**/*.{ts,js,mjs,vue}',
+			'shared/**/*.{ts,js,mjs,vue}',
+		],
 		ignores: ['**/*.d.ts'],
 		plugins: { architecture: { rules: { 'no-service-factory': noServiceFactory } } },
 		rules: { 'architecture/no-service-factory': 'error' },
@@ -52,7 +57,7 @@ export default [
 	},
 	{
 		name: 'nexus/contract-declaration-spacing',
-		files: ['frontend/plugin/sdk/**/*.{ts,tsx}', 'plugins/*/src/shared/**/*.{ts,tsx}'],
+		files: ['sdk/browser/**/*.{ts,tsx}', 'plugins/*/src/shared/**/*.{ts,tsx}'],
 		rules: { 'nexus-style/function-spacing': ['error', { topLevelDeclarations: true }] },
 	},
 ];

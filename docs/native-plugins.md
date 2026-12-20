@@ -148,24 +148,24 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory ../plugin/dist/native
 ```sh
 export NEXUS_TEST_CATALOG="$PWD/../plugin/dist/native/catalog.json"
 (cd sdk/go && go vet ./... && go test -race ./...)
-(cd tests/host/testdata/ssh && go vet ./... && go build ./...)
+(cd backend/integration/testdata/ssh && go vet ./... && go build ./...)
 bash ../plugin/scripts/check-rust.sh
 pnpm --dir ../plugin test:unit
-go test -count=1 -v -run '^TestNativeFootprint$' ./tests/host
+go test -count=1 -v -run '^TestNativeFootprint$' ./backend/integration
 cargo test --manifest-path sdk/rust/Cargo.toml
 go test -race -count=1 ./...
 pnpm exec playwright install --with-deps --only-shell chromium
 pnpm build:frontend && pnpm build:backend
-NEXUS_TEST_PASSKEY_CATALOG="$NEXUS_TEST_CATALOG" NEXUS_TEST_OIDC_BROWSER=1 go test -count=1 -run '^(TestNativeOIDC|TestPasskeyLogin)$' ./tests/host
+NEXUS_TEST_PASSKEY_CATALOG="$NEXUS_TEST_CATALOG" NEXUS_TEST_OIDC_BROWSER=1 go test -count=1 -run '^(TestNativeOIDC|TestPasskeyLogin)$' ./backend/integration
 node ../plugin/plugins/workspace/tests/browser.mjs
 node ../plugin/plugins/remote-desktop/tests/browser.mjs
 docker build -t nexus-terminal:go-local .
-NEXUS_TEST_IMAGE=nexus-terminal:go-local go test -count=1 -run '^TestNativeImage$' ./tests/host
+NEXUS_TEST_IMAGE=nexus-terminal:go-local go test -count=1 -run '^TestNativeImage$' ./backend/integration
 ```
 
 测试只使用可信的本地构建目录、临时账号和随机回环端口。容器测试需要 Linux Docker，使用 host 网络从临时仓库安装全部十个包，验证读写与停启，结束时删除测试容器及其数据卷。
 
-直传与远端归档另有[隔离集成用例](../tests/host/direct_linux_test.go)，需要 Linux 测试机、回环专用网络命名空间和创建临时 chroot 的权限。依赖和命令见测试文件开头。两个对端均使用临时账户、密钥和目录。
+直传与远端归档另有[隔离集成用例](../backend/integration/direct_linux_test.go)，需要 Linux 测试机、回环专用网络命名空间和创建临时 chroot 的权限。依赖和命令见测试文件开头。两个对端均使用临时账户、密钥和目录。
 
 ### 二进制帧
 

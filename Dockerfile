@@ -8,23 +8,24 @@ RUN npm install --global "$(node -p "require('./package.json').packageManager")"
     && pnpm config set store-dir /pnpm/store
 RUN --mount=type=cache,target=/pnpm/store pnpm install --frozen-lockfile
 COPY frontend ./frontend
+COPY sdk/browser ./sdk/browser
 COPY tsconfig.json vite.config.ts ./
 COPY scripts/bundle.mjs ./scripts/bundle.mjs
 RUN pnpm build:frontend && node scripts/bundle.mjs
 
 FROM scratch AS prepared
-COPY dist/bundle /app/dist/bundle
+COPY backend/dist/bundle /app/backend/dist/bundle
 FROM ${WEB_SOURCE} AS assets
 
 FROM golang:1.27.5-bookworm AS build
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
-COPY *.go ./
 COPY cmd ./cmd
-COPY internal ./internal
+COPY backend/*.go ./backend/
+COPY backend/internal ./backend/internal
 COPY sdk/native/nexus.h ./sdk/native/
-COPY --from=assets /app/dist/bundle ./dist/bundle
+COPY --from=assets /app/backend/dist/bundle ./backend/dist/bundle
 ARG RELEASE_CHANNEL=dev
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     case "$RELEASE_CHANNEL" in \

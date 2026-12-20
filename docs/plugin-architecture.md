@@ -4,21 +4,21 @@
 
 ## 宿主
 
-[Host.Serve](../host.go) 接收 context 和已绑定的监听器，由调用方指定数据目录与静态文件系统。独立程序在 [cmd/nexus](../cmd/nexus/main.go) 处理环境变量和退出信号。服务启动后监听器归宿主管理。关闭时取消 HTTP 请求、停止市场任务、关闭已登记资源并释放数据库。
+[Host.Serve](../backend/host.go) 接收 context 和已绑定的监听器，由调用方指定数据目录与静态文件系统。独立程序在 [cmd/nexus](../cmd/nexus/main.go) 处理环境变量和退出信号。服务启动后监听器归宿主管理。关闭时取消 HTTP 请求、停止市场任务、关闭已登记资源并释放数据库。
 
 本体在同一个 Go 进程里装配以下模块。Go 业务模块通过具体依赖共享服务，SQLite 使用 modernc.org/sqlite。Linux 原生插件加载器使用 CGO。
 
 两端按职责分组，具体模块各自管理状态和生命周期。新增功能先确定归属，只创建有实现的目录。
 
-| 分组        | Go 宿主 `internal/`                                                                                        | 浏览器 `frontend/`                                                               |
+| 分组        | Go 宿主 `backend/internal/`                                                                                | 浏览器 `frontend/`                                                               |
 | ----------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | `app/`      | `settings` 维护偏好、修订与发布，`backup` 组织快照与恢复，`marketplace` 管理仓库、安装和启停               | 设置、备份、市场和日志应用，分别位于 `settings`、`backup`、`marketplace`、`log`  |
-| `plugin/`   | `catalog` 校验清单与依赖，`assets` 校验解包，`runtime` 绑定实例、调用权限与引用，`native` 管理动态库       | `runtime` 管理贡献与依赖作用域，`sdk` 定义浏览器对外入口                         |
+| `plugin/`   | `catalog` 校验清单与依赖，`assets` 校验解包，`runtime` 绑定实例、调用权限与引用，`native` 管理动态库       | `runtime` 管理贡献与依赖作用域                                                   |
 | `platform/` | `auth` 管理身份和会话，`storage` 管理存储与密钥，`state` 提供状态订阅，`web` 处理 HTTP，`version` 提供版本 | `auth`、`state`、`http`、`ws`、`task`、`errors` 和 `log` 提供基础服务            |
-| `shell/`    | 由根包 `host.go` 装配                                                                                      | `startup` 装配应用与运行时，`desktop`、`window` 和 `layout` 管理桌面、窗口和布局 |
+| `shell/`    | 由 `backend/host.go` 装配                                                                                  | `startup` 装配应用与运行时，`desktop`、`window` 和 `layout` 管理桌面、窗口和布局 |
 | `ui/`       | —                                                                                                          | 基础控件、主题和公开样式部件                                                     |
 
-Go、Rust 和 C 的对外契约保留在根目录 `sdk/`。独立功能放在相邻的 `plugin/plugins/<名称>/src/`，按需设 `browser`、`backend`、`shared`。普通插件按清单声明直接依赖，使用对方公开的服务或 RPC。插件间不设业务方法白名单，私有存储和密钥按插件隔离。[H07](decisions/07-extensions.md) 规定登录实例注册、已登录请求的账号读取和服务端存储自动备份。原生代码与本体共享进程权限。
+[H09](decisions/09-source-layout.md) 记录源码和测试归属。[浏览器 SDK](../sdk/browser/) 从前端公开 API 导出插件契约，和 Go、Rust、C SDK 一起位于 `sdk/`。独立功能放在相邻的 `plugin/plugins/<名称>/src/`，按需设 `browser`、`backend`、`shared`。普通插件按清单声明直接依赖，使用对方公开的服务或 RPC。插件间不设业务方法白名单，私有存储和密钥按插件隔离。[H07](decisions/07-extensions.md) 规定登录实例注册、已登录请求的账号读取和服务端存储自动备份。原生代码与本体共享进程权限。
 
 初始契约直接建表，不在用户目录上执行历史迁移。版本常量与 package.json 由测试核对。浏览器通过 Zod 校验 HTTP 和 WebSocket 数据。Go 单元测试与真实浏览器、SDK 安装测试共同验证跨语言契约。
 

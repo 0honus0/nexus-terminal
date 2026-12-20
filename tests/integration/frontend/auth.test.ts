@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { markRaw, shallowRef } from 'vue';
 import { createI18n } from 'vue-i18n';
 import { z } from 'zod';
-import { PluginHttpError } from '../../../frontend/plugin/sdk/index.js';
+import { PluginHttpError } from '../../../sdk/browser/index.js';
 import type { AuthLoginActionApi, AuthLoginEntry } from '../../../frontend/platform/auth/auth-plugin-api.js';
 import { AuthApi, AuthPage, authMessages } from '../../../frontend/platform/auth/auth-api.js';
 import type { AuthState } from '../../../frontend/platform/auth/auth-http-types.js';

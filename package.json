@@ -8,8 +8,8 @@
     "node": ">=26.13.1"
   },
   "exports": {
-    "./browser": "./frontend/plugin/sdk/index.ts",
-    "./browser/ui": "./frontend/plugin/sdk/ui-api.ts"
+    "./browser": "./sdk/browser/index.ts",
+    "./browser/ui": "./sdk/browser/ui-api.ts"
   },
   "scripts": {
     "start:backend": "go run ./cmd/nexus",

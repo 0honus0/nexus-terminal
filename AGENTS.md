@@ -5,8 +5,8 @@
 本文件约束整个仓库。修改前按涉及的代码阅读下列补充规则，跨端变更和对应测试同时遵守相关端的规则。
 
 - 浏览器本体、Vue、浏览器 SDK 和界面规范见 [frontend/AGENTS.md](frontend/AGENTS.md)。
-- Go 宿主装配、运行时、数据与授权见 [internal/AGENTS.md](internal/AGENTS.md)，也适用于根包和 `cmd/nexus`。
-- Go、Rust 和 C 原生插件契约见 [sdk/AGENTS.md](sdk/AGENTS.md)。独立插件遵守其仓库的 `AGENTS.md`。
+- Go 宿主装配、运行时、数据与授权见 [backend/AGENTS.md](backend/AGENTS.md)，也适用于 `cmd/nexus`。
+- 浏览器、Go、Rust 和 C 插件契约见 [sdk/AGENTS.md](sdk/AGENTS.md)。独立插件遵守其仓库的 `AGENTS.md`。
 
 ## 决策记录
 
@@ -66,8 +66,8 @@
 
 ### 模块边界与依赖
 
-- `internal/` 和 `frontend/` 按职责分组。`app/<模块>` 放内置功能，`plugin/<模块>` 放通用插件框架，`platform/<模块>` 放基础能力。浏览器的 `shell/` 负责启动和桌面环境，`ui/` 负责公共控件。外部功能归独立插件仓库。详见[模块职责](docs/plugin-architecture.md)。
-- 后端由根包装配，`cmd/nexus` 负责进程入口。框架不反向引入内置应用，扩展实现只能通过公开契约注册。浏览器在 `shell/startup` 装配应用。`architecture_test.go` 和前端边界测试约束依赖方向。
+- 见 [H09](docs/decisions/09-source-layout.md)。`backend/internal/` 和 `frontend/` 按职责分组。`app/<模块>` 放内置功能，`plugin/<模块>` 放通用插件框架，`platform/<模块>` 放基础能力。浏览器的 `shell/` 负责启动和桌面环境，`ui/` 负责公共控件。外部功能归独立插件仓库。详见[模块职责](docs/plugin-architecture.md)。
+- 后端由 `backend/host.go` 装配，`cmd/nexus` 负责进程入口。框架不反向引入内置应用，扩展实现只能通过公开契约注册。浏览器在 `shell/startup` 装配应用。`backend/architecture_test.go` 和前端边界测试约束依赖方向。
 
 ## 实例与生命周期
 

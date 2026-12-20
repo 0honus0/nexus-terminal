@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import ranges from '../../../internal/plugin/catalog/testdata/ranges.json' with { type: 'json' };
+import ranges from '../../fixtures/manifest-ranges.json' with { type: 'json' };
 import { PluginManifestSchema } from '../../../frontend/plugin/runtime/plugin-manifest-types.js';
 import { marketplaceDependencyBlocks } from '../../../frontend/app/marketplace/marketplace-dependencies.js';
 import { PluginStatus } from '../../../frontend/plugin/runtime/plugin-state-types.js';

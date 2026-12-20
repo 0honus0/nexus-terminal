@@ -8,4 +8,4 @@
 
 ## 代价与复审
 
-ABI v1 函数表保持不变，JSON 只传控制信息，正文单独传原始字节。同实例同步回调仍串行。Linux 异步消费者可独占管道读端，不能保存回调或把调用内指针带入工作线程。复审[浏览器客户端](../../tests/integration/frontend/plugin-client-lifecycle.test.ts)、[运行时](../../internal/plugin/runtime/stream_test.go)和[原生 SDK](../../sdk/rust/src/http.rs)时，检查短读、末块、取消、跨请求隔离与停用释放。
+ABI v1 函数表保持不变，JSON 只传控制信息，正文单独传原始字节。同实例同步回调仍串行。Linux 异步消费者可独占管道读端，不能保存回调或把调用内指针带入工作线程。复审[浏览器客户端](../../tests/integration/frontend/plugin-client-lifecycle.test.ts)、[运行时](../../backend/internal/plugin/runtime/stream_test.go)和[原生 SDK](../../sdk/rust/src/http.rs)时，检查短读、末块、取消、跨请求隔离与停用释放。

@@ -17,7 +17,7 @@
 | 终端与文件 |         6 / 6 |  7,998,083 | 20,649,995 | 11,670,396 |  6,560,488 | 36,246,884 |
 | 全量       |        10 / 9 | 12,368,311 | 30,885,804 | 19,012,197 | 12,234,008 | 49,262,205 |
 
-解包统计 tar 中普通文件的原始长度。安装后 `packages/` 内浏览器文本已压缩，`.shadow/` 为已加载原生库的副本。[安装器](../internal/plugin/assets/archive.go)移除临时下载文件，没有另存归档缓存。合计不含数据库、文件系统分配开销、容器层和临时峰值，写时复制也可能减少物理占用。[12 月 12 日的 Docker 基线](native-plugins.md#linux-amd64-实测)同为 Linux amd64，当时的工作区包含文件管理器，对应本表六包组合。历史镜像大小为 33.75 MB。本次未重新测量镜像。
+解包统计 tar 中普通文件的原始长度。安装后 `packages/` 内浏览器文本已压缩，`.shadow/` 为已加载原生库的副本。[安装器](../backend/internal/plugin/assets/archive.go)移除临时下载文件，没有另存归档缓存。合计不含数据库、文件系统分配开销、容器层和临时峰值，写时复制也可能减少物理占用。[12 月 12 日的 Docker 基线](native-plugins.md#linux-amd64-实测)同为 Linux amd64，当时的工作区包含文件管理器，对应本表六包组合。历史镜像大小为 33.75 MB。本次未重新测量镜像。
 
 ## 交互与内存
 
@@ -37,17 +37,17 @@
 
 ## 预读对照与依赖边界
 
-生产流程在首次回显前没有请求文件会话或列目录。额外的 `terminal-files-prefetch` 对照在终端会话创建后，由[浏览器测试](../tests/host/footprint.mjs)用同一账号和已核对指纹的连接提前申请文件会话并读取首屏目录。面板打开时核对请求体和目录 URL，各复用一次真实响应。该对照仅用于估算预读影响，未更改产品。
+生产流程在首次回显前没有请求文件会话或列目录。额外的 `terminal-files-prefetch` 对照在终端会话创建后，由[浏览器测试](../backend/integration/footprint.mjs)用同一账号和已核对指纹的连接提前申请文件会话并读取首屏目录。面板打开时核对请求体和目录 URL，各复用一次真实响应。该对照仅用于估算预读影响，未更改产品。
 
 预读请求本身的中位数为 40 毫秒。六包按需打开耗时范围为 150–542 毫秒，预读对照为 165–238 毫秒。样本只覆盖回环连接的小目录，测试负载有波动，无法据此推断远程链路、大目录的收益或首次输入的稳定差异。
 
-工作区清单在 `optionalServices` 中将文件管理器的版本范围声明为 `~0.0.1`。未选择可选服务时，[市场计划](../internal/plugin/catalog/plan.go)只包含工作区及必需依赖。[浏览器运行时](../frontend/plugin/runtime/plugin-dependencies.ts)在服务可用时通过 `ctx.use` 绑定[当前工作区窗口](../../plugin/plugins/workspace/src/browser/WorkspaceApp.vue)，随作用域失效撤销文件入口。终端会话由工作区持有。
+工作区清单在 `optionalServices` 中将文件管理器的版本范围声明为 `~0.0.1`。未选择可选服务时，[市场计划](../backend/internal/plugin/catalog/plan.go)只包含工作区及必需依赖。[浏览器运行时](../frontend/plugin/runtime/plugin-dependencies.ts)在服务可用时通过 `ctx.use` 绑定[当前工作区窗口](../../plugin/plugins/workspace/src/browser/WorkspaceApp.vue)，随作用域失效撤销文件入口。终端会话由工作区持有。
 
 仅终端一行在加装前完成全部采样。之后在同一页用市场管理接口安装文件管理器，打开文件面板，等目录可见再停用。入口和面板消失后重新启用，此时旧文件会话已清除。再打开目录会创建新的文件会话。安装、停用、重新启用后逐次输入字符，核对原终端会话 ID、终端连接标识 `attachmentId`、SSH 对端的二进制回显与屏幕显示。
 
 ## 停用、更新与恢复
 
-[生命周期测试](../tests/host/footprint_test.go)通过市场公开接口安装、预览影响、停用和修复。工作区和远程桌面已安装时，停用文件管理器不会连带停用其他插件。模拟要求更高版本 SSH 工具的候选文件管理器时，预览返回 `PLUGIN_DEPENDENCY_VERSION_MISMATCH` 且无执行步骤。未安装、已停用或缺包重启时，文件偏好返回 404，工作区布局、连接目录与远程桌面模式仍返回 200。缺包重启保留启用意图并报告缺包，重装后文件接口和前端订阅快照恢复。
+[生命周期测试](../backend/integration/footprint_test.go)通过市场公开接口安装、预览影响、停用和修复。工作区和远程桌面已安装时，停用文件管理器不会连带停用其他插件。模拟要求更高版本 SSH 工具的候选文件管理器时，预览返回 `PLUGIN_DEPENDENCY_VERSION_MISMATCH` 且无执行步骤。未安装、已停用或缺包重启时，文件偏好返回 404，工作区布局、连接目录与远程桌面模式仍返回 200。缺包重启保留启用意图并报告缺包，重装后文件接口和前端订阅快照恢复。
 
 当时全量安装后停启独立 SSH 包十次仍为九份影子。同一构建连续覆盖四次，影子稳定为 16 份、20,713,888 字节，重启后回到九份、12,234,008 字节。强制结束共享宿主会断开市场订阅。测试还覆盖下载中断重试、注册失败回滚和卸载时保留或清除数据。原生库与宿主共享进程，未向原生库注入崩溃，也未验证独立进程隔离。
 
@@ -61,12 +61,12 @@ pnpm build:host
 pnpm exec playwright install --only-shell chromium
 export NEXUS_TEST_CATALOG="$PWD/../plugin/dist/native/catalog.json"
 export NEXUS_TEST_HOST="$PWD/dist/nexus"
-go test -count=1 -v -run '^Test(NativeFootprint|NativeFileManagerImpact|NativeFileManager|InterruptedUpgrade)$' ./tests/host
+go test -count=1 -v -run '^Test(NativeFootprint|NativeFileManagerImpact|NativeFileManager|InterruptedUpgrade)$' ./backend/integration
 out=$(mktemp -d)
 for i in 1 2 3; do
-  NEXUS_FOOTPRINT_OUT="$out/run-$i.json" go test -run '^TestPluginFootprintMatrix$' -count=1 -v -timeout 4m ./tests/host || exit 1
+  NEXUS_FOOTPRINT_OUT="$out/run-$i.json" go test -run '^TestPluginFootprintMatrix$' -count=1 -v -timeout 4m ./backend/integration || exit 1
 done
 echo "$out"
 ```
 
-[采集程序](../tests/host/footprint_linux_test.go)只在指定输出路径时运行，拒绝覆盖已有文件。JSON 包含宿主摘要、实际安装版本、浏览器版本和各项样本。复测时先核对包集及构建。本次宿主 SHA-256 为 `52fe2f3ec9a9a325cd16913c176a05280eb9a717a2a389aab3dad345daa729d1`。
+[采集程序](../backend/integration/footprint_linux_test.go)只在指定输出路径时运行，拒绝覆盖已有文件。JSON 包含宿主摘要、实际安装版本、浏览器版本和各项样本。复测时先核对包集及构建。本次宿主 SHA-256 为 `52fe2f3ec9a9a325cd16913c176a05280eb9a717a2a389aab3dad345daa729d1`。

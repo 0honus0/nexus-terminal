@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { h, ref, nextTick } from 'vue';
-import { UiActionCard } from '../../../frontend/plugin/sdk/ui-api.js';
+import { UiActionCard } from '../../../sdk/browser/ui-api.js';
 
 it('forwards native interaction and provides a unique accessible description', async () => {
 	const clicked = vi.fn();

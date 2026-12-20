@@ -18,4 +18,4 @@
 
 仅安装可信代码。启用登录插件即信任其认证结果，原生代码与宿主共享进程。恢复可能替换登录身份绑定和登记信息，须保护备份密码并核对文件来源。验证空目录启动、改名注册、匿名依赖、冲突、停用和跨机往返恢复。增加同类插件只需交付插件及其清单。
 
-[注册与撤销](../../internal/app/marketplace/prelogin.go) · [SDK 契约](../native-plugins.md) · [注册测试](../../internal/app/marketplace/graph_test.go) · [恢复测试](../../tests/host/backup_plugins_test.go) · [登录往返](../../tests/host/oidc_test.go)
+[注册与撤销](../../backend/internal/app/marketplace/prelogin.go) · [SDK 契约](../native-plugins.md) · [注册测试](../../backend/internal/app/marketplace/graph_test.go) · [恢复测试](../../backend/integration/backup_plugins_test.go) · [登录往返](../../backend/integration/oidc_test.go)

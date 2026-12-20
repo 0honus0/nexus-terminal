@@ -4,7 +4,7 @@ import { gzipSync } from 'node:zlib';
 
 // Embed one representation per asset. The host can stream the decoded bytes to identity clients.
 const input = 'dist/frontend';
-const output = 'dist/bundle';
+const output = 'backend/dist/bundle';
 await rm(output, { recursive: true, force: true });
 for (const file of await readdir(input, { recursive: true, withFileTypes: true })) {
 	if (!file.isFile()) continue;

@@ -16,12 +16,18 @@ const entries = (await readdir(frontend, { recursive: true, withFileTypes: true 
 	}))
 	.filter(({ path }) => !path.startsWith('shell/startup/dist/'));
 
+const browserSdk = '../sdk/browser';
+const sdkEntries = [browserSdk + '/index.ts', browserSdk + '/ui-api.ts'];
 const files = new Set(entries.filter((entry) => !entry.directory).map((entry) => entry.path));
+for (const entry of await readdir(join(frontend, browserSdk), { recursive: true, withFileTypes: true })) {
+	if (entry.isFile()) files.add(relative(frontend, join(entry.parentPath, entry.name)).split(sep).join('/'));
+}
 
 /** 业务、插件框架、桌面和基础服务按职责划分。UI 组件属于同一个公共模块。 */
 const groups = new Set(['app', 'platform', 'plugin', 'shell', 'ui']);
 
 function moduleName(path: string): string {
+	if (path.startsWith(browserSdk + '/')) return browserSdk;
 	const [group, child] = path.split('/');
 	return group === 'ui' ? group : group + '/' + child;
 }
@@ -40,8 +46,7 @@ test('前端根目录按模块分组，禁止恢复 browser 和 node 分层', as
 	}
 	for (const entry of [
 		'shell/startup/main.ts',
-		'plugin/sdk/index.ts',
-		'plugin/sdk/ui-api.ts',
+		...sdkEntries,
 		'plugin/runtime/plugin-browser-api.ts',
 		'app/marketplace/marketplace-frontend-api.ts',
 	])
@@ -109,7 +114,7 @@ test('前端只依赖公开契约，禁止循环、倒引 SDK、加载插件实�
 					violations.push(`${from} → ${id}`);
 				continue;
 			}
-			const base = posix.join(posix.dirname(from), id);
+			const base = posix.relative('frontend', posix.join('frontend', posix.dirname(from), id));
 			// 桌面仅读取宿主版本。其他相对依赖必须由前端源码提供，不能来自测试或插件仓库。
 			if (from === 'shell/startup/AppDesktop.vue' && base === '../package.json') continue;
 			const to = [base, base.replace(/\.js$/u, '.ts'), base + '.ts', posix.join(base, 'index.ts')].find((path) =>
@@ -140,12 +145,8 @@ test('前端只依赖公开契约，禁止循环、倒引 SDK、加载插件实�
 				if (owner.startsWith('app/') && source !== 'shell/startup') violations.push(from + ' → ' + to);
 			}
 			// 仅 import map 装配点可引用 SDK 对外发布的两个入口。
-			if (owner === 'plugin/sdk') {
-				if (
-					from === 'shell/startup/plugin-imports.ts' &&
-					(to === 'plugin/sdk/index.ts' || to === 'plugin/sdk/ui-api.ts')
-				)
-					continue;
+			if (owner === browserSdk) {
+				if (from === 'shell/startup/plugin-imports.ts' && sdkEntries.includes(to)) continue;
 			} else if (posix.dirname(to) === owner && /-(?:api|types)\.ts$/u.test(to)) continue;
 			violations.push(`${from} → ${to}`);
 		}

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises } from '@vue/test-utils';
-import type { PluginStateObserver } from '../../../frontend/plugin/sdk/index.js';
+import type { PluginStateObserver } from '../../../sdk/browser/index.js';
 import { SettingsPreferencesApi } from '../../../frontend/app/settings/settings-preferences-api.js';
 import { settingsPinsPath } from '../../../frontend/app/settings/settings-http-types.js';
 import { defaultSettings, type SettingsSnapshot } from '../../../frontend/app/settings/settings-types.js';

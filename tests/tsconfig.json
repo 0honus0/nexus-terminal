@@ -3,8 +3,8 @@
   "compilerOptions": {
     "lib": ["ES2023", "ES2024.Promise", "DOM", "DOM.Iterable"],
     "paths": {
-      "nexus-terminal/browser": ["../frontend/plugin/sdk/index.ts"],
-      "nexus-terminal/browser/ui": ["../frontend/plugin/sdk/ui-api.ts"]
+      "nexus-terminal/browser": ["../sdk/browser/index.ts"],
+      "nexus-terminal/browser/ui": ["../sdk/browser/ui-api.ts"]
     }
   },
   "include": ["**/*.ts", "**/*.vue"]

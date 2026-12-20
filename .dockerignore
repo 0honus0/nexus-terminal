@@ -12,18 +12,21 @@
 !scripts/bundle.mjs
 !go.mod
 !go.sum
-!*.go
 !cmd
 !cmd/**
-!internal
-!internal/**
+!backend
+!backend/*.go
+!backend/internal
+!backend/internal/**
 **/*_test.go
 **/node_modules
 **/dist
 
 !sdk
+!sdk/browser
+!sdk/browser/**
 !sdk/native
 !sdk/native/nexus.h
 
-!dist/bundle
-!dist/bundle/**
+!backend/dist/bundle
+!backend/dist/bundle/**

@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	nexus "github.com/0honus0/nexus-terminal"
+	"github.com/0honus0/nexus-terminal/backend"
 )
 
 func main() {
@@ -68,7 +68,7 @@ func run() error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	host := nexus.Host{Directory: env("DATA_DIRECTORY", ".data"), PublicOrigin: os.Getenv("PUBLIC_ORIGIN"), Frontend: nexus.Frontend()}
+	host := backend.Host{Directory: env("DATA_DIRECTORY", ".data"), PublicOrigin: os.Getenv("PUBLIC_ORIGIN"), Frontend: backend.Frontend()}
 	var cfg net.ListenConfig
 	listener, err := cfg.Listen(ctx, "tcp", net.JoinHostPort(address, service))
 	if err != nil {

@@ -10,7 +10,7 @@ import {
 	type PluginContextApi,
 	type PluginModuleApi,
 } from '../../../frontend/plugin/runtime/plugin-browser-api.js';
-import { UiBadge } from '../../../frontend/plugin/sdk/ui-api.js';
+import { UiBadge } from '../../../sdk/browser/ui-api.js';
 import { WindowLauncher } from '../../../frontend/shell/window/window-plugin-api.js';
 
 type VersionBadge = Component<{ version: string }>;
