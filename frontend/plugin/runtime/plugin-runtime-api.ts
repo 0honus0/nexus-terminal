@@ -1,15 +1,9 @@
+import { PluginApp, type PluginAppServices } from './plugin-app.js';
 import { alg } from '@dagrejs/graphlib';
 import pTimeout from 'p-timeout';
 import { computed, shallowReactive, shallowReadonly, shallowRef, triggerRef, type ShallowRef } from 'vue';
-import { PluginBrowserLog, type PluginLogSink } from './plugin-log-api.js';
-import { PluginHttpClient } from './plugin-http-client-api.js';
-import type { LogApi } from '../../platform/log/log-api.js';
-import { PluginStateClient, type StateClientSource } from './plugin-state-client-api.js';
-import { Tasks } from '../../platform/task/task-api.js';
-import { CodedError } from '../../platform/errors/error-api.js';
-import type { PluginWindowLauncherApi } from './plugin-window-api.js';
-import { PluginWsClient } from './plugin-ws-client-api.js';
-import type { PluginAppApi, PluginBackendState, PluginContextApi, PluginModuleApi } from './plugin-context-api.js';
+import { CodedError } from '../../infra/errors/error-api.js';
+import type { PluginBackendState, PluginContextApi, PluginModuleApi } from '../contributions/plugin-context-api.js';
 import {
 	buildPluginDependencyGraph,
 	checkPluginDependencies,
@@ -17,8 +11,8 @@ import {
 	type PluginDependencyOwner,
 	type PluginIdentity,
 } from './plugin-dependencies.js';
-import { PluginScope } from './plugin-api.js';
-import { PluginReadinessSchema, PluginStatus, type PluginRuntimeInfo } from './plugin-state-types.js';
+import { PluginScope } from '../services/plugin-api.js';
+import { PluginReadinessSchema, PluginStatus, type PluginRuntimeInfo } from '../services/plugin-state-types.js';
 import {
 	pluginStatusForVersion,
 	resolvePluginStatus,
@@ -31,7 +25,7 @@ import {
 	PluginContributionRegistry,
 	PluginContributionBatch,
 	type PluginContributionList,
-} from './plugin-contributions.js';
+} from '../contributions/plugin-contributions-api.js';
 import { BrowserPluginScope } from './plugin-scope.js';
 
 /** 宿主提供稳定的入口加载器。更新后端状态时复用加载器，版本变化时交付新的入口。 */
@@ -42,19 +36,36 @@ export interface BrowserPluginTarget extends PluginIdentity {
 	readonly backend?: PluginBackendState | null;
 }
 
-interface PluginRuntimeOptions {
+export interface PluginRuntimeOptions {
 	readonly inventory?: () => {
 		readonly installed?: ReadonlyMap<string, PluginInstallation>;
 		readonly blocks?: ReadonlyMap<string, unknown>;
 	};
-	readonly services: {
-		readonly lifecycle: PluginAppApi['lifecycle'];
-		readonly log: Pick<LogApi, 'report'> & PluginLogSink;
-		readonly state: StateClientSource;
-		readonly windows: {
-			bind(pluginId: string, signal: AbortSignal): PluginWindowLauncherApi;
-		};
-	};
+	readonly services: PluginAppServices;
+}
+
+export type LinkedPluginIdentity = Pick<PluginIdentity, 'id' | 'version'>;
+
+export interface LinkedPluginContext extends Pick<
+	PluginContextApi,
+	'app' | 'signal' | 'provide' | 'use' | 'onDispose'
+> {
+	readonly self: { readonly id: string };
+}
+
+/** Both entry types register and consume services under the actual runtime owner. */
+class ServiceBindings {
+	readonly provide: PluginContextApi['provide'];
+	readonly use: PluginContextApi['use'];
+	readonly onDispose: PluginContextApi['onDispose'];
+
+	constructor(dependencies: PluginDependencies, owner: PluginDependencyOwner) {
+		const { scope } = owner;
+		this.onDispose = (cleanup) => scope.onDispose(cleanup);
+		this.provide = (name: string, value: unknown) => dependencies.provide(owner, scope, name, value);
+		this.use = (selection, setup) =>
+			dependencies.use(owner, selection, setup as Parameters<PluginDependencies['use']>[2]);
+	}
 }
 
 interface Instance {
@@ -120,6 +131,7 @@ function planTargets(byId: ReadonlyMap<string, BrowserPluginTarget>): TargetPlan
 /** 管理当前浏览器的插件实例、依赖服务和组件贡献。 */
 export class PluginRuntime {
 	readonly #services: PluginRuntimeOptions['services'];
+	readonly #linked = new Map<string, PluginDependencyOwner>();
 	readonly #records = shallowReactive(new Map<string, PluginRecord>());
 	readonly #contributions = new PluginContributionRegistry();
 	readonly #dependencies: PluginDependencies;
@@ -157,7 +169,7 @@ export class PluginRuntime {
 				blocked: inventory?.blocks?.has(id),
 				live: live?.get(id),
 				backend: target?.backend,
-				failure: current?.failure,
+				failure: this.#linked.has(id) ? 'PLUGIN_START_FAILED' : current?.failure,
 				activated: owner?.state === 'running' && !owner.scope.signal.aborted ? owner.readiness : undefined,
 				applications: applications.get(id),
 			});
@@ -188,6 +200,11 @@ export class PluginRuntime {
 		this.#assertOpen();
 		const next = new Map<string, BrowserPluginTarget>();
 		for (const target of targets) {
+			if (this.#linked.has(target.id)) {
+				// A browser-only linked application may be unknown to the server.
+				this.#report('PLUGIN_DUPLICATE_ID', target.id);
+				continue;
+			}
 			if (next.has(target.id)) throw new CodedError('PLUGIN_DUPLICATE_ID');
 			checkPluginDependencies(target);
 			const { backend } = target;
@@ -293,6 +310,36 @@ export class PluginRuntime {
 		return activations;
 	}
 
+	// Linked entries live across session syncs. They do not appear in the installed inventory.
+	link(identity: LinkedPluginIdentity): LinkedPluginContext {
+		this.#assertOpen();
+		const { id } = identity;
+		const scope = new BrowserPluginScope(() => this.#report('PLUGIN_CLEANUP_FAILED', id));
+		try {
+			const app = new PluginApp(id, scope.signal, this.#services, true);
+			this.#assertOpen();
+			const owner = this.#dependencies.registerLinked(identity, scope);
+			this.#linked.set(id, owner);
+			return Object.freeze({
+				app,
+				signal: scope.signal,
+				self: Object.freeze({ id }),
+				...new ServiceBindings(this.#dependencies, owner),
+			});
+		} catch (cause) {
+			void scope.close().catch(() => this.#report('PLUGIN_CLEANUP_FAILED', id));
+			throw cause;
+		}
+	}
+
+	activateLinked(id: string): void {
+		this.#assertOpen();
+		const owner = this.#linked.get(id);
+		if (!owner || owner.state !== 'starting') throw new CodedError('PLUGIN_CONTEXT_EXPIRED');
+		this.#dependencies.setReadiness(owner, { state: 'ready' });
+		this.#dependencies.activate(owner);
+	}
+
 	#start(target: BrowserPluginTarget): PluginRecord {
 		const { id } = target;
 		const record = shallowReactive<PluginRecord>({ target });
@@ -306,45 +353,7 @@ export class PluginRuntime {
 		const statuses = this.#statuses;
 
 		try {
-			const { lifecycle, log, state, windows } = this.#services;
-			const http = new PluginHttpClient(id, scope.signal);
-			const pluginLog = new PluginBrowserLog(log, id, scope.signal);
-			scope.signal.throwIfAborted();
-			const app: PluginAppApi = {
-				http,
-				lifecycle: {
-					state: lifecycle.state,
-
-					onResume: (listener, signal) => {
-						const active = signal ? AbortSignal.any([scope.signal, signal]) : scope.signal;
-						if (active.aborted) return () => {};
-						return lifecycle.onResume(async () => {
-							if (active.aborted) return;
-							try {
-								await listener();
-							} catch {
-								if (!active.aborted) this.#report('PLUGIN_LIFECYCLE_RESUME_FAILED', id);
-							}
-						}, active);
-					},
-				},
-				log: pluginLog,
-				state: new PluginStateClient(id, scope.signal, state, log),
-				tasks: new Tasks(scope.signal, (failure) => {
-					const background = failure === 'background';
-					// Framework failures use host messages rather than the plugin's own dictionary.
-					log.report({
-						source: id,
-						pluginId: id,
-						level: 'error',
-						code: background ? 'PLUGIN_BACKGROUND_TASK_FAILED' : 'PLUGIN_TASK_LISTENER_FAILED',
-						userVisible: background,
-					});
-				}),
-				ws: new PluginWsClient(id, scope.signal, log),
-				windows: windows.bind(id, scope.signal),
-			};
-			scope.signal.throwIfAborted();
+			const app = new PluginApp(id, scope.signal, this.#services);
 			this.#assertOpen();
 			const owner = this.#dependencies.register(target, scope, () => {
 				const state = this.#plan.byId.get(id)?.backend ?? null;
@@ -384,12 +393,7 @@ export class PluginRuntime {
 					},
 				},
 
-				onDispose: (cleanup) => scope.onDispose(cleanup),
-
-				provide: (name: string, value: unknown) => dependencies.provide(owner, scope, name, value),
-
-				use: (selection, setup) =>
-					dependencies.use(owner, selection, setup as Parameters<PluginDependencies['use']>[2]),
+				...new ServiceBindings(dependencies, owner),
 
 				contribute: (declarations) => {
 					scope.signal.throwIfAborted();
@@ -398,8 +402,6 @@ export class PluginRuntime {
 				},
 			};
 			// Contributions retain this instance's identity and capability bindings throughout activation.
-			Object.freeze(app.lifecycle);
-			Object.freeze(app);
 			Object.freeze(context.self.readiness);
 			Object.freeze(context.self);
 			Object.freeze(context);
@@ -469,7 +471,10 @@ export class PluginRuntime {
 			if (record?.instance && matches(record)) stopping.push(record.instance);
 		}
 		// 一次清单变更先撤销整批服务，再允许任何取消回调运行。
-		this.#dependencies.refresh(stopping.map(({ owner }) => owner.value));
+		const owners = stopping.map(({ owner }) => owner.value);
+		if (this.#closing) owners.push(...this.#linked.values());
+		this.#dependencies.refresh(owners);
+		if (this.#closing) for (const owner of this.#linked.values()) owner.scope.abort();
 		for (const { scope, views } of stopping) {
 			scope.abort();
 			views.abort();
@@ -515,6 +520,18 @@ export class PluginRuntime {
 			try {
 				const record = this.#records.get(owner.id);
 				if (record) await this.#stop(record);
+				else if (this.#linked.delete(owner.id)) {
+					try {
+						await this.#dependencies.drain(owner);
+					} catch (cause) {
+						failures.push(cause);
+					}
+					try {
+						await owner.scope.close();
+					} finally {
+						this.#dependencies.remove(owner);
+					}
+				}
 			} catch (cause) {
 				failures.push(cause);
 			}

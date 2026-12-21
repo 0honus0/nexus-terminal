@@ -29,7 +29,7 @@ func TestSearchRanksSameVersionByUsableArtifact(t *testing.T) {
 		}
 		for i, v := range []catalog.Release{current, old} {
 			repo := insertCatalog(t, s, []catalog.Plugin{{ID: id, Versions: []catalog.Release{v}}})
-			if _, err := s.DB.Exec("UPDATE repositories SET id=? WHERE id=?", keys[i], repo); err != nil {
+			if _, err := s.app.Host.DB.SQL().Exec("UPDATE repositories SET id=? WHERE id=?", keys[i], repo); err != nil {
 				t.Fatal(err)
 			}
 		}

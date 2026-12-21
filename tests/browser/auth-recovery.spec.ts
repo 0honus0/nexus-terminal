@@ -20,7 +20,7 @@ for (const manual of [true, false]) {
 			await hold.promise;
 			await route.fulfill({ json: { account: null, initialized: true, methods: [] } });
 		});
-		await page.route('**/api/marketplace/frontends/prelogin', (route) => route.fulfill({ json: { items: [] } }));
+		await page.route('**/api/registry/frontends/prelogin', (route) => route.fulfill({ json: { items: [] } }));
 		await page.goto('/login');
 		const retry = page.getByRole('button', { name: 'Try again', exact: true });
 		const warning = page.getByRole('alert').filter({ hasText: 'Could not check the sign-in status.' });

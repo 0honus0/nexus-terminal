@@ -1,13 +1,14 @@
+import { register as registerMarketplace } from '../../../frontend/app/marketplace/module-api.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { markRaw, shallowRef } from 'vue';
 import { createI18n } from 'vue-i18n';
 import { z } from 'zod';
 import { PluginHttpError } from '../../../sdk/browser/index.js';
-import type { AuthLoginActionApi, AuthLoginEntry } from '../../../frontend/platform/auth/auth-plugin-api.js';
+import type { AuthLoginActionApi, AuthLoginEntry } from '../../../frontend/system/auth/auth-plugin-api.js';
 import AuthPage from '../../../frontend/bootstrap/AuthPage.vue';
-import { AuthApi, authMessages } from '../../../frontend/platform/auth/auth-api.js';
-import type { AuthState } from '../../../frontend/platform/auth/auth-http-types.js';
+import { AuthApi, authMessages } from '../../../frontend/system/auth/auth-api.js';
+import type { AuthState } from '../../../frontend/system/auth/auth-http-types.js';
 
 const account = { id: 'owner', username: 'fixture' } as const;
 const signedIn: AuthState = { initialized: true, account, methods: [] };
@@ -718,19 +719,19 @@ describe('插件登录入口和回跳', () => {
 	});
 
 	it('已登录回跳保留参数至首次插件同步完成，同一会话复用清单，注销取消读取', async () => {
-		const { App } = await import('../../../frontend/bootstrap/app.js');
-		const { StateClient } = await import('../../../frontend/platform/state/state-api.js');
+		const { Application } = await import('../../../frontend/bootstrap/application.js');
+		const { StateClient } = await import('../../../frontend/system/state/state-api.js');
 		vi.spyOn(StateClient.prototype, 'open').mockImplementation(() => {});
-		const { MarketplaceFrontendSource } =
-			await import('../../../frontend/app/marketplace/marketplace-frontend-api.js');
+		const { PluginFrontendSource } = await import('../../../frontend/plugin/registry/plugin-source-api.js');
 		let activated!: () => void;
-		vi.spyOn(MarketplaceFrontendSource.prototype, 'connect').mockImplementation((_, synced) => {
+		vi.spyOn(PluginFrontendSource.prototype, 'connect').mockImplementation((_, synced) => {
 			activated = synced;
 		});
 		const prior = location.href;
 		history.replaceState(history.state, '', '/login/example/callback?opaque');
-		const app = new App();
+		const app = new Application();
 		const reads: AbortSignal[] = [];
+		registerMarketplace(app);
 		const pending = Promise.withResolvers<Response>();
 		let session = signedIn;
 		vi.stubGlobal(
@@ -748,31 +749,31 @@ describe('插件登录入口和回跳', () => {
 				return Response.json({ items: [] });
 			}),
 		);
-		const resume = vi.spyOn(app.auth, 'resumePluginLogin');
+		const resume = vi.spyOn(app.context.auth, 'resumePluginLogin');
 		try {
 			await app.start();
-			expect(app.resumingLogin).toBe(true);
+			expect(app.context.session.resumingLogin).toBe(true);
 			expect(location.pathname + location.search).toBe('/login/example/callback?opaque');
 			activated();
-			expect(app.resumingLogin).toBe(false);
+			expect(app.context.session.resumingLogin).toBe(false);
 			expect(location.pathname + location.search).toBe('/');
 			expect(resume).not.toHaveBeenCalled();
-			const inventory = app.inventory;
+			const inventory = app.context.plugins.inventory;
 			expect(inventory?.loading.value).toBe(true);
-			await app.auth.refresh();
-			expect(app.inventory).toBe(inventory);
+			await app.context.auth.refresh();
+			expect(app.context.plugins.inventory).toBe(inventory);
 			expect(reads).toHaveLength(1);
-			app.log.report({ source: 'test', level: 'warn', code: 'OLD_SESSION', userVisible: true });
-			await app.auth.logout();
-			expect(app.log.history.entries.value.some((entry) => entry.code === 'OLD_SESSION')).toBe(false);
-			expect(app.log.notices.value.some((entry) => entry.code === 'OLD_SESSION')).toBe(false);
+			app.context.log.report({ source: 'test', level: 'warn', code: 'OLD_SESSION', userVisible: true });
+			await app.context.auth.logout();
+			expect(app.context.log.history.entries.value.some((entry) => entry.code === 'OLD_SESSION')).toBe(false);
+			expect(app.context.log.notices.value.some((entry) => entry.code === 'OLD_SESSION')).toBe(false);
 			expect(reads[0].aborted).toBe(true);
-			expect(app.inventory).toBeUndefined();
-			pending.resolve(Response.json({ items: [] }));
+			expect(app.context.plugins.inventory).toBeUndefined();
+			pending.resolve(Response.json({ revision: 'previous', items: [] }));
 			await flushPromises();
 			expect(inventory?.installed.value).toBeUndefined();
 		} finally {
-			pending.resolve(Response.json({ items: [] }));
+			pending.resolve(Response.json({ revision: 'previous', items: [] }));
 			await app.close();
 			history.replaceState(history.state, '', prior);
 		}

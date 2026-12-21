@@ -5,12 +5,12 @@ import {
 	LayoutProfileSchema,
 	resolveLayoutProfile,
 	useVisibleViewport,
-} from '../../../frontend/platform/viewport/viewport-api.js';
-import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
+} from '../../../frontend/infra/viewport/viewport-api.js';
+import { PluginScope } from '../../../frontend/plugin/services/plugin-api.js';
 import type { PluginContextApi } from '../../../frontend/plugin/runtime/plugin-browser-api.js';
 import { createI18n } from 'vue-i18n';
 import { useDismissLayer } from '../../../frontend/ui/interaction/ui-dismiss-layer-api.js';
-import { appMessages } from '../../../frontend/bootstrap/app-messages.js';
+import { appMessages } from '../../fixtures/app-messages.js';
 import { WindowApi, WindowLayer, type WindowApplication } from '../../../frontend/desktop/window/window-api.js';
 import { WindowChrome } from '../../../frontend/desktop/window/window-chrome.js';
 

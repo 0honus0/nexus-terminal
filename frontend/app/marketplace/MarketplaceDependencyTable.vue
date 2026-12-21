@@ -2,9 +2,9 @@
 	import { useTemplateRef } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { UiBadge, UiButton, UiScrollArea } from '../../ui/components/ui-components-api.js';
-	import type { MarketplaceDependencyBlock } from './marketplace-types.js';
+	import type { PluginDependencyBlock } from '../../plugin/registry/registry-types.js';
 
-	defineProps<{ rows: readonly MarketplaceDependencyBlock[] }>();
+	defineProps<{ rows: readonly PluginDependencyBlock[] }>();
 	defineEmits<{ recover: [pluginId: string] }>();
 	const { t } = useI18n({ useScope: 'global' });
 	const area = useTemplateRef<InstanceType<typeof UiScrollArea>>('area');

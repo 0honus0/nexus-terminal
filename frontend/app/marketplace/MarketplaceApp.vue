@@ -30,7 +30,7 @@
 	import gt from 'semver/functions/gt.js';
 	import satisfies from 'semver/functions/satisfies.js';
 	import { useI18n } from 'vue-i18n';
-	import type { LogApi } from '../../platform/log/log-api.js';
+	import type { PluginBrowserLogApi } from '../../plugin/services/plugin-log-api.js';
 	import type { z } from 'zod';
 	import type {
 		MarketplaceRetainedDataListSchema,
@@ -39,18 +39,15 @@
 		MarketplaceRuntimeImpactSchema,
 	} from './marketplace-http-types.js';
 	import type { MarketplaceDesktopApi } from './marketplace-desktop-service.js';
-	import { CodedError } from '../../platform/errors/error-api.js';
-	import type {
-		MarketplaceDependencyBlock,
-		MarketplaceInstallAttempt,
-		MarketplaceOperation,
-		MarketplacePlugin,
-	} from './marketplace-types.js';
+	import { CodedError } from '../../infra/errors/error-api.js';
+	import type { PluginDependencyBlock, InstalledPlugin } from '../../plugin/registry/registry-types.js';
+	import type { MarketplaceInstallAttempt, MarketplaceOperation } from './marketplace-types.js';
 	import type { PluginManifest } from '../../plugin/runtime/plugin-manifest-types.js';
-	import { PluginStatus } from '../../plugin/runtime/plugin-state-types.js';
+	import { PluginStatus } from '../../plugin/services/plugin-state-types.js';
 	import type { PluginStatuses } from '../../plugin/runtime/plugin-status-api.js';
 	import { resolvePluginIcon, resolvePluginIconAppearance } from '../../plugin/runtime/plugin-browser-api.js';
-	import type { MarketplaceInstallPlan, MarketplaceRepositorySource } from './marketplace-install-types.js';
+	import type { MarketplaceInstallPlan } from './marketplace-install-types.js';
+	import type { RepositorySource } from '../../plugin/registry/registry-types.js';
 	import {
 		UiButton,
 		UiEmptyState,
@@ -77,11 +74,10 @@
 	import {
 		isMarketplaceUpdate,
 		marketplaceInstalledDescription,
-		marketplaceInstalledName,
-		marketplaceLabel,
 		marketplacePackageName,
 		marketplacePluginAccent,
 	} from './marketplace-presentation.js';
+	import { installedPluginName, pluginLabel } from '../../plugin/registry/plugin-label-api.js';
 
 	type MarketplaceTab = 'discover' | 'installed' | 'repositories';
 
@@ -97,9 +93,9 @@
 		builtins,
 		openConfigurationApplication,
 	} = defineProps<{
-		installed?: readonly MarketplacePlugin[];
+		installed?: readonly InstalledPlugin[];
 		loading: boolean;
-		dependencyBlocks: ReadonlyMap<string, readonly MarketplaceDependencyBlock[]>;
+		dependencyBlocks: ReadonlyMap<string, readonly PluginDependencyBlock[]>;
 		api: MarketplaceDesktopApi;
 		minimized: boolean;
 		applications: readonly {
@@ -120,7 +116,7 @@
 			visible: boolean;
 			version: string;
 		}[];
-		log: Pick<LogApi, 'report'>;
+		log: Pick<PluginBrowserLogApi, 'report'>;
 		openConfigurationApplication(key: string): AbortSignal | undefined;
 	}>();
 	const emit = defineEmits<{
@@ -230,7 +226,7 @@
 	);
 	const managedUpdate = computed(() => (managedId.value ? updates.value.get(managedId.value) : undefined));
 	const managedName = computed(() =>
-		managed.value ? marketplaceInstalledName(managed.value, locale.value, managedEntries.value[0]?.label) : '',
+		managed.value ? installedPluginName(managed.value, locale.value, managedEntries.value[0]?.label) : '',
 	);
 	const managedDescription = computed(() =>
 		managed.value ? marketplaceInstalledDescription(managed.value, locale.value) : undefined,
@@ -378,7 +374,7 @@
 		};
 	});
 	const updates = computed(() => {
-		const targets = new Map<string, MarketplaceRepositorySource>();
+		const targets = new Map<string, RepositorySource>();
 		for (const item of installed ?? []) {
 			const next = catalogById.value
 				.get(item.pluginId)
@@ -440,7 +436,7 @@
 		const filter = query.value.trim().toLowerCase();
 		return installed?.flatMap((item) => {
 			const entries = applicationsByPlugin.value.get(item.pluginId) ?? [];
-			const name = marketplaceInstalledName(item, locale.value, entries[0]?.label);
+			const name = installedPluginName(item, locale.value, entries[0]?.label);
 			const kind = t('marketplace.kind.' + (item.kind ?? 'unknown'));
 			if (!`${name} ${item.pluginId} ${kind}`.toLowerCase().includes(filter)) return [];
 			const info = pluginStatuses.get(item.pluginId);
@@ -469,8 +465,7 @@
 
 	function dependencyName(pluginId: string): string | undefined {
 		const item = installedById.value.get(pluginId);
-		if (item)
-			return marketplaceInstalledName(item, locale.value, applicationsByPlugin.value.get(pluginId)?.[0]?.label);
+		if (item) return installedPluginName(item, locale.value, applicationsByPlugin.value.get(pluginId)?.[0]?.label);
 		const pack = catalogById.value.get(pluginId)?.versions[0]?.package;
 		return pack && marketplacePackageName(pack, locale.value);
 	}
@@ -539,7 +534,7 @@
 		if (data.status === 'fulfilled') retained.value = data.value;
 		if (pending.status === 'fulfilled') attempts.value = pending.value;
 		if (data.status === 'rejected' || pending.status === 'rejected' || cleanup.status === 'rejected')
-			log.report({ source: 'marketplace', code: 'MARKETPLACE_MANAGEMENT_READ_FAILED', level: 'warn' });
+			log.report({ code: 'MARKETPLACE_MANAGEMENT_READ_FAILED', level: 'warn' });
 	}
 
 	async function dismissAttempt(pluginId: string): Promise<void> {
@@ -566,8 +561,7 @@
 		try {
 			await api.refreshCatalog(refreshOfficial, signal);
 		} catch {
-			if (!signal.aborted)
-				log.report({ source: 'marketplace', code: 'MARKETPLACE_CATALOG_READ_FAILED', level: 'warn' });
+			if (!signal.aborted) log.report({ code: 'MARKETPLACE_CATALOG_READ_FAILED', level: 'warn' });
 		} finally {
 			if (catalogRead === request) {
 				catalogRead = undefined;
@@ -584,7 +578,6 @@
 			if (scope.signal.aborted) return false;
 			if (action === 'add') repositoryUrl.value = '';
 			log.report({
-				source: 'marketplace',
 				code: 'MARKETPLACE_REPOSITORY_SAVED',
 				level: 'info',
 				userVisible: true,
@@ -683,7 +676,7 @@
 		if (catalogById.value.has(pluginId)) inspect(pluginId);
 	}
 
-	function recoverInstalled(pluginId: string, selected: MarketplaceDependencyBlock | undefined): void {
+	function recoverInstalled(pluginId: string, selected: PluginDependencyBlock | undefined): void {
 		const blocks = dependencyBlocks.get(pluginId) ?? [];
 		const block = blocks[0];
 		if (!block) return;
@@ -805,7 +798,6 @@
 			if (signal.aborted) return;
 			plan.value = undefined;
 			log.report({
-				source: 'marketplace',
 				code: 'MARKETPLACE_INSTALL_PLAN_FAILED',
 				level: 'error',
 				userVisible: true,
@@ -907,7 +899,6 @@
 	function reportFailure(cause: unknown): void {
 		if (!scope.signal.aborted)
 			log.report({
-				source: 'marketplace',
 				code: cause instanceof CodedError ? cause.code : 'MARKETPLACE_REQUEST_FAILED',
 				level: 'error',
 				userVisible: true,
@@ -969,7 +960,7 @@
 		}
 	}
 
-	function prepareDisable(item: MarketplacePlugin): void {
+	function prepareDisable(item: InstalledPlugin): void {
 		if (!item.enabled || activeIds.value.has(item.pluginId) || runtimeChangeOpen.value) return;
 		runtimeChangeTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
 		runtimeChange.value = { action: 'set-enabled', pluginId: item.pluginId, enabled: false };
@@ -1039,7 +1030,7 @@
 		else runtimeImpact.value = undefined;
 	}
 
-	async function prepareUninstall(item: MarketplacePlugin): Promise<void> {
+	async function prepareUninstall(item: InstalledPlugin): Promise<void> {
 		if (uninstallLoading.value || activeIds.value.has(item.pluginId)) return;
 		confirmingUninstall.value = true;
 		const request = new AbortController();
@@ -1901,7 +1892,7 @@
 			v-model:open="runtimeChangeOpen"
 			class="marketplace-management-dialog"
 			:title="t('marketplace.disableConfirmTitle')"
-			:name="managedName || marketplaceLabel(runtimeChange.pluginId)"
+			:name="managedName || pluginLabel(runtimeChange.pluginId)"
 			:plugin-id="runtimeChange.pluginId"
 			:version="managed?.version"
 			:icon="managedIcon"
@@ -1937,7 +1928,7 @@
 			v-model:open="clearOpen"
 			compact
 			:title="t('marketplace.clearData')"
-			:name="clearPackage ? marketplacePackageName(clearPackage, locale) : marketplaceLabel(clearTarget.pluginId)"
+			:name="clearPackage ? marketplacePackageName(clearPackage, locale) : pluginLabel(clearTarget.pluginId)"
 			:plugin-id="clearTarget.pluginId"
 			:version="clearTarget.version"
 			:icon="resolvePluginIcon(clearPackage?.nexus.icon)"

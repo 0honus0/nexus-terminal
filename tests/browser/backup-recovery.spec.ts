@@ -1,5 +1,5 @@
+import { backupBase } from '../fixtures/builtin-api.js';
 import { randomUUID } from 'node:crypto';
-import { backupBase } from '../../frontend/app/backup/backup-http-types.js';
 import { expect, test } from './plugin-host-fixture.js';
 
 for (const width of [320, 1440]) {

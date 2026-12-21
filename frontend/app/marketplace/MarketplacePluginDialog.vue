@@ -6,25 +6,25 @@
 	import { resolvePluginIconAppearance } from '../../plugin/runtime/plugin-browser-api.js';
 	import { UiButton, UiDialog, UiSelect } from '../../ui/components/ui-components-api.js';
 	import type { MarketplaceCatalogPlugin, MarketplaceRepository } from './marketplace-catalog-types.js';
-	import type { MarketplaceRepositorySource } from './marketplace-install-types.js';
-	import type { MarketplacePlugin } from './marketplace-types.js';
+	import type { RepositorySource } from '../../plugin/registry/registry-types.js';
+	import type { InstalledPlugin } from '../../plugin/registry/registry-types.js';
 	import MarketplaceInstallDialog from './MarketplaceInstallDialog.vue';
 	import type { MarketplaceInstallDialogState } from './marketplace-install-dialog-types.js';
 	import {
 		defaultMarketplaceRelease,
 		isMarketplaceUpdate,
-		marketplaceLabel,
 		marketplacePackageName,
 		marketplacePluginAccent,
 	} from './marketplace-presentation.js';
+	import { pluginLabel } from '../../plugin/registry/plugin-label-api.js';
 
 	const props = defineProps<{
 		plugin: MarketplaceCatalogPlugin | undefined;
 		catalog?: readonly MarketplaceCatalogPlugin[];
 		repositories: readonly MarketplaceRepository[];
-		installed?: MarketplacePlugin;
+		installed?: InstalledPlugin;
 		installedIds?: ReadonlySet<string>;
-		update?: MarketplaceRepositorySource;
+		update?: RepositorySource;
 		installing: boolean;
 		installation?: MarketplaceInstallDialogState;
 		backLabel?: string;
@@ -33,7 +33,7 @@
 	const emit = defineEmits<{
 		closeAutoFocus: [event: Event];
 		manage: [id: string];
-		install: [source: MarketplaceRepositorySource];
+		install: [source: RepositorySource];
 		confirmInstall: [];
 		selectOptional: [pluginId: string, checked: boolean];
 		retry: [];
@@ -106,7 +106,7 @@
 			return {
 				id,
 				range,
-				name: props.dependencyName(id) ?? marketplaceLabel(id),
+				name: props.dependencyName(id) ?? pluginLabel(id),
 				icon: appearance?.component ?? (depPack?.nexus.kind === 'application' ? AppWindow : Puzzle),
 				accent: marketplacePluginAccent(depPack?.nexus.icon, depPack?.nexus.kind, appearance?.color),
 				installed: !!props.installedIds?.has(id),

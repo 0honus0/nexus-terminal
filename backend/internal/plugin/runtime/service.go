@@ -1,4 +1,4 @@
-// Package runtime connects the marketplace to trusted plugin implementations.
+// Package runtime runs active plugin instances.
 // A plugin can serve requests only after registration and the install commit.
 package runtime
 
@@ -6,29 +6,27 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"sync"
 	"time"
 
-	"github.com/0honus0/nexus-terminal/backend/internal/platform/storage"
+	"github.com/0honus0/nexus-terminal/backend/internal/infra/httpserver"
 	"github.com/0honus0/nexus-terminal/backend/internal/plugin/catalog"
 	"github.com/0honus0/nexus-terminal/backend/internal/plugin/native"
+	"github.com/0honus0/nexus-terminal/backend/internal/plugin/store"
+	"github.com/0honus0/nexus-terminal/backend/internal/system/module"
 )
 
 var errInvalid = errors.New("invalid plugin backend operation")
 
 type Service struct {
-	Storage   *storage.Service
-	Directory string
-	Publish   func(pluginID, name string, value any)
-
-	SessionDone    func(*http.Request) <-chan struct{}
-	SessionID      func(*http.Request) string
-	Username       func(context.Context) (string, error)
-	PublicOrigin   string
-	Revoke         func(string, string)
-	RefreshAuth    func(context.Context)
-	CleanupChanged func()
+	Storage      *store.Service
+	Directory    string
+	Auth         module.Sessions
+	State        module.State
+	PublicOrigin string
+	routes       *httpserver.Group
+	linked       []*publisher
+	observers    map[*subscription]struct{}
 
 	sockets sync.WaitGroup
 	loader  native.Loader
@@ -42,7 +40,7 @@ type Instance struct {
 	lib         *native.Library
 	methods     map[string]bool
 	dependsOn   map[string]string
-	topics      map[string]bool
+	publisher   *publisher
 	done        chan struct{}
 	pauseSignal chan struct{}
 	once        sync.Once
@@ -61,12 +59,6 @@ type Instance struct {
 }
 
 func (s *Service) Init(ctx context.Context) error {
-	if err := s.Storage.Init(ctx); err != nil {
-		return err
-	}
-	if err := initReferences(ctx, s.Storage.DB); err != nil {
-		return err
-	}
 	s.active = make(map[string]*Instance)
 	s.loader.Directory = s.Directory
 	if err := s.loader.Init(ctx); err != nil {
@@ -90,16 +82,14 @@ func (s *Service) Close() {
 		inst.Close()
 	}
 	s.sockets.Wait()
+	for _, publisher := range s.linked {
+		publisher.close()
+	}
+	s.linked = nil
 	s.loader.Close()
 }
 
 func (s *Service) Pending() bool { return s.loader.Pending() }
-
-func (s *Service) publishCleanup() {
-	if s.CleanupChanged != nil {
-		s.CleanupChanged()
-	}
-}
 
 func (s *Service) Prepare(ctx context.Context, source native.Source, m catalog.Manifest) (*Instance, error) {
 	if !m.Native() || !m.Supported() || m.Validate() != nil {
@@ -107,7 +97,7 @@ func (s *Service) Prepare(ctx context.Context, source native.Source, m catalog.M
 	}
 	inst := &Instance{service: s, id: m.Name, slot: make(chan struct{}, 1),
 		methods: make(map[string]bool), dependsOn: m.Nexus.DependsOn,
-		done: make(chan struct{}), pauseSignal: make(chan struct{}), topics: make(map[string]bool)}
+		done: make(chan struct{}), pauseSignal: make(chan struct{}), publisher: newPublisher(s.State, m.Name)}
 	pending := s.loader.Pending()
 	lib, err := s.loader.Open(ctx, source, inst.callback)
 	if err != nil {
@@ -176,10 +166,8 @@ func (inst *Instance) Close() {
 			reusable = inst.reportLifecycle("PLUGIN_STOP_FAILED", data, err) && ctx.Err() == nil
 			cancel()
 		}
-		if inst.service.Revoke != nil {
-			for name := range inst.topics {
-				inst.service.Revoke(inst.id, name)
-			}
+		if inst.publisher != nil {
+			inst.publisher.close()
 		}
 		if reusable {
 			inst.lib.Close()
@@ -190,7 +178,7 @@ func (inst *Instance) Close() {
 	})
 }
 
-// The marketplace serializes changes. Hold the new instance's slot while
+// The registry serializes changes. Hold the new instance's slot while
 // draining its predecessor, so both versions never write the same state.
 func (s *Service) Activate(id string, inst *Instance) {
 	if inst != nil {

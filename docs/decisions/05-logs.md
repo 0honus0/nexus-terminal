@@ -14,4 +14,4 @@
 
 检查注销后旧记录、通知和迟到重试。历史清理不控制开发者工具的控制台记录。同页运行的插件属于可信代码，SDK 可见性不构成进程或脚本隔离。不得把上报能力扩展为未授权的历史查询。
 
-[日志实现](../../frontend/platform/log/log-api.ts) · [日志测试](../../tests/integration/frontend/log.test.ts)
+[日志实现](../../frontend/system/log/log-api.ts) · [日志测试](../../tests/integration/frontend/log.test.ts)

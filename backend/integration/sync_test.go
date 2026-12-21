@@ -10,7 +10,10 @@ import (
 	"github.com/coder/websocket"
 )
 
-const settingsPath = "/api/plugins/%40nexus-terminal%2Fsettings/preferences"
+const (
+	settingsRoot = "/api/plugins/%40nexus-terminal%2Fsettings"
+	settingsPath = settingsRoot + "/preferences"
+)
 
 type preferences struct {
 	Revision    int
@@ -53,6 +56,23 @@ func TestConcurrentDevices(t *testing.T) {
 		return p
 	}
 	expected := readAll(0).Preferences
+
+	// Layout writes use an independent revision and do not publish preferences.
+	profile := map[string]any{
+		"pages":   []any{map[string]any{"id": "home", "tiles": []any{}}},
+		"hidden":  []string{},
+		"current": "home",
+	}
+	input := map[string]any{
+		"revision": 0,
+		"layout":   map[string]any{"compact": profile, "medium": profile, "wide": profile},
+	}
+	a.call(t, "PUT", settingsRoot+"/layout", encode(t, input), 200, nil)
+	var layout struct{ Revision int }
+	b.call(t, "GET", settingsRoot+"/layout", "", 200, &layout)
+	if layout.Revision != 1 {
+		t.Fatalf("layout revision %d, want 1", layout.Revision)
+	}
 
 	// Start all writes at the same barrier. The commit order is deliberately
 	// unknown, but every observer must receive the same merge in that order.
@@ -110,9 +130,9 @@ func TestConcurrentDevices(t *testing.T) {
 		}
 	}
 	a.call(t, "GET", settingsPath, "", 401, nil)
-	a.call(t, "GET", settingsPath+"/layout", "", 401, nil)
-	a.call(t, "PUT", settingsPath+"/layout", "{}", 401, nil)
-	a.call(t, "PATCH", settingsPath+"/pins", "{}", 401, nil)
+	a.call(t, "GET", settingsRoot+"/layout", "", 401, nil)
+	a.call(t, "PUT", settingsRoot+"/layout", "{}", 401, nil)
+	a.call(t, "PATCH", settingsRoot+"/pins", "{}", 401, nil)
 	b.call(t, "PATCH", settingsPath, `{"theme":"light"}`, 200, nil)
 	expected["theme"] = "light"
 	for _, ws := range right {

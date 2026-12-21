@@ -19,10 +19,20 @@ import (
 // Group only modules with the same owner. Apply the same import rules to
 // every file in a module, including OS-specific and cgo implementations.
 func hostModule(dir string) string {
+	if dir == "backend/internal/system/auth/login" {
+		return "system/auth/login"
+	}
 	if dir == "backend" {
 		return dir
 	}
-	group, rest, _ := strings.Cut(strings.TrimPrefix(dir, "backend/internal/"), "/")
+	if dir == "backend/internal/hostapi" {
+		return "hostapi"
+	}
+	relative := strings.TrimPrefix(dir, "backend/internal/")
+	if strings.HasSuffix(relative, "/api") {
+		return relative
+	}
+	group, rest, _ := strings.Cut(relative, "/")
 	name, _, _ := strings.Cut(rest, "/")
 	return group + "/" + name
 }
@@ -34,17 +44,67 @@ func allowsHostImport(from, to string) bool {
 	if strings.HasPrefix(from, "cmd/") {
 		return to == "backend"
 	}
-	if from == "backend" {
-		return strings.HasPrefix(to, "app/") || strings.HasPrefix(to, "plugin/") || strings.HasPrefix(to, "platform/")
+	if strings.HasSuffix(from, "/api") {
+		return from == "plugin/registry/api" && to == "plugin/catalog"
 	}
-	if strings.HasPrefix(to, "platform/") {
+	if strings.HasSuffix(to, "/api") {
+		if from == strings.TrimSuffix(to, "/api") || from == "hostapi" || strings.HasPrefix(from, "app/") {
+			return true
+		}
+		switch from {
+		case "plugin/registry":
+			return to == "plugin/runtime/api" || to == "plugin/store/api"
+		case "plugin/loader", "plugin/entries":
+			return to == "plugin/registry/api"
+		case "plugin/runtime":
+			return to == "plugin/store/api"
+		}
+		return false
+	}
+	if strings.HasPrefix(from, "infra/") || from == "system/auth/login" {
+		return false
+	}
+	if from == "hostapi" {
+		return false
+	}
+	if strings.HasPrefix(from, "app/") {
+		return to == "hostapi" || to == "plugin/builtin" || to == "plugin/catalog"
+	}
+	if to == "hostapi" {
+		switch from {
+		case "plugin/builtin", "plugin/runtime", "plugin/loader":
+			return true
+		}
+		return false
+	}
+	if strings.HasPrefix(to, "infra/") {
+		return true
+	}
+	if from == "backend" {
+		return to == "plugin/loader" || strings.HasPrefix(to, "system/")
+	}
+	if to == "system/auth/login" {
+		return from == "system/module" || from == "system/auth" || strings.HasPrefix(from, "plugin/")
+	}
+	if strings.HasPrefix(from, "system/") {
+		return to == "system/module"
+	}
+	if strings.HasPrefix(to, "system/") {
 		return true
 	}
 	switch from {
-	case "app/backup":
-		return to == "app/settings" || to == "app/marketplace" || to == "plugin/runtime" || to == "plugin/catalog"
-	case "app/marketplace":
+	case "plugin/loader":
+		return strings.HasPrefix(to, "app/") || strings.HasPrefix(to, "plugin/")
+	case "plugin/builtin":
+		return false
+	case "plugin/registry":
 		return to == "plugin/assets" || to == "plugin/runtime" || to == "plugin/catalog"
+	case "plugin/runtime":
+		return to == "plugin/catalog" || to == "plugin/native" || to == "plugin/store"
+	case "plugin/store":
+		return to == "plugin/catalog"
+	case "plugin/entries":
+		return to == "plugin/assets"
 	case "plugin/native":
 		return false
 	case "plugin/catalog":
@@ -87,8 +147,8 @@ func TestHostArchitecture(t *testing.T) {
 		}
 		if strings.HasPrefix(name, "backend/internal/") {
 			group, owner, _ := strings.Cut(from, "/")
-			if owner == "" || (group != "app" && group != "plugin" && group != "platform") {
-				t.Errorf("%s: expected backend/internal/{app,plugin,platform}/<module>", name)
+			if from != "hostapi" && (owner == "" || (group != "app" && group != "plugin" && group != "system" && group != "infra")) {
+				t.Errorf("%s: expected backend/internal/hostapi or backend/internal/{infra,app,plugin,system}/<module>", name)
 			}
 		}
 		for node := range ast.Preorder(file) {
@@ -100,6 +160,9 @@ func TestHostArchitecture(t *testing.T) {
 					continue
 				}
 				to := hostModule(path.Clean(strings.TrimPrefix(relative, "/")))
+				if strings.HasPrefix(to, "app/") && from != to && (name != "backend/internal/plugin/loader/linked_gen.go" || n.Name == nil || n.Name.Name != "_") {
+					t.Errorf("%s: applications must self-register", name)
+				}
 				if !allowsHostImport(from, to) {
 					t.Errorf("%s: %s must not import %s", files.Position(n.Pos()), from, target)
 				}
@@ -112,13 +175,8 @@ func TestHostArchitecture(t *testing.T) {
 					t.Errorf("%s: map marketplace errors in the application", files.Position(n.Pos()))
 				}
 				for _, match := range pluginID.FindAllStringSubmatch(value, -1) {
-					switch match[1] {
-					case "marketplace", "settings", "backup":
-						if from != "backend" && from != "app/"+match[1] {
-							t.Errorf("%s: built-in identity %s belongs to its owner or host assembly", files.Position(n.Pos()), match[0])
-						}
-					default:
-						t.Errorf("%s: external plugin ID %s does not belong in the host", files.Position(n.Pos()), match[0])
+					if from != "app/"+match[1] {
+						t.Errorf("%s: plugin identity %s does not belong here", files.Position(n.Pos()), match[0])
 					}
 				}
 			}

@@ -1,9 +1,9 @@
-import { marketplaceFrontendBase } from '../../frontend/app/marketplace/marketplace-http-types.js';
+import { pluginFrontendBase } from '../../frontend/plugin/registry/registry-http-types.js';
 import { expect, test } from './plugin-host-fixture.js';
 
 test('窗口、市场、插件 SDK 和加载按钮共享动态效果开关与预览速度', async ({ page, host: _host }) => {
 	await page.emulateMedia({ reducedMotion: 'no-preference' });
-	await page.route('**' + marketplaceFrontendBase + '/*/*/index.js', (route) =>
+	await page.route('**' + pluginFrontendBase + '/*/*/index.js', (route) =>
 		route.fulfill({
 			contentType: 'text/javascript',
 			body: `

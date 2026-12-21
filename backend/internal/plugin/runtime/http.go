@@ -14,12 +14,15 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/0honus0/nexus-terminal/backend/internal/platform/web"
+	"github.com/0honus0/nexus-terminal/backend/internal/infra/httpserver"
+	"github.com/0honus0/nexus-terminal/backend/internal/plugin/runtime/api"
 	"github.com/google/uuid"
 )
 
-func (s *Service) Register(mux *http.ServeMux) {
-	mux.HandleFunc("/api/plugins/{pluginID}/{path...}", s.serve)
+func (s *Service) registerHTTP(routes *httpserver.Group) {
+	const path = "/{pluginID}/{path...}"
+	routes.Any(path, s.serve)
+	routes.Sockets().Register(path, s.serveSocket)
 }
 
 type request struct {
@@ -34,10 +37,10 @@ type request struct {
 }
 
 func (s *Service) metadata(r *http.Request) (origin, session string) {
-	if s.SessionID != nil {
-		session = s.SessionID(r)
+	if s.Auth != nil {
+		session = s.Auth.SessionID(r)
 	}
-	return web.RequestOrigin(r, s.PublicOrigin), session
+	return httpserver.RequestOrigin(r, s.PublicOrigin), session
 }
 
 func parseQuery(raw string) (map[string]string, error) {
@@ -56,25 +59,21 @@ func parseQuery(raw string) (map[string]string, error) {
 }
 
 func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
-	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
-		s.serveSocket(w, r)
-		return
-	}
 	id := r.PathValue("pluginID")
 	query, err := parseQuery(r.URL.RawQuery)
 	req := request{Method: r.Method, Path: "/" + r.PathValue("path"), Query: query, Headers: map[string]string{}}
 	if err != nil || !utf8.ValidString(req.Path) || strings.ContainsRune(req.Path, 0) {
-		web.Fail(w, 400, "HTTP_INVALID_REQUEST")
+		httpserver.Fail(w, 400, "HTTP_INVALID_REQUEST")
 		return
 	}
 	if strings.HasPrefix(req.Path, "/auth/") {
-		web.Fail(w, 404, "HTTP_NOT_FOUND")
+		httpserver.Fail(w, 404, "HTTP_NOT_FOUND")
 		return
 	}
 	switch r.Method {
 	case "HEAD", "GET", "POST", "PUT", "PATCH", "DELETE":
 	default:
-		web.Fail(w, 405, "HTTP_METHOD_NOT_ALLOWED")
+		httpserver.Fail(w, 405, "HTTP_METHOD_NOT_ALLOWED")
 		return
 	}
 	req.Origin, req.Session = s.metadata(r)
@@ -109,21 +108,25 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	encoder := json.NewEncoder(&input)
 	encoder.SetEscapeHTML(false)
 	if err := encoder.Encode(req); err != nil {
-		web.Fail(w, 400, "HTTP_INVALID_REQUEST")
+		httpserver.Fail(w, 400, "HTTP_INVALID_REQUEST")
 		return
 	}
 	data, err := s.handleHTTP(ctx, inst, input.Bytes())
 	if errors.Is(err, errUnavailable) {
-		web.Fail(w, 404, "HTTP_NOT_FOUND")
+		httpserver.Fail(w, 404, "HTTP_NOT_FOUND")
 		return
 	}
 	if err != nil {
-		web.Fail(w, 500, "PLUGIN_CALL_FAILED")
+		httpserver.Fail(w, 500, "PLUGIN_CALL_FAILED")
 		return
 	}
-	if inst.methods["login.status"] && s.RefreshAuth != nil && r.Method != "GET" && r.Method != "HEAD" {
+	if inst.methods["login.status"] && r.Method != "GET" && r.Method != "HEAD" {
 		// Probes run outside the authenticated call and its transfer handles.
-		s.RefreshAuth(context.WithoutCancel(r.Context()))
+		s.notify(func(o runtimeapi.Observer) {
+			if o.ReadinessChanged != nil {
+				o.ReadinessChanged(context.WithoutCancel(r.Context()))
+			}
+		})
 	}
 	respond(ctx, w, inst, r.Method, data)
 }
@@ -144,7 +147,7 @@ func (req *request) readBody(ctx context.Context, w http.ResponseWriter, r *http
 		if stream && length < 0 {
 			prefix, err := io.ReadAll(io.LimitReader(reader, inline+1))
 			if err != nil {
-				web.Fail(w, 400, "HTTP_INVALID_REQUEST")
+				httpserver.Fail(w, 400, "HTTP_INVALID_REQUEST")
 				return nil
 			}
 			length = int64(len(prefix))
@@ -153,7 +156,7 @@ func (req *request) readBody(ctx context.Context, w http.ResponseWriter, r *http
 		if !stream || length <= inline {
 			body := r.WithContext(ctx)
 			body.Body = io.NopCloser(reader)
-			if !web.Decode(w, body, &req.Body) {
+			if !httpserver.Decode(w, body, &req.Body) {
 				return nil
 			}
 			return ctx
@@ -175,7 +178,7 @@ type result struct {
 func respond(ctx context.Context, w http.ResponseWriter, inst *Instance, method string, data []byte) {
 	var res result
 	if !utf8.Valid(data) || json.Unmarshal(data, &res) != nil {
-		web.Fail(w, 502, "PLUGIN_RESPONSE_INVALID")
+		httpserver.Fail(w, 502, "PLUGIN_RESPONSE_INVALID")
 		return
 	}
 	if res.Stream != "" && inst != nil {
@@ -223,15 +226,15 @@ func respond(ctx context.Context, w http.ResponseWriter, inst *Instance, method 
 			return
 		}
 		if len(res.Body) > 0 && res.Stream == "" {
-			web.JSONStatus(w, res.Status, res.Body)
+			httpserver.JSONStatus(w, res.Status, res.Body)
 			return
 		}
 	case res.Status >= 400 && res.Status < 600:
 		var problem struct{ Code string }
 		if json.Unmarshal(res.Body, &problem) == nil && codePattern.MatchString(problem.Code) {
-			web.Fail(w, res.Status, problem.Code)
+			httpserver.Fail(w, res.Status, problem.Code)
 			return
 		}
 	}
-	web.Fail(w, 502, "PLUGIN_RESPONSE_INVALID")
+	httpserver.Fail(w, 502, "PLUGIN_RESPONSE_INVALID")
 }

@@ -56,7 +56,7 @@ func (f *socketFixture) startWith(t *testing.T, handler func(string, []byte) ([]
 	if cc == "" {
 		cc = "cc"
 	}
-	build := exec.CommandContext(t.Context(), cc, "-shared", "-fPIC", "-I../../../../sdk/native", "-DMARKER=\""+library+".closed\"", "-o", library, "../native/testdata/plugin.c")
+	build := exec.CommandContext(t.Context(), cc, "-shared", "-fPIC", "-I../../../../sdk/native", "-DMARKER=\""+library+".closed\"", "-o", library, "../testdata/lifecycle.c")
 	if data, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, data)
 	}
@@ -64,8 +64,7 @@ func (f *socketFixture) startWith(t *testing.T, handler func(string, []byte) ([]
 	f.expire = make(chan struct{})
 	f.events = make(chan socketRequest, 16)
 	f.polls = make(chan socketResponse, 1)
-	f.service.SessionID = func(*http.Request) string { return "owner-session" }
-	f.service.SessionDone = func(*http.Request) <-chan struct{} { return f.expire }
+	f.service.Auth = testSessions{done: f.expire}
 	f.service.loader.Directory = tmp
 	if err := f.service.loader.Init(t.Context()); err != nil {
 		t.Fatal(err)
@@ -81,9 +80,7 @@ func (f *socketFixture) startWith(t *testing.T, handler func(string, []byte) ([]
 	}
 	inst := &Instance{service: &f.service, id: socketTestID, lib: lib, methods: map[string]bool{"ws.handle": true}, slot: make(chan struct{}, 1), done: make(chan struct{}), pauseSignal: make(chan struct{})}
 	f.service.active = map[string]*Instance{socketTestID: inst}
-	mux := http.NewServeMux()
-	f.service.Register(mux)
-	ts := httptest.NewServer(mux)
+	ts := httptest.NewServer(testHandler(t, &f.service))
 	t.Cleanup(ts.Close)
 	f.base = ts.URL
 }

@@ -49,8 +49,8 @@ pub(crate) struct Callbacks {
     free: Free,
 }
 
-// SAFETY: The loader supports callbacks from any calling thread. The SDK
-// only passes the opaque token back to the loader during an active call.
+// SAFETY: The copied table can move between entries. Invoke it synchronously
+// on the current entry thread only. Workers have no host callback scope.
 unsafe impl Send for Callbacks {}
 
 impl Callbacks {

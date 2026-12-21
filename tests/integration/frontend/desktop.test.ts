@@ -1,5 +1,5 @@
 import { pruneDesktopPlugins } from '../../../frontend/bootstrap/desktop-plugins.js';
-import { PluginStatus } from '../../../frontend/plugin/runtime/plugin-state-types.js';
+import { PluginStatus } from '../../../frontend/plugin/services/plugin-state-types.js';
 import { resolvePluginStatus, type PluginStatusInfo } from '../../../frontend/plugin/runtime/plugin-status-api.js';
 import { flushPromises, mount } from '@vue/test-utils';
 import {
@@ -18,13 +18,13 @@ import {
 import { useDesktopNavigation } from '../../../frontend/desktop/home/desktop-navigation.js';
 import { useDesktopPreload } from '../../../frontend/desktop/home/desktop-preload.js';
 import type { PluginComponentEntry, PluginContextApi } from '../../../frontend/plugin/runtime/plugin-browser-api.js';
-import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
+import { PluginScope } from '../../../frontend/plugin/services/plugin-api.js';
 import type { WindowApplication } from '../../../frontend/desktop/window/window-api.js';
 
 import {
 	DesktopLayoutSnapshotSchema,
 	type DesktopLayoutSnapshot,
-} from '../../../frontend/desktop/home/desktop-layout-types.js';
+} from '../../../frontend/system/layout/desktop-layout-types.js';
 
 const scopes: EffectScope[] = [];
 let saved: DesktopLayoutSnapshot;
@@ -338,7 +338,7 @@ it('删除一页时若只放得下部分磁贴，保留原页及已有磁贴的�
 
 it('布局只保存稳定键和格位，语言变化不改写布局', async () => {
 	const { desktop } = openDesktop();
-	const tile = { key: 'builtin:settings', label: 'Settings', w: 1, h: 1 };
+	const tile = { key: 'builtin:@nexus-terminal/settings', label: 'Settings', w: 1, h: 1 };
 	desktop.ensure('compact', [tile]);
 	await flushPromises();
 	const stored = JSON.stringify(saved.layout)!;
@@ -708,7 +708,8 @@ it('只在同版本激活成功后清理被移除的应用和小组件，保留�
 		kind: 'application',
 	} as const;
 	const keys = new Set([keep, hidden]);
-	for (const key of [keep, removed, widget, hidden, 'builtin:settings']) desktop.setTileVisible(key, true);
+	for (const key of [keep, removed, widget, hidden, 'builtin:@nexus-terminal/settings'])
+		desktop.setTileVisible(key, true);
 	desktop.setTileVisible(hidden, false);
 	desktop.setPinned(keep, true);
 	desktop.setPinned(removed, true);
@@ -726,7 +727,7 @@ it('只在同版本激活成功后清理被移除的应用和小组件，保留�
 	await nextTick();
 	const restored = openDesktop().desktop;
 	expect(restored.isTileVisible(keep)).toBe(true);
-	expect(restored.isTileVisible('builtin:settings')).toBe(true);
+	expect(restored.isTileVisible('builtin:@nexus-terminal/settings')).toBe(true);
 	expect(restored.isTileVisible(removed)).toBe(false);
 	expect(restored.isTileVisible(widget)).toBe(false);
 	expect(restored.get('wide').hidden).toContain(hidden);

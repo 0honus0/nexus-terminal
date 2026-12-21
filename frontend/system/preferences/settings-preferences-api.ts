@@ -1,0 +1,220 @@
+import { computed, shallowRef } from 'vue';
+import type { z } from 'zod';
+import type { LogApi } from '../log/log-api.js';
+import type { DesktopLayoutSnapshot } from '../layout/desktop-layout-types.js';
+import {
+	type DockPinsChangeSchema,
+	defaultSettings,
+	type SettingsPatchSchema,
+	type SettingsPreferences,
+	type SettingsSnapshot,
+} from './settings-types.js';
+
+type Patch = z.infer<typeof SettingsPatchSchema>;
+
+type PinChange = z.infer<typeof DockPinsChangeSchema>;
+
+type SubscribePreferences = (observer: {
+	updated(snapshot: SettingsSnapshot): void;
+	unconfirmed(): void;
+}) => () => void;
+
+export interface PreferencesProvider {
+	read(signal: AbortSignal): Promise<SettingsSnapshot>;
+	initialize(locale: SettingsPreferences['locale'], signal: AbortSignal): Promise<SettingsSnapshot>;
+	update(change: Patch | PinChange, signal: AbortSignal): Promise<SettingsSnapshot>;
+	readLayout(signal: AbortSignal): Promise<DesktopLayoutSnapshot>;
+	saveLayout(
+		input: DesktopLayoutSnapshot,
+		signal: AbortSignal,
+	): Promise<{ conflict: boolean; snapshot: DesktopLayoutSnapshot }>;
+}
+
+function applyChange(current: SettingsPreferences, change: Patch | PinChange): SettingsPreferences {
+	if (!('pinned' in change)) return { ...current, ...change };
+	const pins = new Set(current.dockPins);
+	for (const key of change.keys) {
+		if (change.pinned) pins.add(key);
+		else pins.delete(key);
+	}
+	return { ...current, dockPins: [...pins] };
+}
+
+// 保存、回读和首次初始化各有独立期限，单个迟到回执不能占住整个会话的写队列。
+const settingsRequestTimeout = 5_000;
+
+/** 登录会话共用偏好。界面关闭只释放本地预览，已经提交的保存由会话继续处理。 */
+export class SettingsPreferencesApi {
+	readonly #confirmed;
+	#provider?: PreferencesProvider;
+	readonly #patches = shallowRef<readonly (Patch | PinChange)[]>([]);
+	readonly #log: Pick<LogApi, 'report'>;
+	#scope: AbortController | undefined;
+	#unsubscribe: (() => void) | undefined;
+	#task = Promise.resolve();
+	#initializing: Promise<void> | undefined;
+	readonly initialized = computed(() => this.#confirmed.value.revision > 0);
+	readonly pins = computed(() => this.value.value.dockPins ?? []);
+	readonly value = computed<SettingsPreferences>(() =>
+		this.#patches.value.reduce<SettingsPreferences>(applyChange, this.#confirmed.value.preferences),
+	);
+
+	constructor({ locale, log }: { locale: 'en' | 'zh'; log: Pick<LogApi, 'report'> }) {
+		this.#confirmed = shallowRef<SettingsSnapshot>({ revision: 0, preferences: { ...defaultSettings, locale } });
+		this.#log = log;
+	}
+
+	register(provider: PreferencesProvider): void {
+		if (this.#provider) throw new Error('SETTINGS_PROVIDER_DUPLICATE');
+		this.#provider = provider;
+	}
+
+	get #storage(): PreferencesProvider {
+		if (!this.#provider) throw new Error('DESKTOP_STORAGE_UNAVAILABLE');
+		return this.#provider;
+	}
+
+	connect(subscribe?: SubscribePreferences): void {
+		this.#unsubscribe?.();
+		const scope = (this.#scope ??= new AbortController());
+		// The SDK can replay the current connection state synchronously.
+		let subscribing = true;
+		this.#unsubscribe = subscribe?.({
+			updated: (snapshot) => this.#accept(snapshot, scope.signal),
+
+			unconfirmed: () => {
+				if (!subscribing && !scope.signal.aborted) void this.#refresh(scope.signal).catch(() => undefined);
+			},
+		});
+		subscribing = false;
+		void this.#refresh(scope.signal).catch(() => undefined);
+	}
+
+	disconnect(): void {
+		this.#scope?.abort();
+		this.#scope = undefined;
+		this.#unsubscribe?.();
+		this.#unsubscribe = undefined;
+		this.#task = Promise.resolve();
+		this.#initializing = undefined;
+		this.#patches.value = [];
+		// 登录页允许临时调整语言，不能把上一登录会话的修订号当作本次服务端确认。
+		const preferences = { ...this.#confirmed.value.preferences };
+		// 上次登录的入口不能用于新会话的展示或卸载清理。
+		delete preferences.dockPins;
+		this.#confirmed.value = { revision: 0, preferences };
+	}
+
+	update(input: Patch): void {
+		this.#enqueue({ ...input });
+	}
+
+	setPins(keys: string[], pinned: boolean): void {
+		if (keys.length) this.#enqueue({ keys: [...new Set(keys)], pinned });
+	}
+
+	async readLayout(): Promise<DesktopLayoutSnapshot> {
+		return this.#storage.readLayout(this.#layoutSignal());
+	}
+
+	async saveLayout(input: DesktopLayoutSnapshot) {
+		return this.#storage.saveLayout(input, this.#layoutSignal());
+	}
+
+	#layoutSignal(): AbortSignal {
+		if (!this.#scope) throw new Error('DESKTOP_STORAGE_UNAVAILABLE');
+		return AbortSignal.any([this.#scope.signal, AbortSignal.timeout(settingsRequestTimeout)]);
+	}
+
+	#enqueue(patch: Patch | PinChange): void {
+		const signal = this.#scope?.signal;
+		if (!signal) {
+			const snapshot = this.#confirmed.value;
+			this.#confirmed.value = { ...snapshot, preferences: applyChange(snapshot.preferences, patch) };
+			return;
+		}
+		this.#patches.value = [...this.#patches.value, patch];
+		this.#task = this.#task.then(async () => {
+			let patchSent = false;
+			try {
+				signal.throwIfAborted();
+				if (this.#confirmed.value.revision === 0 && !('locale' in patch)) {
+					await this.#initializeLocale(signal);
+					signal.throwIfAborted();
+				}
+				patchSent = true;
+				const snapshot = await this.#storage.update(
+					patch,
+					AbortSignal.any([signal, AbortSignal.timeout(settingsRequestTimeout)]),
+				);
+				this.#accept(snapshot, signal);
+			} catch {
+				if (signal.aborted) return;
+				// 读取核对已提交的结果，避免在响应丢失时重放写入。
+				if (patchSent) await this.#read(signal).catch(() => undefined);
+				if (
+					!signal.aborted &&
+					('pinned' in patch
+						? patch.keys.some(
+								(key) =>
+									(this.#confirmed.value.preferences.dockPins?.includes(key) ?? false) !==
+									patch.pinned,
+							)
+						: Object.entries(patch).some(
+								([key, value]) => this.#confirmed.value.preferences[key as keyof Patch] !== value,
+							))
+				)
+					this.#log.report({
+						source: 'settings',
+						level: 'error',
+						code: 'SETTINGS_SAVE_FAILED',
+						userVisible: true,
+					});
+			} finally {
+				if (!signal.aborted) this.#patches.value = this.#patches.value.filter((pending) => pending !== patch);
+			}
+		});
+	}
+
+	async #refresh(signal: AbortSignal): Promise<void> {
+		await this.#read(signal);
+		signal.throwIfAborted();
+		if (this.#confirmed.value.revision === 0) await this.#initializeLocale(signal);
+	}
+
+	async #read(signal: AbortSignal): Promise<void> {
+		signal.throwIfAborted();
+		const snapshot = await this.#storage.read(
+			AbortSignal.any([signal, AbortSignal.timeout(settingsRequestTimeout)]),
+		);
+		signal.throwIfAborted();
+		this.#accept(snapshot, signal);
+	}
+
+	// 本地修订号为零也可能只是首读尚未完成。只有 POST 会在服务端确认首次登录。
+	#initializeLocale(signal: AbortSignal): Promise<void> {
+		return (this.#initializing ??= this.#storage
+			.initialize(
+				this.#confirmed.value.preferences.locale,
+				AbortSignal.any([signal, AbortSignal.timeout(settingsRequestTimeout)]),
+			)
+			.then((snapshot) => {
+				this.#accept(snapshot, signal);
+				if (this.#confirmed.value.revision === 0) throw new Error('SETTINGS_SAVE_FAILED');
+			})
+			.catch(async (cause: unknown) => {
+				// POST 可能已经提交。仅用订阅或只读核对确认初始化，不能重发 POST 或丢弃等待中的 PATCH。
+				signal.throwIfAborted();
+				if (this.#confirmed.value.revision === 0) await this.#read(signal).catch(() => undefined);
+				if (this.#confirmed.value.revision === 0) throw cause;
+			})
+			.finally(() => {
+				if (!signal.aborted) this.#initializing = undefined;
+			}));
+	}
+
+	#accept(next: SettingsSnapshot, signal: AbortSignal): void {
+		if (signal.aborted || next.revision <= this.#confirmed.value.revision) return;
+		this.#confirmed.value = next;
+	}
+}

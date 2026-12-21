@@ -1,8 +1,6 @@
 import { z } from 'zod';
-import { HttpProblemSchema } from '../../platform/http/http-problem-http-types.js';
-import { backupDataLimit, BackupPluginId } from './backup-types.js';
-
-export const backupBase = `/api/plugins/${encodeURIComponent(BackupPluginId)}`;
+import { HttpProblemSchema } from '../../plugin/services/plugin-http-client-api.js';
+import { backupDataLimit } from './backup-types.js';
 
 // gzip 可能略微膨胀。为压缩和密文头留出空间，再计算 Base64 编码的大小。
 const backupPayloadLimit = 4 * Math.ceil((backupDataLimit + 64 * 1024) / 3);
@@ -55,4 +53,4 @@ export const BackupStatusSchema = z.strictObject({
 
 export const BackupJobSchema = z.strictObject({ job: BackupStatusSchema.nullable() });
 
-export const BackupStatusTopic = { pluginId: BackupPluginId, name: 'backup.status' } as const;
+export const BackupStatusTopic = 'backup.status';

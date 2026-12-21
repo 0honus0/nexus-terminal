@@ -2,13 +2,13 @@
 	import { Eye, EyeOff, LockKeyhole, LogOut, UserRound } from '@lucide/vue';
 	import { computed, nextTick, onScopeDispose, ref, useId, useTemplateRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import type { AuthApi } from '../../platform/auth/auth-api.js';
-	import type { LogApi } from '../../platform/log/log-api.js';
+	import type { AuthApi } from '../../system/auth/auth-api.js';
+	import type { PluginBrowserLogApi } from '../../plugin/services/plugin-log-api.js';
 	import { UiButton, UiDialog, UiField, UiInput } from '../../ui/components/ui-components-api.js';
 
 	const { auth, log, signingOut, minimized } = defineProps<{
 		auth: AuthApi;
-		log: Pick<LogApi, 'report'>;
+		log: Pick<PluginBrowserLogApi, 'report'>;
 		signingOut: boolean;
 		minimized: boolean;
 	}>();
@@ -102,7 +102,7 @@
 		changing.value = true;
 		try {
 			await auth.changePassword({ currentPassword: currentPassword.value, newPassword: newPassword.value });
-			log.report({ source: 'settings', level: 'info', code: 'SETTINGS_PASSWORD_CHANGED', userVisible: true });
+			log.report({ level: 'info', code: 'SETTINGS_PASSWORD_CHANGED', userVisible: true });
 			if (!disposed) editing.value = false;
 		} catch (cause) {
 			auth.reportFailure(cause);

@@ -4,9 +4,9 @@ import {
 	type DesktopProfile,
 	type DesktopTile,
 	type DesktopLayout,
-} from './desktop-layout-types.js';
-import { LayoutProfiles } from './desktop-grid.js';
-import { LayoutProfileSchema } from '../../platform/viewport/viewport-api.js';
+} from '../../system/layout/desktop-layout-types.js';
+import { LayoutProfiles } from '../../system/layout/desktop-grid-api.js';
+import { LayoutProfileSchema } from '../../infra/viewport/viewport-api.js';
 
 // 没有此卡片、明确隐藏、放置在某个页面是三个独立状态。
 type Placement = { page: string; tile: DesktopTile } | 'hidden' | undefined;

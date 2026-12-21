@@ -3,7 +3,7 @@
 	import { computed } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { UiBadge } from '../../ui/components/ui-components-api.js';
-	import { PluginStatus } from '../../plugin/runtime/plugin-state-types.js';
+	import { PluginStatus } from '../../plugin/services/plugin-state-types.js';
 	import { marketplaceStatusTones } from './marketplace-presentation.js';
 
 	const props = defineProps<{ status: PluginStatus; plain?: boolean }>();

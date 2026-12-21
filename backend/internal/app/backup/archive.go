@@ -13,9 +13,7 @@ import (
 	"reflect"
 	"unicode/utf8"
 
-	"github.com/0honus0/nexus-terminal/backend/internal/app/settings"
-	"github.com/0honus0/nexus-terminal/backend/internal/platform/storage"
-	"github.com/0honus0/nexus-terminal/backend/internal/platform/version"
+	"github.com/0honus0/nexus-terminal/backend/internal/plugin/store/api"
 	"golang.org/x/crypto/scrypt"
 )
 
@@ -29,7 +27,9 @@ const (
 	nonceAt = len(prefix) + 16
 	tagAt   = nonceAt + 12
 	bodyAt  = tagAt + 16
-	domain  = `["nexus.encryption.data.v1","@nexus-terminal/backup","nexus.backup.v1"]`
+	// Public AES-GCM additional authenticated data binds the format, owner
+	// and purpose. Its exact bytes are part of the NXC1 backup file format.
+	backupAAD = `["nexus.encryption.data.v1","` + PluginID + `","nexus.backup.v1"]`
 )
 
 type backupFile struct {
@@ -42,7 +42,15 @@ type archive struct {
 	Entries    []entry         `json:"entries"`
 	References []reference     `json:"references"`
 
-	revision string
+	revision  string
+	documents []restoreDocument
+}
+
+// Populated from local registrations during validation. Archive order
+// never determines the order of owner locks.
+type restoreDocument struct {
+	source storeapi.Source
+	value  string
 }
 
 type backupPackage struct {
@@ -53,7 +61,7 @@ type backupPackage struct {
 
 type entry struct {
 	PluginID      string      `json:"pluginId"`
-	PluginVersion string      `json:"pluginVersion"`
+	PluginVersion string      `json:"pluginVersion,omitempty"`
 	Table         declaration `json:"table"`
 	Rows          []row       `json:"rows"`
 }
@@ -65,11 +73,13 @@ type declaration struct {
 	Fields  map[string]string `json:"fields"`
 }
 
-type row = storage.StorageRow
+type row = storeapi.StorageRow
 
-var settingsTable = declaration{
-	Table: "preferences", Version: 1, Keys: []string{"id"},
-	Fields: map[string]string{"id": "plain", "value": "plain"},
+func document(source storeapi.Source) declaration {
+	return declaration{
+		Table: source.DocumentName(), Version: source.DocumentVersion(), Keys: []string{"id"},
+		Fields: map[string]string{"id": "plain", "value": "plain"},
+	}
 }
 
 func passwordCipher(password string, salt []byte) (cipher.AEAD, error) {
@@ -115,7 +125,7 @@ func encodeArchive(contents *archive, password string) (backupFile, error) {
 	if err != nil {
 		return backupFile{}, err
 	}
-	sealed := aead.Seal(nil, header[nonceAt:], compressed.Bytes(), append(header, domain...))
+	sealed := aead.Seal(nil, header[nonceAt:], compressed.Bytes(), append(header, backupAAD...))
 	tag := len(sealed) - aead.Overhead()
 	envelope := append(header, sealed[tag:]...)
 	envelope = append(envelope, sealed[:tag]...)
@@ -136,7 +146,7 @@ var (
 	errMismatch     = errors.New("BACKUP_TARGET_MISMATCH")
 )
 
-func decodeArchive(file backupFile, password string) (*archive, error) {
+func (s *Service) decodeArchive(file backupFile, password string) (*archive, error) {
 	envelope, err := base64.StdEncoding.Strict().DecodeString(file.Payload)
 	if err != nil || len(envelope) < bodyAt || string(envelope[:len(prefix)]) != prefix {
 		return nil, errDecrypt
@@ -146,7 +156,7 @@ func decodeArchive(file backupFile, password string) (*archive, error) {
 		return nil, errDecrypt
 	}
 	// Limit capacity before appending AAD so the authentication tag is not overwritten.
-	aad := append(envelope[:tagAt:tagAt], domain...)
+	aad := append(envelope[:tagAt:tagAt], backupAAD...)
 	sealed := append(envelope[bodyAt:], envelope[tagAt:bodyAt]...)
 	plain, err := aead.Open(nil, envelope[nonceAt:tagAt], sealed, aad)
 	if err != nil {
@@ -166,35 +176,58 @@ func decodeArchive(file backupFile, password string) (*archive, error) {
 	if err != nil {
 		return nil, errInvalid
 	}
-	return parseArchive(data)
+	return s.parseArchive(data)
 }
 
-func parseArchive(data []byte) (*archive, error) {
+func (s *Service) parseArchive(data []byte) (*archive, error) {
 	var contents archive
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if !utf8.Valid(data) || decoder.Decode(&contents) != nil || decoder.Decode(new(any)) != io.EOF || contents.Packages == nil {
 		return nil, errInvalid
 	}
-	if err := contents.validate(); err != nil {
+	if err := s.validate(&contents); err != nil {
 		return nil, err
 	}
 	return &contents, nil
 }
 
-func (a *archive) validate() error {
-	if len(a.Entries) != 1+len(a.Packages) || a.References == nil {
+func (s *Service) validate(a *archive) error {
+	n := len(a.Entries) - len(a.Packages)
+	if n < 0 || n > len(s.sources) || a.References == nil || a.Entries == nil {
 		return errMismatch
 	}
-	record := a.Entries[0]
-	if record.PluginID != settings.PluginID || record.PluginVersion != version.Host || !reflect.DeepEqual(record.Table, settingsTable) {
+	type identity struct{ owner, name string }
+	records := make(map[identity]entry, n)
+	for _, record := range a.Entries[:n] {
+		key := identity{record.PluginID, record.Table.Table}
+		if _, exists := records[key]; exists || record.PluginVersion != "" {
+			return errMismatch
+		}
+		records[key] = record
+	}
+	documents := make([]restoreDocument, 0, n)
+	for _, source := range s.sources {
+		key := identity{source.Owner, source.DocumentName()}
+		record, ok := records[key]
+		// A document added on the target keeps its current data.
+		if !ok {
+			continue
+		}
+		if !reflect.DeepEqual(record.Table, document(source)) {
+			return errMismatch
+		}
+		if len(record.Rows) != 1 || record.Rows[0].ID != "owner" || record.Rows[0].Secret || source.Validate(record.Rows[0].Value) != nil {
+			return errInvalid
+		}
+		documents = append(documents, restoreDocument{source, record.Rows[0].Value})
+	}
+	if len(documents) != n {
 		return errMismatch
 	}
-	if len(record.Rows) != 1 || record.Rows[0].ID != "owner" || record.Rows[0].Secret {
-		return errInvalid
+	if err := s.validatePlugins(a, a.Entries[n:]); err != nil {
+		return err
 	}
-	if err := settings.Validate(record.Rows[0].Value); err != nil {
-		return errInvalid
-	}
-	return a.validatePlugins()
+	a.documents = documents
+	return nil
 }

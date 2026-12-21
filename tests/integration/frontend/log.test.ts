@@ -1,8 +1,8 @@
 import { watch } from 'vue';
-import { PluginBrowserLog } from '../../../frontend/plugin/runtime/plugin-log-api.js';
+import { PluginBrowserLog } from '../../../frontend/plugin/services/plugin-log-api.js';
 import { describe, expect, it, vi } from 'vitest';
-import { LogApi } from '../../../frontend/platform/log/log-api.js';
-import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
+import { LogApi } from '../../../frontend/system/log/log-api.js';
+import { PluginScope } from '../../../frontend/plugin/services/plugin-api.js';
 
 describe('浏览器日志', () => {
 	it('注销清空历史和通知并忽略上一会话的迟到重试', async () => {

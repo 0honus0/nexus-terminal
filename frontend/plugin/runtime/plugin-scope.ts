@@ -1,5 +1,5 @@
 import { effectScope } from 'vue';
-import { PluginScope } from './plugin-api.js';
+import { PluginScope } from '../services/plugin-api.js';
 
 /** Vue 的同步副作用随作用域取消；异步创建的资源仍可通过 onDispose 登记。 */
 export class BrowserPluginScope extends PluginScope {

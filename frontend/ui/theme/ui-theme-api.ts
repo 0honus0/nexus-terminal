@@ -1,4 +1,4 @@
-import { CodedError } from '../../platform/errors/error-api.js';
+import { CodedError } from '../../infra/errors/error-api.js';
 import {
 	computed,
 	inject,

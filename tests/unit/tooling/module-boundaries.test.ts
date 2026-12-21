@@ -24,12 +24,12 @@ for (const entry of await readdir(join(frontend, browserSdk), { recursive: true,
 }
 
 /** 启动层是唯一装配入口。其余模块按职责分组。 */
-const groups = new Set(['bootstrap', 'app', 'platform', 'plugin', 'desktop', 'ui']);
+const groups = new Set(['bootstrap', 'app', 'hostapi', 'infra', 'system', 'plugin', 'desktop', 'ui']);
 
 function moduleName(path: string): string {
 	if (path.startsWith(browserSdk + '/')) return browserSdk;
 	const [group, child] = path.split('/');
-	return group === 'bootstrap' ? group : group + '/' + child;
+	return group === 'bootstrap' || group === 'hostapi' ? group : group + '/' + child;
 }
 
 test('前端根目录按模块分组，禁止恢复 browser 和 node 分层', async () => {
@@ -48,7 +48,9 @@ test('前端根目录按模块分组，禁止恢复 browser 和 node 分层', as
 		'bootstrap/main.ts',
 		...sdkEntries,
 		'plugin/runtime/plugin-browser-api.ts',
-		'app/marketplace/marketplace-frontend-api.ts',
+		'plugin/registry/plugin-source-api.ts',
+		'hostapi/app-api.ts',
+		'bootstrap/modules.ts',
 	])
 		assert.ok(files.has(entry), entry);
 });
@@ -84,6 +86,8 @@ test('前端只依赖公开契约，禁止循环、倒引 SDK、加载插件实�
 			: from.endsWith('.css')
 				? ''
 				: text;
+		if (from.startsWith('app/') && script.includes('/api/plugins/'))
+			violations.push(from + ' embeds a plugin endpoint');
 		const ast = ts.createSourceFile(from, script, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
 		const direct = new Set(ast.statements.map(runtimeImport));
 		const runtime = new Set(direct);
@@ -97,6 +101,13 @@ test('前端只依赖公开契约，禁止循环、倒引 SDK、加载插件实�
 		}
 
 		collectDynamic(ast);
+		if (from === 'plugin/loader/plugin-loader-api.ts')
+			for (const file of files) {
+				if (/^app\/[^/]+\/module-api\.ts$/u.test(file)) {
+					direct.add('../../' + file);
+					runtime.add('../../' + file);
+				}
+			}
 		if (vue?.script?.src) runtime.add(vue.script.src);
 		const styles = vue?.styles ?? (from.endsWith('.css') ? [{ content: text, src: undefined }] : []);
 		for (const style of styles) {
@@ -116,7 +127,7 @@ test('前端只依赖公开契约，禁止循环、倒引 SDK、加载插件实�
 			}
 			const base = posix.relative('frontend', posix.join('frontend', posix.dirname(from), id));
 			// 桌面仅读取宿主版本。其他相对依赖必须由前端源码提供，不能来自测试或插件仓库。
-			if (from === 'bootstrap/AppDesktop.vue' && base === '../package.json') continue;
+			if (from === 'bootstrap/context.ts' && base === '../package.json') continue;
 			const to = [base, base.replace(/\.js$/u, '.ts'), base + '.ts', posix.join(base, 'index.ts')].find((path) =>
 				files.has(path),
 			);
@@ -130,13 +141,25 @@ test('前端只依赖公开契约，禁止循环、倒引 SDK、加载插件实�
 			const source = moduleName(from);
 			if (source === owner) continue;
 			modules.setEdge(source, owner);
-			const foundation = source.startsWith('platform/') || source.startsWith('ui/');
+
+			const low = source.startsWith('infra/');
+			const ui = source.startsWith('ui/');
+			const system = source.startsWith('system/');
 			if (
 				owner === 'bootstrap' ||
-				(source.startsWith('platform/') && owner.startsWith('ui/')) ||
-				(owner.startsWith('app/') && source !== 'bootstrap') ||
-				(owner.startsWith('desktop/') && (foundation || source.startsWith('plugin/'))) ||
-				(owner.startsWith('plugin/') && foundation)
+				(source.startsWith('app/') &&
+					['infra/http', 'infra/ws', 'system/state', 'system/log'].includes(owner)) ||
+				(owner.startsWith('app/') &&
+					(from !== 'plugin/loader/plugin-loader-api.ts' || !to.endsWith('/module-api.ts'))) ||
+				(owner === 'hostapi' &&
+					source !== 'plugin/loader' &&
+					source !== 'bootstrap' &&
+					!source.startsWith('app/')) ||
+				(low && !owner.startsWith('infra/')) ||
+				(ui && !owner.startsWith('infra/') && !owner.startsWith('ui/')) ||
+				(system && owner.startsWith('ui/') && source !== 'system/appearance') ||
+				((low || ui || system) && owner.startsWith('plugin/')) ||
+				((low || ui || system || source.startsWith('plugin/')) && owner.startsWith('desktop/'))
 			)
 				violations.push(from + ' → ' + to);
 			if (owner === 'ui/styles' && source.startsWith('ui/') && to.endsWith('.css')) continue;

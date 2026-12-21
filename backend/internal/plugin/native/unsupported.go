@@ -13,6 +13,8 @@ type Library struct{}
 
 func Supported() bool { return false }
 
+func Matches(os, arch, libc, abi string) bool { return false }
+
 func (*Loader) Init(context.Context) error { return nil }
 
 func (*Loader) Close() {}

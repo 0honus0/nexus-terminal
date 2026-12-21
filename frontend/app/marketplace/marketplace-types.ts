@@ -1,48 +1,8 @@
 import { z } from 'zod';
-import {
-	PluginDisplayNameSchema,
-	PluginIconSchema,
-	PluginKindSchema,
-	PluginManifestSchema,
-	PluginPackageNameSchema,
-} from '../../plugin/runtime/plugin-manifest-types.js';
-import { PluginRuntimeInfoSchema, PluginRuntimeIssueSchema } from '../../plugin/runtime/plugin-state-types.js';
+import { PluginManifestSchema, PluginPackageNameSchema } from '../../plugin/runtime/plugin-manifest-types.js';
+import { RepositorySourceSchema } from '../../plugin/registry/registry-types.js';
 
 export const MarketplacePluginId = '@nexus-terminal/marketplace';
-
-/** 浏览器可加载的产物；后端就绪状态由 plugin.runtime 提供。 */
-export const MarketplaceFrontendSchema = z.strictObject({
-	pluginId: PluginPackageNameSchema,
-	version: PluginManifestSchema.shape.version,
-	dependsOn: PluginManifestSchema.shape.nexus.shape.dependsOn.unwrap(),
-	optionalServices: PluginManifestSchema.shape.nexus.shape.optionalServices,
-	entryURL: z.string().startsWith('/').nullable(),
-	hasBackend: z.boolean(),
-});
-
-export type MarketplaceFrontend = z.infer<typeof MarketplaceFrontendSchema>;
-
-export const MarketplaceFrontendsSchema = z.array(MarketplaceFrontendSchema);
-
-export const MarketplaceFrontendsTopic = { name: 'marketplace.frontends', pluginId: MarketplacePluginId } as const;
-
-export const MarketplaceCleanupSchema = z.strictObject({ restartRequired: z.boolean() });
-
-export const MarketplaceCleanupTopic = { name: 'marketplace.cleanup', pluginId: MarketplacePluginId } as const;
-
-export const MarketplaceRepositorySourceSchema = z.strictObject({
-	kind: z.literal('repository'),
-	repositoryId: z.uuid(),
-	pluginId: PluginPackageNameSchema,
-	version: PluginManifestSchema.shape.version,
-});
-
-export type MarketplaceRepositorySource = z.infer<typeof MarketplaceRepositorySourceSchema>;
-
-export const MarketplacePluginSourceSchema = z.discriminatedUnion('kind', [
-	z.strictObject({ kind: z.literal('local') }),
-	MarketplaceRepositorySourceSchema,
-]);
 
 const MarketplacePluginIssueSchema = z.enum([
 	'MARKETPLACE_PACKAGE_MISSING',
@@ -60,32 +20,11 @@ const MarketplacePluginIssueSchema = z.enum([
 	'MARKETPLACE_PLUGIN_DATA_REFERENCED',
 ]);
 
-/** 启用意图持久化。运行状态和诊断来自本次宿主进程。 */
-export const MarketplacePluginSchema = z.strictObject({
-	pluginId: z.string().min(1),
-	version: z.string().min(1),
-	kind: PluginKindSchema.nullable(),
-	hasBackend: z.boolean().nullable(),
-	dependsOn: PluginManifestSchema.shape.nexus.shape.dependsOn.unwrap(),
-	optionalServices: PluginManifestSchema.shape.nexus.shape.optionalServices,
-	icon: PluginIconSchema.optional(),
-	displayName: PluginDisplayNameSchema.optional(),
-	localizedNames: z.record(z.string(), PluginDisplayNameSchema).optional(),
-	description: z.string().optional(),
-	localizedDescriptions: z.record(z.string(), z.string()).optional(),
-	source: MarketplacePluginSourceSchema,
-	enabled: z.boolean(),
-	runtime: PluginRuntimeInfoSchema.nullable(),
-	issue: MarketplacePluginIssueSchema.nullable(),
-	blocked: PluginRuntimeIssueSchema.optional(),
-});
+export const MarketplaceCleanupSchema = z.strictObject({ restartRequired: z.boolean() });
 
-export type MarketplacePlugin = z.infer<typeof MarketplacePluginSchema>;
+export const MarketplaceInventoryTopic = 'marketplace.inventory';
 
-export interface MarketplaceDependencyBlock {
-	readonly pluginId: string;
-	readonly reason: 'disabled' | 'missing';
-}
+export const MarketplaceCleanupTopic = 'marketplace.cleanup';
 
 export const MarketplaceSetEnabledInputSchema = z.strictObject({
 	pluginId: z.string().min(1).max(214),
@@ -111,7 +50,7 @@ export const MarketplaceOptionalServicesSchema = z
 const MarketplaceInstallChangeSchema = z.strictObject({
 	action: z.literal('install'),
 	pluginId: PluginPackageNameSchema,
-	target: MarketplaceRepositorySourceSchema,
+	target: RepositorySourceSchema,
 	optionalServices: MarketplaceOptionalServicesSchema.optional(),
 	revision: z.hash('sha256'),
 });
@@ -134,7 +73,7 @@ export const MarketplaceRetainedDataSchema = z.strictObject({
 });
 
 export const MarketplaceInstallAttemptSchema = z.strictObject({
-	target: MarketplaceRepositorySourceSchema,
+	target: RepositorySourceSchema,
 	state: z.enum(['installing', 'interrupted', 'failed']),
 });
 
@@ -167,4 +106,4 @@ export type MarketplaceOperation = z.infer<typeof MarketplaceOperationSchema>;
 
 export const MarketplaceOperationsSchema = z.array(MarketplaceOperationSchema);
 
-export const MarketplaceOperationsTopic = { name: 'marketplace.operations', pluginId: MarketplacePluginId } as const;
+export const MarketplaceOperationsTopic = 'marketplace.operations';

@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/0honus0/nexus-terminal/backend"
-	"github.com/0honus0/nexus-terminal/backend/internal/platform/version"
+	"github.com/0honus0/nexus-terminal/backend/internal/system/version"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
@@ -28,7 +28,7 @@ func TestVersion(t *testing.T) {
 	pkg, err := os.ReadFile("../package.json")
 	var info struct{ Version string }
 	if err != nil || json.Unmarshal(pkg, &info) != nil || info.Version != version.Host {
-		t.Fatal("synchronize backend/internal/platform/version.Host with package.json")
+		t.Fatal("synchronize backend/internal/system/version.Host with package.json")
 	}
 }
 
@@ -92,7 +92,7 @@ func TestDesktopSession(t *testing.T) {
 		if request("GET", "/login", "", 200) != "desktop" {
 			t.Fatal("missing shell")
 		}
-		request("GET", "/api/marketplace/frontends/prelogin", "", 200)
+		request("GET", "/api/registry/frontends/prelogin", "", 200)
 		request("GET", "/api/missing", "", 404)
 		if i == 0 {
 			request("GET", settings, "", 401)

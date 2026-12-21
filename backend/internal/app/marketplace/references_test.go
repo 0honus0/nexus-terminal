@@ -1,10 +1,6 @@
 package marketplace
 
-import (
-	"testing"
-
-	"github.com/0honus0/nexus-terminal/backend/internal/plugin/runtime"
-)
+import "testing"
 
 func TestDataReferencesProtectInstalledAndRetainedProviders(t *testing.T) {
 	var h testHost
@@ -15,14 +11,14 @@ func TestDataReferencesProtectInstalledAndRetainedProviders(t *testing.T) {
 	tx, err := h.db.BeginTx(ctx, nil)
 	check(t, err)
 	defer tx.Rollback()
-	check(t, runtime.RestoreReference(ctx, tx, appID, themeID, []byte(`{"items":["example"]}`)))
+	check(t, h.backends.Storage.RestoreReference(ctx, tx, appID, themeID, []byte(`{"items":["example"]}`)))
 	check(t, tx.Commit())
 	for _, id := range []string{themeID, appID} {
-		check(t, h.backends.Storage.Set(ctx, id, "config", []byte("true")))
+		check(t, h.backends.Storage.Namespace(id).Set(ctx, "config", []byte("true")))
 	}
 	remove := func(id, data, issue string) {
 		t.Helper()
-		h.command(t, "POST", "/uninstall", map[string]any{"pluginId": id, "revision": h.market.snapshot().impact(id).Revision, "data": data}, issue)
+		h.command(t, "POST", "/uninstall", map[string]any{"pluginId": id, "revision": h.impact(id).Revision, "data": data}, issue)
 	}
 	clear := func(id, issue string) {
 		t.Helper()
@@ -33,7 +29,7 @@ func TestDataReferencesProtectInstalledAndRetainedProviders(t *testing.T) {
 		tx, err := h.db.BeginTx(ctx, nil)
 		check(t, err)
 		defer tx.Rollback()
-		refs, err := runtime.HasReferences(ctx, tx, themeID)
+		refs, err := h.backends.Storage.HasReferences(ctx, tx, themeID)
 		check(t, err)
 		check(t, tx.Rollback())
 		if refs != referenced {
@@ -44,11 +40,11 @@ func TestDataReferencesProtectInstalledAndRetainedProviders(t *testing.T) {
 	}
 	remove(themeID, "clear", "MARKETPLACE_PLUGIN_DATA_REFERENCED")
 	assertData(true, "true", "true")
-	if !h.market.snapshot()[themeID].running() {
+	if h.snapshot()[themeID].entryURL == "" {
 		t.Fatal("rejected removal affected provider")
 	}
 	remove(themeID, "keep", "")
-	if h.market.snapshot()[appID].running() {
+	if h.snapshot()[appID].entryURL != "" {
 		t.Fatal("provider removed without deactivating consumer")
 	}
 	remove(appID, "keep", "")
@@ -56,7 +52,7 @@ func TestDataReferencesProtectInstalledAndRetainedProviders(t *testing.T) {
 	assertData(true, "true", "true")
 	// Fail at commit, after references and storage have been cleared in the transaction.
 	_, err = h.db.Exec(`PRAGMA foreign_keys=ON;
-        CREATE TABLE guard(plugin_id TEXT REFERENCES market_retained(plugin_id) DEFERRABLE INITIALLY DEFERRED);
+        CREATE TABLE guard(plugin_id TEXT REFERENCES plugin_retained(plugin_id) DEFERRABLE INITIALLY DEFERRED);
         INSERT INTO guard VALUES (?)`, appID)
 	check(t, err)
 	clear(appID, "MARKETPLACE_PLUGIN_DATA_CLEAR_FAILED")

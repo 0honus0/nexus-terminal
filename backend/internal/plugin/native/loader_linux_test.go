@@ -22,7 +22,7 @@ func fixture(t *testing.T, flags ...string) Source {
 		t.Skip("requires glibc")
 	}
 	image := filepath.Join(t.TempDir(), "backend.so")
-	args := []string{"-shared", "-fPIC", "-I../../../../sdk/native", "-o", image, "-DMARKER=\"" + image + ".closed\"", "testdata/plugin.c"}
+	args := []string{"-shared", "-fPIC", "-I../../../../sdk/native", "-o", image, "-DMARKER=\"" + image + ".closed\"", "../testdata/lifecycle.c"}
 	compiler := os.Getenv("CC")
 	if compiler == "" {
 		compiler = "cc"
@@ -386,5 +386,25 @@ func TestShadowCopyVerifiesDigest(t *testing.T) {
 	must(t, err)
 	if len(files) != 0 || s.Pending() {
 		t.Fatal("left rejected copy behind")
+	}
+}
+
+func TestWorkerCannotBorrowLaterCall(t *testing.T) {
+	ctx := t.Context()
+	loader := Loader{Directory: t.TempDir()}
+	must(t, loader.Init(ctx))
+	defer loader.Close()
+	lib, err := loader.Open(ctx, fixture(t, "-DLATE_WORKER", "-pthread"), func(method string, _ []byte) ([]byte, error) {
+		if method != "next" {
+			t.Errorf("unexpected callback %s", method)
+		}
+		return []byte(method), nil
+	})
+	must(t, err)
+	_, err = lib.Call(ctx, "start", nil)
+	must(t, err)
+	result, err := lib.Call(ctx, "next", nil)
+	if err != nil || string(result) != "next" {
+		t.Fatalf("callback scope: %q %v", result, err)
 	}
 }

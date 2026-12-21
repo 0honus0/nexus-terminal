@@ -3,7 +3,7 @@
 	import { computed, ref } from 'vue';
 	import { useDismissLayer } from '../../ui/interaction/ui-dismiss-layer-api.js';
 	import { UiBadge, vSelectableAction } from '../../ui/components/ui-components-api.js';
-	import type { LogRecord } from '../../platform/log/log-api.js';
+	import type { LogRecord } from '../../hostapi/app-api.js';
 
 	const { entry } = defineProps<{
 		entry: Readonly<LogRecord>;

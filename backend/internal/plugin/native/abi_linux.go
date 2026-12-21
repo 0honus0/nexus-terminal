@@ -16,11 +16,13 @@ package native
 #define NEXUS_SUPPORTED 0
 #endif
 
+extern _Thread_local uintptr_t nexus_active_library;
 extern int nexusHostCall(uintptr_t, char *, uint8_t *, size_t, nexus_buffer *);
 
 static int host_call(void *ctx, const char *method, const uint8_t *data, size_t len, nexus_buffer *out) {
 	if (!out) return -1;
 	*out = (nexus_buffer){0};
+	if (!ctx || (uintptr_t)ctx != nexus_active_library) return -1;
 	if (!method || !method[0] || strnlen(method, NEXUS_METHOD_MAX + 1) > NEXUS_METHOD_MAX ||
 	    len > NEXUS_BUFFER_MAX || (!data && len)) return -1;
 	return nexusHostCall((uintptr_t)ctx, (char *)method, (uint8_t *)data, len, out);
@@ -53,14 +55,22 @@ static int load_plugin(const char *path, entry_points *entry) {
 
 static int init_plugin(entry_points entry, uintptr_t id, nexus_plugin_api *api) {
 	const nexus_host_api host = {NEXUS_ABI_VERSION, (void *)id, host_call, host_free};
-	if (entry.init(&host, api) != 0) return 3;
+	uintptr_t previous = nexus_active_library;
+	nexus_active_library = id;
+	int rc = entry.init(&host, api);
+	nexus_active_library = previous;
+	if (rc != 0) return 3;
 	if (api->abi_version != NEXUS_ABI_VERSION) return 4;
 	if (!api->call || !api->free_buffer) return 5;
 	return 0;
 }
 
-static int call_plugin(nexus_plugin_api *api, const char *method, uint8_t *data, size_t len, nexus_buffer *out) {
-	return api->call(method, data, len, out);
+static int call_plugin(uintptr_t id, nexus_plugin_api *api, const char *method, uint8_t *data, size_t len, nexus_buffer *out) {
+	uintptr_t previous = nexus_active_library;
+	nexus_active_library = id;
+	int rc = api->call(method, data, len, out);
+	nexus_active_library = previous;
+	return rc;
 }
 
 static void free_result(nexus_plugin_api *api, nexus_buffer out) {
@@ -81,6 +91,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -88,6 +100,11 @@ import (
 )
 
 func Supported() bool { return C.NEXUS_SUPPORTED != 0 }
+
+// Matches uses the ABI header compiled into this loader.
+func Matches(os, arch, libc, abi string) bool {
+	return Supported() && os == runtime.GOOS && arch == runtime.GOARCH && libc == "glibc" && abi == strconv.Itoa(C.NEXUS_ABI_VERSION)
+}
 
 var (
 	callbacks sync.Map // opaque integer -> *Library, never a Go pointer in C
@@ -167,7 +184,7 @@ func (lib *Library) Call(ctx context.Context, method string, input []byte) ([]by
 	name := C.CString(method)
 	defer C.free(unsafe.Pointer(name))
 	var out C.nexus_buffer
-	rc := C.call_plugin(lib.api, name, (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(input))), C.size_t(len(input)), &out)
+	rc := C.call_plugin(C.uintptr_t(lib.id), lib.api, name, (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(input))), C.size_t(len(input)), &out)
 	if out.ptr != nil {
 		defer C.free_result(lib.api, out)
 	}
@@ -216,8 +233,7 @@ func (lib *Library) detach() {
 
 //export nexusHostCall
 func nexusHostCall(id C.uintptr_t, method *C.char, data *C.uint8_t, size C.size_t, out *C.nexus_buffer) (rc C.int) {
-	// A host callback can run on a thread created by a plugin, without an
-	// enclosing Go HTTP handler. Never unwind a Go panic across the C ABI.
+	// Never unwind a Go panic across the C ABI.
 	defer func() {
 		if recover() != nil {
 			slog.Error("NATIVE_CALLBACK_FAILED")

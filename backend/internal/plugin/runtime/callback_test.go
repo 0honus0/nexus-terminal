@@ -10,7 +10,7 @@ import (
 
 func TestDependencyCallbackScopes(t *testing.T) {
 	const provider = "@test/provider"
-	s := Service{Username: func(context.Context) (string, error) { return "owner", nil }}
+	s := Service{Auth: testSessions{}}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	caller := Instance{service: &s, id: "@test/client", dependsOn: map[string]string{provider: "*"}, request: ctx}

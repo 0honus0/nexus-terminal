@@ -1,14 +1,11 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { expect, it, vi } from 'vitest';
 import { defineComponent, h, nextTick, onUnmounted, shallowRef, type Component } from 'vue';
-import { MarketplaceFrontendSource } from '../../../frontend/app/marketplace/marketplace-frontend-api.js';
-import {
-	MarketplaceFrontendsTopic,
-	type MarketplaceFrontend,
-} from '../../../frontend/app/marketplace/marketplace-types.js';
-import { LogApi } from '../../../frontend/platform/log/log-api.js';
+import { PluginFrontendSource } from '../../../frontend/plugin/registry/plugin-source-api.js';
+import { PluginFrontendsTopic, type PluginFrontend } from '../../../frontend/plugin/registry/registry-types.js';
+import { LogApi } from '../../../frontend/system/log/log-api.js';
 import { PluginRuntime, type PluginModuleApi } from '../../../frontend/plugin/runtime/plugin-browser-api.js';
-import { AppLifecycle } from '../../../frontend/platform/lifecycle/page-lifecycle-api.js';
+import { AppLifecycle } from '../../../frontend/infra/lifecycle/page-lifecycle-api.js';
 import { WindowLauncher } from '../../../frontend/desktop/window/window-launcher-api.js';
 
 declare module 'nexus-terminal/browser' {
@@ -59,7 +56,7 @@ it('市场增删可选面板时保留已打开的页面，卸载组件后再释�
 			calls.push('deactivated');
 		},
 	};
-	const source = new MarketplaceFrontendSource({
+	const source = new PluginFrontendSource({
 		log,
 
 		loadEntry: async (href) => (href.endsWith('/workspace.js') ? { activate } : provider),
@@ -71,22 +68,22 @@ it('市场增删可选面板时保留已打开的页面，卸载组件后再释�
 		version: '1.0.0',
 		dependsOn: {},
 		optionalServices: { 'test-panel': '^1' },
-		entryURL: '/api/marketplace/frontends/workspace/workspace.js',
+		entryURL: '/api/registry/frontends/workspace/workspace.js',
 		hasBackend: false,
 	};
 	const providerEntry = {
 		pluginId: 'test-panel',
 		version: '1.0.0',
 		dependsOn: {},
-		entryURL: '/api/marketplace/frontends/test-panel/panel.js',
+		entryURL: '/api/registry/frontends/test-panel/panel.js',
 		hasBackend: false,
 	};
-	let publish!: (installed: MarketplaceFrontend[]) => void;
+	let publish!: (installed: PluginFrontend[]) => void;
 	try {
 		source.connect(
 			{
 				subscribe(topic, schema, observer) {
-					if (topic.name === MarketplaceFrontendsTopic.name)
+					if (topic.name === PluginFrontendsTopic.name)
 						publish = (value) => observer.updated(schema.parse(value));
 					return () => {};
 				},

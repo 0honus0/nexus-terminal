@@ -9,9 +9,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/0honus0/nexus-terminal/backend/internal/platform/web"
+	"github.com/0honus0/nexus-terminal/backend/internal/infra/httpserver"
 	"github.com/0honus0/nexus-terminal/backend/internal/plugin/catalog"
 )
+
+const FrontendBase = "/api/registry/frontends/"
 
 // Use an explicit allowlist even on images without an OS MIME database.
 var types = map[string]string{
@@ -64,12 +66,12 @@ func (s *Store) ServeFrontend(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Set("Content-Security-Policy", csp)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	variant := name
-	if stored != name && web.UseGzip(r) {
+	if stored != name && httpserver.UseGzip(r) {
 		variant = stored
 	}
 	w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256([]byte(item.revision+"/"+variant))))
 	if stored != name {
-		web.ServeGzip(w, r.WithContext(ctx), name, file, info, maxArchive)
+		httpserver.ServeGzip(w, r.WithContext(ctx), name, file, info, maxArchive)
 		return true
 	}
 	http.ServeContent(w, r, name, info.ModTime(), file)

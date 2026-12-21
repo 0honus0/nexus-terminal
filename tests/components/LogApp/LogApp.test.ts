@@ -2,8 +2,8 @@ import { expect, it } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { h, nextTick } from 'vue';
 import { createI18n } from 'vue-i18n';
-import { LogApi } from '../../../frontend/platform/log/log-api.js';
-import { appMessages } from '../../../frontend/bootstrap/app-messages.js';
+import { LogApi } from '../../../frontend/system/log/log-api.js';
+import { appMessages } from '../../fixtures/app-messages.js';
 import { UiSelect } from '../../../frontend/ui/components/ui-components-api.js';
 import { provideDismissLayers } from '../../../frontend/ui/interaction/ui-dismiss-layer-api.js';
 

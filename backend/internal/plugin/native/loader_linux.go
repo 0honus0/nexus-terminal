@@ -46,7 +46,7 @@ func (s *Loader) Pending() bool {
 func (s *Loader) put(img *image) {
 	s.idleMu.Lock()
 	defer s.idleMu.Unlock()
-	// Market changes are serialized. One active and one staged instance can
+	// Registry changes are serialized. One active and one staged instance can
 	// coexist, and disabling a plugin can leave both mappings idle.
 	if len(s.idle[img.digest]) < 2 {
 		s.idle[img.digest] = append(s.idle[img.digest], img)

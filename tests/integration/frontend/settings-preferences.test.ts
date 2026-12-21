@@ -1,9 +1,12 @@
+import { SettingsProvider } from '../../../frontend/app/settings/preferences-provider.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises } from '@vue/test-utils';
 import type { PluginStateObserver } from '../../../sdk/browser/index.js';
-import { SettingsPreferencesApi } from '../../../frontend/app/settings/settings-preferences-api.js';
-import { settingsPinsPath } from '../../../frontend/app/settings/settings-http-types.js';
-import { defaultSettings, type SettingsSnapshot } from '../../../frontend/app/settings/settings-types.js';
+import { SettingsPreferencesApi } from '../../../frontend/system/preferences/settings-preferences-api.js';
+import { SettingsPluginId } from '../../../frontend/app/settings/settings-http-types.js';
+import { settingsPinsPath } from '../../fixtures/builtin-api.js';
+import { PluginHttpClient } from '../../../frontend/plugin/services/plugin-http-client-api.js';
+import { defaultSettings, type SettingsSnapshot } from '../../../frontend/system/preferences/settings-types.js';
 
 function snapshot(revision: number, theme: SettingsSnapshot['preferences']['theme']): SettingsSnapshot {
 	return { revision, preferences: { ...defaultSettings, theme } };
@@ -12,6 +15,7 @@ function snapshot(revision: number, theme: SettingsSnapshot['preferences']['them
 function session() {
 	const log = { report: vi.fn() };
 	const preferences = new SettingsPreferencesApi({ locale: 'en', log });
+	preferences.register(new SettingsProvider(new PluginHttpClient(SettingsPluginId, new AbortController().signal)));
 	return { preferences, log };
 }
 
@@ -21,7 +25,6 @@ describe('浏览器偏好', () => {
 	it('状态订阅较新时忽略迟到的读取，断开后也拒绝旧会话的更新', async () => {
 		const entered = Promise.withResolvers<void>();
 		const read = Promise.withResolvers<Response>();
-		const parsed = Promise.withResolvers<void>();
 		const fetch = vi.fn<typeof globalThis.fetch>(() => {
 			entered.resolve();
 			return read.promise;
@@ -30,25 +33,15 @@ describe('浏览器偏好', () => {
 		const { preferences } = session();
 		let observer: PluginStateObserver<SettingsSnapshot> | undefined;
 		const unsubscribe = vi.fn();
-		preferences.connect({
-			subscribe(_topic, _schema, next) {
-				observer = next as PluginStateObserver<SettingsSnapshot>;
-				return unsubscribe;
-			},
+		preferences.connect((next) => {
+			observer = next;
+			return unsubscribe;
 		});
 		await entered.promise;
 		expect(observer).toBeDefined();
 		observer!.updated(snapshot(3, 'dark'));
-		const response = Response.json(snapshot(2, 'light'));
-		const json = response.json.bind(response);
-		response.json = async () => {
-			const value = await json();
-			parsed.resolve();
-			return value;
-		};
-		read.resolve(response);
-		await parsed.promise;
-		await Promise.resolve();
+		read.resolve(Response.json(snapshot(2, 'light')));
+		await flushPromises();
 		expect(preferences.value.value.theme).toBe('dark');
 		preferences.disconnect();
 		observer!.updated(snapshot(4, 'light'));
@@ -74,7 +67,7 @@ describe('浏览器偏好', () => {
 			preferences.setPins(['local', 'local'], true);
 			expect(preferences.pins.value).toEqual(['local']);
 			await flushPromises();
-			expect(request.mock.calls[1]?.[0]).toBe(settingsPinsPath);
+			expect(request.mock.calls[1]?.[0]).toBe(new URL(settingsPinsPath, location.origin).href);
 			expect(JSON.parse(String(request.mock.calls[1]?.[1]?.body))).toEqual({ keys: ['local'], pinned: true });
 			pending.reject(new Error('connection lost'));
 			await flushPromises();
@@ -124,12 +117,13 @@ describe('浏览器偏好', () => {
 		});
 		vi.stubGlobal('fetch', fetch);
 		const preferences = new SettingsPreferencesApi({ locale: 'zh', log: { report: vi.fn() } });
+		preferences.register(
+			new SettingsProvider(new PluginHttpClient(SettingsPluginId, new AbortController().signal)),
+		);
 		let observer!: PluginStateObserver<SettingsSnapshot>;
-		preferences.connect({
-			subscribe(_topic, _schema, next) {
-				observer = next as PluginStateObserver<SettingsSnapshot>;
-				return () => {};
-			},
+		preferences.connect((next) => {
+			observer = next;
+			return () => {};
 		});
 		try {
 			await initialized.promise;
@@ -158,6 +152,9 @@ describe('浏览器偏好', () => {
 			return Response.json(current);
 		});
 		const preferences = new SettingsPreferencesApi({ locale: 'zh', log: { report: vi.fn() } });
+		preferences.register(
+			new SettingsProvider(new PluginHttpClient(SettingsPluginId, new AbortController().signal)),
+		);
 		try {
 			preferences.connect();
 			preferences.update({ theme: 'dark' });
@@ -188,12 +185,13 @@ describe('浏览器偏好', () => {
 			}),
 		);
 		const preferences = new SettingsPreferencesApi({ locale: 'zh', log: { report: vi.fn() } });
+		preferences.register(
+			new SettingsProvider(new PluginHttpClient(SettingsPluginId, new AbortController().signal)),
+		);
 		let observer!: PluginStateObserver<SettingsSnapshot>;
-		preferences.connect({
-			subscribe(_topic, _schema, next) {
-				observer = next as PluginStateObserver<SettingsSnapshot>;
-				return () => {};
-			},
+		preferences.connect((next) => {
+			observer = next;
+			return () => {};
 		});
 		try {
 			await entered.promise;
@@ -232,22 +230,12 @@ describe('浏览器偏好', () => {
 
 	it('保存响应丢失时读取已提交结果，避免重放写入和错误通知', async () => {
 		let current = snapshot(1, 'system');
-		const verified = Promise.withResolvers<void>();
 		const fetch = vi.fn<typeof globalThis.fetch>(async (_input, options) => {
 			if (options?.method === 'PATCH') {
 				current = snapshot(2, 'dark');
 				throw new TypeError('connection interrupted');
 			}
-			const response = Response.json(current);
-			if (current.revision === 2) {
-				const json = response.json.bind(response);
-				response.json = async () => {
-					const value = await json();
-					verified.resolve();
-					return value;
-				};
-			}
-			return response;
+			return Response.json(current);
 		});
 		vi.stubGlobal('fetch', fetch);
 		const { preferences, log } = session();
@@ -255,9 +243,7 @@ describe('浏览器偏好', () => {
 		await flushPromises();
 		preferences.update({ theme: 'dark' });
 		expect(preferences.value.value.theme).toBe('dark');
-		await verified.promise;
-		await Promise.resolve();
-		await Promise.resolve();
+		await flushPromises();
 		expect(fetch.mock.calls.map(([, options]) => options?.method ?? 'GET')).toEqual(['GET', 'PATCH', 'GET']);
 		expect(preferences.value.value.theme).toBe('dark');
 		expect(log.report).not.toHaveBeenCalled();
@@ -293,11 +279,9 @@ describe('浏览器偏好', () => {
 		});
 		const { preferences, log } = session();
 		try {
-			preferences.connect({
-				subscribe(_topic, _schema, next) {
-					observer = next as PluginStateObserver<SettingsSnapshot>;
-					return () => {};
-				},
+			preferences.connect((next) => {
+				observer = next;
+				return () => {};
 			});
 			await flushPromises();
 			preferences.update({ theme: 'dark' });
@@ -342,11 +326,9 @@ describe('浏览器偏好', () => {
 			});
 			const { preferences, log } = session();
 			try {
-				preferences.connect({
-					subscribe(_topic, _schema, next) {
-						observer = next as PluginStateObserver<SettingsSnapshot>;
-						return () => {};
-					},
+				preferences.connect((next) => {
+					observer = next;
+					return () => {};
 				});
 				await started.promise;
 				preferences.update({ theme: 'dark' });

@@ -69,7 +69,8 @@ func (s *storage) Host(method string, input, output any) error {
 	return nil
 }
 
-// Keep close from retiring the host table until the C buffer is returned.
+// Invoke synchronously from the goroutine that entered nexusGoCall. A worker
+// goroutine cannot borrow its caller’s session. Hold the table through free.
 func (s *storage) invoke(method string, raw []byte, readReply bool) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

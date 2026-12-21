@@ -5,13 +5,13 @@
 	import { PaginationList, PaginationListItem, PaginationRoot } from 'reka-ui';
 	import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, toValue, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { LayoutProfiles } from './desktop-grid.js';
+	import { LayoutProfiles } from '../../system/layout/desktop-grid-api.js';
 	import {
 		LayoutProfileSchema,
 		resolveLayoutProfile,
 		type LayoutProfile,
-	} from '../../platform/viewport/viewport-api.js';
-	import type { LogApi } from '../../platform/log/log-api.js';
+	} from '../../infra/viewport/viewport-api.js';
+	import type { LogApi } from '../../system/log/log-api.js';
 	import {
 		contributionPluginId,
 		PluginView,
@@ -36,7 +36,7 @@
 	import { useUiMotion } from '../../ui/motion/ui-motion-api.js';
 	import { WindowApi, WindowLayer, type DesktopWindow, type WindowApplication } from '../window/window-api.js';
 	import type { DesktopApi } from './desktop-manager.js';
-	import type { DesktopPage, DesktopTile } from './desktop-layout-types.js';
+	import type { DesktopPage, DesktopTile } from '../../system/layout/desktop-layout-types.js';
 	import { computeDesktopGridMetrics, paginateDesktopPages, type DesktopDisplayPage } from './desktop-grid-layout.js';
 	import DesktopGrid from './DesktopGrid.vue';
 	import DesktopTileCover from './DesktopTileCover.vue';
@@ -52,6 +52,7 @@
 		pendingPluginNames,
 		inventorySettled,
 		log,
+		builtinKeys,
 		builtins,
 		desktop,
 		escapeAction,
@@ -63,6 +64,7 @@
 		pendingPluginNames: ReadonlyMap<string, string>;
 		inventorySettled: boolean;
 		log: Pick<LogApi, 'report'>;
+		builtinKeys: readonly string[];
 		builtins: readonly WindowApplication[];
 		desktop: DesktopApi;
 		escapeAction: 'minimize' | 'close';
@@ -274,12 +276,19 @@
 		},
 	);
 
+	// Reserve builtin positions in declaration order, independent of import completion.
 	const definitions = computed(() =>
-		[...applications.value.keys(), ...widgets.value.keys()].map((key) => ({ key, w: 1, h: 1 })),
+		[
+			...builtinKeys,
+			...plugins.value.filter(({ kind }) => kind === 'applications').map(({ key }) => key),
+			...widgets.value.keys(),
+		].map((key) => ({ key, w: 1, h: 1 })),
 	);
 	const addable = computed(() => {
 		const placed = new Set(pages.value.flatMap(({ tiles }) => tiles.map(({ key }) => key)));
-		return definitions.value.filter(({ key }) => !placed.has(key));
+		return definitions.value.filter(
+			({ key }) => !placed.has(key) && (applications.value.has(key) || widgets.value.has(key)),
+		);
 	});
 	watch(
 		definitions,
@@ -667,7 +676,9 @@
 									@open="reportPluginNotReady"
 								/>
 								<div v-else class="desktop-tile__placeholder">
-									<Package :size="20" /><span>{{ tileLabel(tile) }}</span>
+									<Package :size="20" /><span v-if="!builtinKeys.includes(tile.key)">{{
+										tileLabel(tile)
+									}}</span>
 								</div>
 								<button
 									v-show="editing"

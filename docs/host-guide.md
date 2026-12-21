@@ -13,6 +13,8 @@ docker compose logs -f nexus-terminal
 
 镜像最后一层使用 scratch，交付程序、glibc 加载器和必要的共享库、CA 证书与数据目录。前端由 Go 内嵌，JS、CSS 等文本只存 gzip 副本，浏览器不接受压缩时由服务器流式解压。本体和插件的压缩资源共用响应逻辑，字节范围请求按解压后的内容返回。带哈希的本体资源可长期缓存，插件文件使用私有缓存，每次复用前验证版本。编译阶段需要 Node 和 Go，运行阶段无需安装 Node、Nginx 或 SQLite 服务。认证采用 scrypt，一次计算约需 128 MiB 工作内存。口令计算串行执行，每次结束后请求 Go 运行时立即回收空闲内存。此操作会触发进程级垃圾回收。设置容器内存限制时仍须为计算峰值预留空间。
 
+新版插件登记表为 `plugin_installations` 和 `plugin_retained`。旧版 Go 数据目录不兼容。重建测试实例时请使用新的数据目录，启动清理会移除当前登记表未引用的插件包。
+
 ## 本地开发
 
 使用 Go 1.27.5、Node.js 26.13.1 和 pnpm 12.18.0。Go 模块的最低语言版本由 `go.mod` 声明。另行[打包官方插件](native-plugins.md#构建和安装)需要 Rust、Cargo、本机 C 工具链、Bash 和 Python 3.11 或更高版本。Rust 工具链只在构建插件时使用。分开启动后端和 Vite，浏览器访问 <http://127.0.0.1:9998>。Vite 开发代理转发 API 和 WebSocket。
@@ -43,6 +45,10 @@ DATA_DIRECTORY=.data/local ./dist/nexus
 
 外部访问时使用 HTTPS 反向代理，配置 `PUBLIC_ORIGIN=https://nexus.example.com`，保留浏览器的 Host 和 Origin，并转发 `/api/state/ws` 及 `/api/plugins/` 下的 WebSocket 升级请求。启用 HTTPS 外部源时会话 Cookie 使用 Secure。宿主按直接连接的对端限流，共用反向代理的客户端也会共享限额。健康检查使用 `GET /healthz`，应用接受请求后返回 204。
 
+### 增删内置应用
+
+Go 包在 `backend/internal/app/<name>/module.go` 自行调用 `builtin.Register`。增删包执行 `go generate ./backend`，生成文件随代码提交。常用 pnpm 启动和构建命令自动刷新链接，直接执行 Go 或 Docker 构建使用已生成的文件。浏览器在 `frontend/app/<name>/module-api.ts` 导出 `register`，由 Vite 自动发现。两端都无需编辑宿主入口。详见 [H12](decisions/12-plugin-registration.md)。
+
 ## 构建渠道与平台
 
 Go 宿主及其浏览器 SDK 的首发候选版本为 `0.0.1`。普通源码构建、本地 Docker 构建及开发镜像在首次启动时登记 `dev/catalog-dev.json`。正式分支的 CI 传入 `RELEASE_CHANNEL=latest`，使用 Go 构建标签 `nexus_release`，首次启动登记 `main/catalog.json`。切换构建不会覆盖已保存的仓库配置，也不会重新添加已删除的源。开发目录尚无包时可使用[本地插件仓库](native-plugins.md#构建和安装)。
@@ -64,7 +70,7 @@ Go 宿主及其浏览器 SDK 的首发候选版本为 `0.0.1`。普通源码构�
 
 SDK 沿用源码版本。已存在的标签必须指向同一提交，已上传的 SDK 必须与 CI 产物逐字节一致。手动发布沿用默认分支已登记的 `publish-ghcr.yml` 入口，实际执行所选分支的工作流。
 
-Go 嵌入方导入 `github.com/0honus0/nexus-terminal/backend`，给 `backend.Host` 传入专用的 `Directory` 及静态文件系统 `Frontend`，绑定随机回环端口后调用 `Host.Serve(ctx, listener)`。退出时取消上下文并等待返回。启动失败也由宿主关闭监听器。系统结束本机宿主进程会中断会话，不能据此保证移动端后台常驻。离线安装需让宿主能通过本机或局域网 HTTP 服务访问可信目录及其全部依赖包。目录内下载地址需指向可达位置。离线环境仍需满足平台和版本约束。
+Go 嵌入方导入 `github.com/0honus0/nexus-terminal/backend`，给 `backend.Host` 传入专用的 `Directory` 及静态文件系统 `StaticFiles`，绑定随机回环端口后调用 `Host.Serve(ctx, listener)`。退出时取消上下文并等待返回。启动失败也由宿主关闭监听器。系统结束本机宿主进程会中断会话，不能据此保证移动端后台常驻。离线安装需让宿主能通过本机或局域网 HTTP 服务访问可信目录及其全部依赖包。目录内下载地址需指向可达位置。离线环境仍需满足平台和版本约束。
 
 以下命令只验证程序能在对应目标编译，使用外置前端资源。编译通过不代表已在目标设备上完成安装或实机验证。
 
@@ -118,7 +124,7 @@ go test -shuffle=on -count=10 ./...
 单独复测并发订阅和文件传输时可使用以下命令。文件测试需要 Linux、CGO 和[已构建的原生插件包](native-plugins.md)。未指定 `NEXUS_TEST_CATALOG` 时跳过文件测试。
 
 ```sh
-go test -count=1 -v -run '^TestConcurrentSubscribers$' ./backend/internal/platform/state
+go test -count=1 -v -run '^TestConcurrentSubscribers$' ./backend/internal/system/state
 NEXUS_TEST_CATALOG="$PWD/../plugin/dist/native/catalog.json" NEXUS_TEST_FILE_LOAD=90s \
   go test -count=1 -timeout=6m -v -run '^TestNativeFileLoad$' ./backend/integration
 ```

@@ -1,97 +1,90 @@
 package marketplace
 
 import (
-	"maps"
 	"net/http"
 	"regexp"
-	"slices"
 
-	"github.com/0honus0/nexus-terminal/backend/internal/platform/web"
+	"github.com/0honus0/nexus-terminal/backend/internal/infra/httpserver/api"
 	"github.com/0honus0/nexus-terminal/backend/internal/plugin/catalog"
 	"github.com/google/uuid"
 )
 
-const base = repositoryBase + "/manager"
-
 var hashPattern = regexp.MustCompile("^[0-9a-f]{64}$")
 
 func (s *Service) cleanup() map[string]bool {
-	return map[string]bool{"restartRequired": s.Backends.Pending()}
+	return map[string]bool{"restartRequired": s.app.Host.Runtime.Pending()}
 }
 
-func (s *Service) PublishCleanup() {
-	s.Publish(PluginID, "marketplace.cleanup", s.cleanup())
+func (s *Service) publishCleanup() {
+	s.app.State.Publish("marketplace.cleanup", s.cleanup())
 }
 
-func (s *Service) Register(mux *http.ServeMux) {
-	s.registerRepositories(mux)
-	mux.HandleFunc("GET "+base+"/cleanup", func(w http.ResponseWriter, r *http.Request) { web.JSON(w, s.cleanup()) })
-	mux.HandleFunc("GET "+base+"/plugins", s.plugins)
-	mux.HandleFunc("GET "+base+"/plugins/{id}", s.get)
-	mux.HandleFunc("GET "+base+"/plugins/{id}/runtime-impact", s.get)
-	mux.HandleFunc("GET "+base+"/plugins/{id}/uninstall-plan", s.get)
-	mux.HandleFunc("PATCH "+base+"/plugins/{id}", s.setEnabled)
-	mux.HandleFunc("GET "+base+"/operations", s.operationsList)
-	mux.HandleFunc("GET "+base+"/operations/{id}", s.operation)
-	mux.HandleFunc("POST "+base+"/install-plan", s.plan)
-	mux.HandleFunc("POST "+base+"/install", s.confirm)
-	mux.HandleFunc("POST "+base+"/uninstall", s.remove)
-	mux.HandleFunc("GET "+base+"/retained-data", s.data)
-	mux.HandleFunc("POST "+base+"/clear-data", s.clear)
-	mux.HandleFunc("GET "+base+"/install-attempts", s.installAttempts)
-	mux.HandleFunc("DELETE "+base+"/install-attempts/{id}", s.dismiss)
+func (s *Service) registerHTTP(routes httpapi.Routes) {
+	s.registerRepositories(routes)
+	manager := routes.Group("/manager")
+	manager.GET("/cleanup", func(c httpapi.Request) { c.JSON(s.cleanup()) })
+	manager.GET("/plugins", func(c httpapi.Request) { c.JSON(s.app.Host.Plugins.Installed()) })
+	manager.GET("/plugins/{id}", s.installedPlugin)
+	manager.GET("/plugins/{id}/runtime-impact", s.impact(false))
+	manager.GET("/plugins/{id}/uninstall-plan", s.impact(true))
+	manager.PATCH("/plugins/{id}", s.setEnabled)
+	manager.GET("/operations", s.operationsList)
+	manager.GET("/operations/{id}", s.operation)
+	manager.POST("/install-plan", s.plan)
+	manager.POST("/install", s.confirm)
+	manager.POST("/uninstall", s.remove)
+	manager.GET("/retained-data", s.data)
+	manager.POST("/clear-data", s.clear)
+	manager.GET("/install-attempts", s.installAttempts)
+	manager.DELETE("/install-attempts/{id}", s.dismiss)
 }
 
-func invalid(w http.ResponseWriter) {
-	web.Fail(w, 400, "HTTP_INVALID_REQUEST")
-}
+func invalid(c httpapi.Request) { c.Fail(400, "HTTP_INVALID_REQUEST") }
 
-func (s *Service) plugins(w http.ResponseWriter, r *http.Request) {
-	current := s.snapshot()
-	items := make([]pluginView, 0, len(current))
-	for _, id := range slices.Sorted(maps.Keys(current)) {
-		items = append(items, current[id].view())
-	}
-	web.JSON(w, map[string]any{"items": items})
-}
-
-func (s *Service) get(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	current := s.snapshot()
-	p, ok := current[id]
+func (s *Service) installedPlugin(c httpapi.Request) {
+	item, ok := s.app.Host.Plugins.Lookup(c.PathValue("id"))
 	if !ok {
-		web.Fail(w, 404, "MARKETPLACE_PLUGIN_NOT_INSTALLED")
+		c.Fail(404, "MARKETPLACE_PLUGIN_NOT_INSTALLED")
 		return
 	}
-	switch r.Pattern {
-	case "GET " + base + "/plugins/{id}":
-		web.JSON(w, p.view())
-	case "GET " + base + "/plugins/{id}/runtime-impact":
-		result := current.impact(id)
-		result.Required = nil
-		web.JSON(w, result)
-	default:
-		web.JSON(w, current.impact(id))
+	if item.Issue != nil {
+		code := issueCode(*item.Issue)
+		item.Issue = &code
+	}
+	c.JSON(item)
+}
+
+func (s *Service) impact(uninstall bool) httpapi.Handler {
+	return func(c httpapi.Request) {
+		item, ok := s.app.Host.Plugins.Impact(c.PathValue("id"))
+		if !ok {
+			c.Fail(404, "MARKETPLACE_PLUGIN_NOT_INSTALLED")
+			return
+		}
+		if !uninstall {
+			item.Required = nil
+		}
+		c.JSON(item)
 	}
 }
 
-func (s *Service) operationsList(w http.ResponseWriter, r *http.Request) {
-	web.JSON(w, map[string]any{"items": s.list()})
+func (s *Service) operationsList(c httpapi.Request) {
+	c.JSON(map[string]any{"items": s.list()})
 }
 
-func (s *Service) operation(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
+func (s *Service) operation(c httpapi.Request) {
+	id := c.PathValue("id")
 	if len(id) != 36 || uuid.Validate(id) != nil {
-		invalid(w)
+		invalid(c)
 		return
 	}
 	for _, op := range s.list() {
 		if op.ID == id {
-			web.JSON(w, op)
+			c.JSON(op)
 			return
 		}
 	}
-	web.Fail(w, 404, "MARKETPLACE_PLUGIN_OPERATION_NOT_FOUND")
+	c.Fail(404, "MARKETPLACE_PLUGIN_OPERATION_NOT_FOUND")
 }
 
 type installPreview struct {
@@ -100,39 +93,39 @@ type installPreview struct {
 	Revision string `json:"revision"`
 }
 
-func (s *Service) plan(w http.ResponseWriter, r *http.Request) {
+func (s *Service) plan(c httpapi.Request) {
 	var input struct {
 		catalog.Source
 		Retry             bool     `json:"retry"`
 		OptionalServices  []string `json:"optionalServices"`
 		RecommendOptional bool     `json:"recommendOptional"`
 	}
-	if !web.Decode(w, r, &input) {
+	if !c.Decode(&input) {
 		return
 	}
 	target := input.Source
 	if !catalog.ValidSource(target) || input.RecommendOptional && (input.Retry || input.OptionalServices != nil) || !validSelection(input.OptionalServices) {
-		invalid(w)
+		invalid(c)
 		return
 	}
-	current := s.snapshot()
+	current := s.app.Host.Plugins.Baseline()
 	if input.Retry {
-		ok, err := s.retryable(r.Context(), target, current)
+		ok, err := s.retryable(c.Context(), target, current)
 		if err != nil {
-			web.Fail(w, 500, "HTTP_INTERNAL_ERROR")
+			c.Fail(500, "HTTP_INTERNAL_ERROR")
 			return
 		}
 		if !ok {
-			web.Fail(w, http.StatusConflict, changed)
+			c.Fail(http.StatusConflict, changed)
 			return
 		}
 	}
-	index, err := s.catalogIndex(r.Context())
+	index, err := s.catalogIndex(c.Context())
 	if err != nil {
-		web.Fail(w, 500, "HTTP_INTERNAL_ERROR")
+		c.Fail(500, "HTTP_INTERNAL_ERROR")
 		return
 	}
-	plan, options, err := index.Preview(r.Context(), target, current.baseline(), input.OptionalServices, input.RecommendOptional)
+	plan, options, err := index.Preview(c.Context(), target, current, input.OptionalServices, input.RecommendOptional)
 	translateIssues(&plan)
 	for _, option := range options {
 		if option.Issue != nil {
@@ -140,24 +133,24 @@ func (s *Service) plan(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		web.Fail(w, 500, "HTTP_INTERNAL_ERROR")
+		c.Fail(500, "HTTP_INTERNAL_ERROR")
 		return
 	}
 	// The worker verifies the preview digest before download and again before commit.
-	web.JSON(w, installPreview{Plan: plan, Options: options, Revision: revision(plan)})
+	c.JSON(installPreview{Plan: plan, Options: options, Revision: catalog.Revision(plan)})
 }
 
-func (s *Service) submit(w http.ResponseWriter, c change, observation string) {
-	if !catalog.ValidName(c.PluginID) || observation != "" && (len(observation) != 36 || uuid.Validate(observation) != nil) {
-		invalid(w)
+func (s *Service) submit(c httpapi.Request, mutation change, observation string) {
+	if !catalog.ValidName(mutation.PluginID) || observation != "" && (len(observation) != 36 || uuid.Validate(observation) != nil) {
+		invalid(c)
 		return
 	}
-	op, status, code := s.enqueue(c, observation)
+	op, status, code := s.enqueue(mutation, observation)
 	if code != "" {
-		web.Fail(w, status, code)
+		c.Fail(status, code)
 		return
 	}
-	web.JSONStatus(w, status, op)
+	c.JSONStatus(status, op)
 }
 
 func validSelection(ids []string) bool {
@@ -171,100 +164,100 @@ func validSelection(ids []string) bool {
 	return true
 }
 
-func (s *Service) confirm(w http.ResponseWriter, r *http.Request) {
+func (s *Service) confirm(c httpapi.Request) {
 	var in struct {
 		Target           catalog.Source `json:"target"`
 		OptionalServices []string       `json:"optionalServices"`
 		Revision         string         `json:"revision"`
 		Observation      string         `json:"observationId"`
 	}
-	if !web.Decode(w, r, &in) {
+	if !c.Decode(&in) {
 		return
 	}
 	target := in.Target
 	if !catalog.ValidSource(target) || !validSelection(in.OptionalServices) || !hashPattern.MatchString(in.Revision) {
-		invalid(w)
+		invalid(c)
 		return
 	}
-	s.submit(w, change{Action: "install", PluginID: target.PluginID, Target: &target, Revision: in.Revision, OptionalServices: in.OptionalServices}, in.Observation)
+	s.submit(c, change{Action: "install", PluginID: target.PluginID, Target: &target, Revision: in.Revision, OptionalServices: in.OptionalServices}, in.Observation)
 }
 
-func (s *Service) setEnabled(w http.ResponseWriter, r *http.Request) {
+func (s *Service) setEnabled(c httpapi.Request) {
 	var in struct {
 		Enabled     *bool  `json:"enabled"`
 		Impact      string `json:"impactRevision"`
 		Observation string `json:"observationId"`
 	}
-	if !web.Decode(w, r, &in) {
+	if !c.Decode(&in) {
 		return
 	}
 	if in.Enabled == nil || *in.Enabled && in.Impact != "" || !*in.Enabled && !hashPattern.MatchString(in.Impact) {
-		invalid(w)
+		invalid(c)
 		return
 	}
-	id := r.PathValue("id")
-	if _, ok := s.snapshot()[id]; !ok {
-		web.Fail(w, 404, "MARKETPLACE_PLUGIN_NOT_INSTALLED")
+	id := c.PathValue("id")
+	if _, ok := s.app.Host.Plugins.Lookup(id); !ok {
+		c.Fail(404, "MARKETPLACE_PLUGIN_NOT_INSTALLED")
 		return
 	}
-	s.submit(w, change{Action: "set-enabled", PluginID: id, Enabled: in.Enabled, ImpactRevision: in.Impact}, in.Observation)
+	s.submit(c, change{Action: "set-enabled", PluginID: id, Enabled: in.Enabled, ImpactRevision: in.Impact}, in.Observation)
 }
 
-func (s *Service) remove(w http.ResponseWriter, r *http.Request) {
+func (s *Service) remove(c httpapi.Request) {
 	var in struct {
 		ID          string `json:"pluginId"`
 		Revision    string `json:"revision"`
 		Data        string `json:"data"`
 		Observation string `json:"observationId"`
 	}
-	if !web.Decode(w, r, &in) {
+	if !c.Decode(&in) {
 		return
 	}
 	if !hashPattern.MatchString(in.Revision) || (in.Data != "keep" && in.Data != "clear") {
-		invalid(w)
+		invalid(c)
 		return
 	}
-	s.submit(w, change{Action: "uninstall", PluginID: in.ID, Revision: in.Revision, Data: in.Data}, in.Observation)
+	s.submit(c, change{Action: "uninstall", PluginID: in.ID, Revision: in.Revision, Data: in.Data}, in.Observation)
 }
 
-func (s *Service) clear(w http.ResponseWriter, r *http.Request) {
+func (s *Service) clear(c httpapi.Request) {
 	var in struct {
 		ID          string `json:"pluginId"`
 		Observation string `json:"observationId"`
 	}
-	if !web.Decode(w, r, &in) {
+	if !c.Decode(&in) {
 		return
 	}
-	s.submit(w, change{Action: "clear-data", PluginID: in.ID}, in.Observation)
+	s.submit(c, change{Action: "clear-data", PluginID: in.ID}, in.Observation)
 }
 
-func (s *Service) data(w http.ResponseWriter, r *http.Request) {
-	items, err := s.retained(r.Context())
+func (s *Service) data(c httpapi.Request) {
+	items, err := s.retained(c.Context())
 	if err != nil {
-		web.Fail(w, 500, "HTTP_INTERNAL_ERROR")
+		c.Fail(500, "HTTP_INTERNAL_ERROR")
 		return
 	}
-	web.JSON(w, map[string]any{"items": items})
+	c.JSON(map[string]any{"items": items})
 }
 
-func (s *Service) installAttempts(w http.ResponseWriter, r *http.Request) {
-	items, err := s.attempts(r.Context())
+func (s *Service) installAttempts(c httpapi.Request) {
+	items, err := s.attempts(c.Context())
 	if err != nil {
-		web.Fail(w, 500, "HTTP_INTERNAL_ERROR")
+		c.Fail(500, "HTTP_INTERNAL_ERROR")
 		return
 	}
-	web.JSON(w, map[string]any{"items": items})
+	c.JSON(map[string]any{"items": items})
 }
 
-func (s *Service) dismiss(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
+func (s *Service) dismiss(c httpapi.Request) {
+	id := c.PathValue("id")
 	if !catalog.ValidName(id) {
-		invalid(w)
+		invalid(c)
 		return
 	}
-	if _, err := s.DB.ExecContext(r.Context(), "DELETE FROM market_attempts WHERE plugin_id=? AND state!='installing'", id); err != nil {
-		web.Fail(w, 500, "HTTP_INTERNAL_ERROR")
+	if err := s.dismissAttempt(c.Context(), id); err != nil {
+		c.Fail(500, "HTTP_INTERNAL_ERROR")
 		return
 	}
-	w.WriteHeader(204)
+	c.NoContent()
 }

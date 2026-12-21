@@ -3,23 +3,23 @@
 	import { computed, useTemplateRef, type Component } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { UiButton } from '../../ui/components/ui-components-api.js';
-	import type { MarketplaceDependencyBlock, MarketplacePlugin } from './marketplace-types.js';
+	import type { PluginDependencyBlock, InstalledPlugin } from '../../plugin/registry/registry-types.js';
 	import MarketplaceStatusBadge from './MarketplaceStatusBadge.vue';
-	import { PluginStatus } from '../../plugin/runtime/plugin-state-types.js';
+	import { PluginStatus } from '../../plugin/services/plugin-state-types.js';
 	import { marketplaceStatusTones } from './marketplace-presentation.js';
 
 	const props = defineProps<{
 		name: string;
 		pluginId?: string;
 		description?: string;
-		kind: MarketplacePlugin['kind'];
+		kind: InstalledPlugin['kind'];
 		status: PluginStatus;
 		icon?: Component;
 		color?: string;
 		version: string;
 		builtin?: boolean;
 		openable?: boolean;
-		recovery?: { kind: MarketplaceDependencyBlock['reason'] | 'multiple'; pending: boolean };
+		recovery?: { kind: PluginDependencyBlock['reason'] | 'multiple'; pending: boolean };
 		updateVersion?: string;
 		updateDisabled?: boolean;
 		actionBusy?: boolean;

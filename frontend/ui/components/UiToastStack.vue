@@ -16,7 +16,7 @@
 	import { useUiMotion } from '../motion/ui-motion-api.js';
 	import { useToastClearance } from '../interaction/ui-toast-boundary-api.js';
 	import { useOverlayTarget } from '../interaction/ui-overlay-api.js';
-	import { compactViewportQuery, useVisibleViewport } from '../../platform/viewport/viewport-api.js';
+	import { compactViewportQuery, useVisibleViewport } from '../../infra/viewport/viewport-api.js';
 
 	defineOptions({ inheritAttrs: false });
 	const props = withDefaults(defineProps<UiToastStackProps>(), { duration: 5000 });

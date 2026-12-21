@@ -1,14 +1,15 @@
+import { readStorage } from '../../infra/storage/storage-api.js';
 import { computed, shallowReactive, shallowRef, type Component, type ComputedRef, type Ref } from 'vue';
 import { useStorage } from '@vueuse/core';
 import { z } from 'zod';
-import { LayoutProfileSchema, resolveLayoutProfile, type LayoutProfile } from '../../platform/viewport/viewport-api.js';
+import { LayoutProfileSchema, resolveLayoutProfile, type LayoutProfile } from '../../infra/viewport/viewport-api.js';
 import type { DismissLayer } from '../../ui/interaction/ui-dismiss-layer-api.js';
-import type { LogApi } from '../../platform/log/log-api.js';
-import type { PluginViewApi } from '../../plugin/runtime/plugin-view-api.js';
+import type { LogApi } from '../../system/log/log-api.js';
+import type { PluginViewApi } from '../../plugin/services/plugin-view-api.js';
 import { PluginViewScope, type PluginComponentEntry } from '../../plugin/runtime/plugin-browser-api.js';
 
 import { WindowChrome } from './window-chrome.js';
-import type { PluginWindowApi, PluginWindowState } from '../../plugin/runtime/plugin-window-api.js';
+import type { PluginWindowApi, PluginWindowState } from '../../plugin/services/plugin-window-api.js';
 
 const BoundsSchema = z.strictObject({
 	x: z.number(),
@@ -217,7 +218,7 @@ export class WindowApi {
 		// Another tab may have saved since this window was opened. Merge at the
 		// explicit save boundary, without moving any already open windows.
 		try {
-			const raw = globalThis.localStorage?.getItem(windowBoundsKey);
+			const raw = readStorage('localStorage', windowBoundsKey);
 			if (raw === null) return {};
 			if (raw !== undefined) return PlacementsSchema.parse(JSON.parse(raw));
 		} catch {

@@ -2,7 +2,7 @@
 	import { computed, onScopeDispose, ref, useId, watch } from 'vue';
 	import { Copy, Ellipsis, Globe, Pencil, Plus, RotateCw, ShieldCheck, Trash2 } from '@lucide/vue';
 	import { useI18n } from 'vue-i18n';
-	import type { LogApi } from '../../platform/log/log-api.js';
+	import type { PluginBrowserLogApi } from '../../plugin/services/plugin-log-api.js';
 	import type { MarketplaceRepository } from './marketplace-catalog-types.js';
 	import { MarketplaceAddRepositorySchema, MarketplaceUpdateRepositorySchema } from './marketplace-http-types.js';
 	import {
@@ -30,7 +30,7 @@
 		repositories: readonly MarketplaceRepository[];
 		query?: string;
 		minimized: boolean;
-		log: Pick<LogApi, 'report'>;
+		log: Pick<PluginBrowserLogApi, 'report'>;
 	}>();
 	const emit = defineEmits<{ clearSearch: [] }>();
 	const { t } = useI18n({ useScope: 'global' });
@@ -78,7 +78,7 @@
 	);
 
 	function report(code: string): void {
-		log.report({ source: 'marketplace', code, level: 'error', userVisible: true });
+		log.report({ code, level: 'error', userVisible: true });
 	}
 
 	function addressParts(value: string): string[] {
@@ -107,7 +107,6 @@
 		if (disposed || minimized) return;
 		manualCopy.value = undefined;
 		log.report({
-			source: 'marketplace',
 			code: 'MARKETPLACE_REPOSITORY_URL_COPIED',
 			level: 'info',
 			userVisible: true,

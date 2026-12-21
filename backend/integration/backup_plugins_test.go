@@ -117,15 +117,15 @@ func backupAcrossHosts(t *testing.T, disabled bool) {
 		t.Fatal("unsafe or incomplete preview")
 	}
 	// Other installed dependencies can contribute their own backup data.
-	tables := map[string]string{}
+	tables := map[[2]string]bool{}
 	for _, item := range preview.Tables {
-		tables[item.PluginID] = item.Table
+		tables[[2]string{item.PluginID, item.Table}] = true
 	}
-	if tables["@nexus-terminal/settings"] != "preferences" {
+	if !tables[[2]string{"@nexus-terminal/settings", "preferences"}] || !tables[[2]string{"@nexus-terminal/settings", "storage"}] {
 		t.Fatal("missing preferences in backup preview")
 	}
 	for _, id := range []string{workspace, fileManagerID, "@nexus-terminal/connections", "@nexus-terminal/credentials"} {
-		if tables[id] != "storage" {
+		if !tables[[2]string{id, "storage"}] {
 			t.Fatalf("missing %s storage in backup preview", id)
 		}
 	}

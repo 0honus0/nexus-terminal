@@ -3,19 +3,14 @@ package settings
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"math"
-	"net/http"
 	"reflect"
-
-	"github.com/0honus0/nexus-terminal/backend/internal/platform/web"
 )
 
 // Layouts are read on desktop startup and on write conflicts. They are never
 // part of the subscribed settings snapshot.
 const (
-	layoutPath  = settingsPath + "/layout"
 	maxDockPins = 1024
 	desktopRows = 6
 	wideColumns = 12
@@ -109,98 +104,38 @@ func validLayout(layout map[string]any) bool {
 	return true
 }
 
-func (s *Service) readLayout(ctx context.Context) (layoutSnapshot, error) {
-	var saved layoutSnapshot
-	var raw string
-	err := s.DB.QueryRowContext(ctx, "SELECT revision,value FROM desktop_layout WHERE id='owner'").Scan(&saved.Revision, &raw)
+var errLayoutConflict = errors.New("desktop layout changed")
+
+func (s *Service) saveLayout(ctx context.Context, input layoutSnapshot) (layoutSnapshot, error) {
+	current, err := s.readLayout(ctx)
+	if err != nil {
+		return layoutSnapshot{}, err
+	}
+	if input.Revision != current.Revision {
+		return current, errLayoutConflict
+	}
+	if reflect.DeepEqual(input.Layout, current.Layout) {
+		return current, nil
+	}
+	revision, err := s.storeLayout(ctx, input)
 	if errors.Is(err, sql.ErrNoRows) {
-		return saved, nil
+		latest, readErr := s.readLayout(ctx)
+		if readErr != nil {
+			return layoutSnapshot{}, readErr
+		}
+		return latest, errLayoutConflict
 	}
 	if err != nil {
-		return saved, err
+		return layoutSnapshot{}, err
 	}
-	if json.Unmarshal([]byte(raw), &saved.Layout) != nil || !validLayout(saved.Layout) {
-		return layoutSnapshot{}, errInvalid
-	}
-	return saved, nil
-}
-
-func (s *Service) layout(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Revision *int64         `json:"revision"`
-		Layout   map[string]any `json:"layout"`
-	}
-	if r.Method == http.MethodPut {
-		if !web.Decode(w, r, &input) {
-			return
-		}
-		if input.Revision == nil || *input.Revision < 0 || !validLayout(input.Layout) {
-			web.Fail(w, 400, "HTTP_INVALID_REQUEST")
-			return
-		}
-	}
-	current, err := s.readLayout(r.Context())
-	if err != nil {
-		web.Fail(w, 500, "HTTP_INTERNAL_ERROR")
-		return
-	}
-	if input.Revision != nil {
-		if *input.Revision != current.Revision {
-			web.JSONStatus(w, 409, current)
-			return
-		}
-		if !reflect.DeepEqual(input.Layout, current.Layout) {
-			raw, err := json.Marshal(input.Layout)
-			if err != nil {
-				web.Fail(w, 400, "HTTP_INVALID_REQUEST")
-				return
-			}
-			var rev int64
-			err = s.DB.QueryRowContext(r.Context(), `INSERT INTO desktop_layout(id,revision,value) VALUES('owner',1,?)
-			ON CONFLICT(id) DO UPDATE SET revision=revision+1,value=excluded.value WHERE revision=? RETURNING revision`,
-				string(raw), current.Revision).Scan(&rev)
-			if errors.Is(err, sql.ErrNoRows) {
-				if latest, e := s.readLayout(r.Context()); e == nil {
-					web.JSONStatus(w, 409, latest)
-					return
-				}
-			}
-			if err != nil {
-				web.Fail(w, 500, "HTTP_INTERNAL_ERROR")
-				return
-			}
-			current = layoutSnapshot{rev, input.Layout}
-		}
-	}
-	web.JSON(w, current)
-}
-
-// Change only the specified entries so concurrent pins never replace a peer's list.
-func (s *Service) pins(w http.ResponseWriter, r *http.Request) {
-	var change map[string]any
-	if !web.Decode(w, r, &change) {
-		return
-	}
-	_, ok := change["pinned"].(bool)
-	if len(change) != 2 || !ok || !validField("dockPins", change["keys"]) || len(change["keys"].([]any)) == 0 {
-		web.Fail(w, 400, "HTTP_INVALID_REQUEST")
-		return
-	}
-	saved, err := s.update(r.Context(), changePins, change)
-	if errors.Is(err, errTooManyPins) {
-		web.Fail(w, 400, "HTTP_INVALID_REQUEST")
-		return
-	}
-	if err != nil {
-		web.Fail(w, 500, "HTTP_INTERNAL_ERROR")
-		return
-	}
-	web.JSON(w, saved)
+	input.Revision = revision
+	return input, nil
 }
 
 var errTooManyPins = errors.New("too many dock pins")
 
-func changedPins(current, keys []any, pinned bool) []any {
+func applyPins(preferences map[string]any, keys []any, pinned bool) error {
+	current, _ := preferences["dockPins"].([]any)
 	requested := make(map[any]bool)
 	for _, key := range keys {
 		requested[key] = true
@@ -219,5 +154,13 @@ func changedPins(current, keys []any, pinned bool) []any {
 			}
 		}
 	}
-	return result
+	if len(result) > maxDockPins {
+		return errTooManyPins
+	}
+	if len(result) == 0 {
+		delete(preferences, "dockPins")
+	} else {
+		preferences["dockPins"] = result
+	}
+	return nil
 }

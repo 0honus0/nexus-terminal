@@ -4,7 +4,7 @@
 	import interact from 'interactjs';
 	import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import type { LogApi } from '../../platform/log/log-api.js';
+	import type { LogApi } from '../../system/log/log-api.js';
 	import { PluginView } from '../../plugin/runtime/plugin-browser-api.js';
 	import { provideDismissLayers } from '../../ui/interaction/ui-dismiss-layer-api.js';
 	import { UiButton } from '../../ui/components/ui-base-api.js';

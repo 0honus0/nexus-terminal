@@ -1,27 +1,28 @@
+import {
+	installedPluginsPath,
+	settingsBase,
+	settingsLayoutPath,
+	settingsPinsPath,
+	SettingsTopic,
+	MarketplaceInventoryTopic,
+	MarketplaceCleanupTopic,
+	MarketplaceOperationsTopic,
+} from '../fixtures/builtin-api.js';
 import { randomUUID } from 'node:crypto';
 import { chromium, test as base, type WebSocketRoute } from '@playwright/test';
-import { marketplaceFrontendBase } from '../../frontend/app/marketplace/marketplace-http-types.js';
-import {
-	MarketplaceCleanupTopic,
-	MarketplaceFrontendsTopic,
-	MarketplaceOperationsTopic,
-	MarketplacePluginId,
-	type MarketplaceOperation,
-} from '../../frontend/app/marketplace/marketplace-types.js';
-import { PluginRuntimeStateTopic, type PluginRuntimeInfo } from '../../frontend/plugin/runtime/plugin-state-types.js';
+import { pluginFrontendBase } from '../../frontend/plugin/registry/registry-http-types.js';
+import { type MarketplaceOperation } from '../../frontend/app/marketplace/marketplace-types.js';
+import { PluginFrontendsTopic } from '../../frontend/plugin/registry/registry-types.js';
+import { MarketplacePluginId } from '../../frontend/app/marketplace/marketplace-types.js';
+import { PluginRuntimeStateTopic, type PluginRuntimeInfo } from '../../frontend/plugin/services/plugin-state-types.js';
 import {
 	DesktopLayoutSnapshotSchema,
 	type DesktopLayoutSnapshot,
 	type DesktopLayout,
-} from '../../frontend/desktop/home/desktop-layout-types.js';
-import {
-	DockPinsChangeSchema,
-	settingsBase,
-	settingsLayoutPath,
-	settingsPinsPath,
-} from '../../frontend/app/settings/settings-http-types.js';
-import { defaultSettings, SettingsPatchSchema, SettingsTopic } from '../../frontend/app/settings/settings-types.js';
-import { StateCommandSchema, stateTopicKey, type StateTopic } from '../../frontend/platform/state/state-ws-types.js';
+} from '../../frontend/system/layout/desktop-layout-types.js';
+import { DockPinsChangeSchema } from '../../frontend/app/settings/settings-http-types.js';
+import { defaultSettings, SettingsPatchSchema } from '../../frontend/system/preferences/settings-types.js';
+import { StateCommandSchema, stateTopicKey, type StateTopic } from '../../frontend/system/state/state-ws-types.js';
 import manifest from '../fixtures/plugins/test/package.json' with { type: 'json' };
 import { testPluginEntry } from './frontend-fixture.js';
 
@@ -33,6 +34,8 @@ interface HostFixture {
 	setPins(pins: string[]): void;
 	pins(): string[];
 	setRestartRequired(value: boolean): void;
+	inventoryRevision(): string;
+	changeInventory(): void;
 	setPluginVersion(version: string | null): void;
 	setOperations(operations: MarketplaceOperation[]): void;
 	setRuntime(runtime: PluginRuntimeInfo[]): void;
@@ -59,10 +62,11 @@ export const browserTest = cdp
 export const test = browserTest.extend<{ host: HostFixture }>({
 	async host({ page }, use) {
 		const market = '/api/plugins/' + encodeURIComponent(MarketplacePluginId);
-		const entry = marketplaceFrontendBase + '/' + encodeURIComponent(manifest.name);
+		const entry = pluginFrontendBase + '/' + encodeURIComponent(manifest.name);
 		let saved: DesktopLayoutSnapshot = { revision: 0, layout: null };
 		let preferences = { revision: 1, preferences: { ...defaultSettings } };
 		let version: string | null = manifest.version;
+		let inventoryRevision = 'initial';
 		let operations: MarketplaceOperation[] = [];
 		let restartRequired = false;
 		let runtime: PluginRuntimeInfo[] = [];
@@ -81,7 +85,7 @@ export const test = browserTest.extend<{ host: HostFixture }>({
 
 		function publishPlugins(): void {
 			publish(
-				MarketplaceFrontendsTopic,
+				PluginFrontendsTopic,
 				version
 					? [
 							{
@@ -134,10 +138,13 @@ export const test = browserTest.extend<{ host: HostFixture }>({
 			}
 			await route.fulfill({ json: preferences });
 		});
+		await page.route('**' + installedPluginsPath, (route) =>
+			route.fulfill({ json: { revision: inventoryRevision, items: [] } }),
+		);
 		for (const path of [
 			'/repositories',
 			'/plugins',
-			'/manager/plugins',
+
 			'/manager/operations',
 			'/manager/retained-data',
 			'/manager/install-attempts',
@@ -163,7 +170,8 @@ export const test = browserTest.extend<{ host: HostFixture }>({
 					return;
 				}
 				subscribed.add(key);
-				if (key === stateTopicKey(MarketplaceFrontendsTopic)) publishPlugins();
+				if (key === stateTopicKey(PluginFrontendsTopic)) publishPlugins();
+				else if (key === stateTopicKey(MarketplaceInventoryTopic)) publish(topic, inventoryRevision);
 				else if (key === stateTopicKey(SettingsTopic)) publish(topic, preferences);
 				else if (key === stateTopicKey(PluginRuntimeStateTopic)) publish(topic, runtime);
 				else if (key === stateTopicKey(MarketplaceCleanupTopic)) publish(topic, { restartRequired });
@@ -184,6 +192,13 @@ export const test = browserTest.extend<{ host: HostFixture }>({
 			setRestartRequired(value) {
 				restartRequired = value;
 				publish(MarketplaceCleanupTopic, { restartRequired });
+			},
+
+			inventoryRevision: () => inventoryRevision,
+
+			changeInventory() {
+				inventoryRevision = randomUUID();
+				publish(MarketplaceInventoryTopic, inventoryRevision);
 			},
 
 			setPluginVersion(next) {

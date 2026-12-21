@@ -2,8 +2,9 @@ package backup
 
 import (
 	"bytes"
-	"database/sql"
+	"context"
 	"encoding/json"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -13,46 +14,91 @@ import (
 	"time"
 
 	"github.com/0honus0/nexus-terminal/backend/internal/app/settings"
-	"github.com/0honus0/nexus-terminal/backend/internal/platform/storage"
-	"github.com/0honus0/nexus-terminal/backend/internal/plugin/runtime"
+	"github.com/0honus0/nexus-terminal/backend/internal/hostapi"
+	"github.com/0honus0/nexus-terminal/backend/internal/infra/httpserver"
+	"github.com/0honus0/nexus-terminal/backend/internal/infra/httpserver/api"
+	"github.com/0honus0/nexus-terminal/backend/internal/infra/sqlite"
+	"github.com/0honus0/nexus-terminal/backend/internal/plugin/registry/api"
+	"github.com/0honus0/nexus-terminal/backend/internal/plugin/store"
+	"github.com/0honus0/nexus-terminal/backend/internal/system/module"
+
 	"github.com/google/uuid"
-	_ "modernc.org/sqlite"
 )
 
-const settingsPath = "/api/plugins/%40nexus-terminal%2Fsettings/preferences"
+const (
+	settingsRoot = "/settings"
+	settingsPath = settingsRoot + "/preferences"
+	backupPath   = "/backup"
+)
 
 type snapshot struct {
 	Preferences map[string]any
 	Revision    int64
 }
 
-func host(t *testing.T, publish func(string, string, any)) (*Service, *http.ServeMux) {
+// Unit tests add synthetic packages to a document-only snapshot.
+// Loader tests cover the complete registry and real mutation lock.
+type emptyRegistry struct{ registryapi.Registry }
+
+func (emptyRegistry) Inventory() registryapi.Inventory { return registryapi.Inventory{} }
+func (emptyRegistry) ValidReference(_, provider string, deps map[string]string) bool {
+	return deps[provider] != ""
+}
+func (emptyRegistry) WithPluginData(_ context.Context, _ string, roots []string, run func() error) error {
+	if len(roots) != 0 {
+		return errDependency
+	}
+	return run()
+}
+
+type publishFunc func(string, string, any)
+
+func (p publishFunc) Publish(topic string, value any) { p(PluginID, topic, value) }
+
+func host(t *testing.T, publish func(string, string, any)) (*Service, http.Handler) {
 	t.Helper()
-	db, err := sql.Open("sqlite", ":memory:")
+	database, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "host.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
-	prefs := &settings.Service{DB: db, Publish: publish}
-	if err := prefs.Init(t.Context()); err != nil {
+	t.Cleanup(func() { database.Close() })
+	records := &store.Service{KeyPath: filepath.Join(t.TempDir(), "test.key")}
+	routes := new(httpserver.Router)
+	prefs := new(settings.Service)
+	if err := prefs.Register(&hostapi.AppContext{ID: settings.PluginID, HTTP: httpserver.Routes(routes.Group(settingsRoot)), Host: hostapi.Extensions{Documents: records.Documents(settings.PluginID), DB: database.Scope(settings.PluginID)}}); err != nil {
 		t.Fatal(err)
 	}
-	store := &storage.Service{DB: db, KeyPath: filepath.Join(t.TempDir(), "test.key")}
-	runtime := &runtime.Service{Storage: store, Directory: t.TempDir()}
-	if err := runtime.Init(t.Context()); err != nil {
+	if err := records.Register(&module.Context{DB: database.Scope("store")}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(runtime.Close)
-	s := &Service{DB: db, Publish: publish, Settings: prefs, Storage: store}
+	s := new(Service)
 	t.Cleanup(s.Close)
-	mux := http.NewServeMux()
-	prefs.Register(mux)
-	s.Register(mux)
+	if err := s.Register(&hostapi.AppContext{ID: PluginID, Log: slog.Default(), State: publishFunc(publish), HTTP: httpserver.Routes(routes.Group(backupPath)),
+		Host: hostapi.Extensions{Plugins: emptyRegistry{}, Snapshot: records, Documents: records.Documents(PluginID), DB: database.Scope(PluginID)}}); err != nil {
+		t.Fatal(err)
+	}
+	mux, err := routes.Build(func(next http.Handler) http.Handler { return next }, http.NotFoundHandler())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Initialize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	unsubscribe, err := prefs.Subscribe(t.Context(), func(name string, value any) { publish(settings.PluginID, name, value) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(unsubscribe)
+	if err := records.Init(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Init(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	return s, mux
 }
 
-func call(t *testing.T, mux *http.ServeMux, method, path string, body any, status int, dst any) {
+func call(t *testing.T, mux http.Handler, method, path string, body any, status int, dst any) {
 	t.Helper()
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -74,13 +120,23 @@ func call(t *testing.T, mux *http.ServeMux, method, path string, body any, statu
 
 func TestBackupLifecycle(t *testing.T) {
 	var events []string
+	var initialStatuses int
+	var holdPublication <-chan struct{}
 	s, mux := host(t, func(id, name string, value any) {
+		if id == settings.PluginID && holdPublication != nil {
+			<-holdPublication
+		}
 		if id == PluginID && name == "backup.status" {
 			if job := value.(jobStatus).Job; job != nil {
 				events = append(events, job.State)
+			} else {
+				initialStatuses++
 			}
 		}
 	})
+	if initialStatuses != 1 {
+		t.Fatalf("got %d initial backup snapshots, want 1", initialStatuses)
+	}
 	var initial snapshot
 	call(t, mux, "GET", settingsPath, nil, 200, &initial)
 	var status jobStatus
@@ -138,7 +194,7 @@ func TestBackupLifecycle(t *testing.T) {
 	func() {
 		release := make(chan struct{})
 		defer close(release)
-		s.Settings.Publish = func(string, string, any) { <-release }
+		holdPublication = release
 		call(t, mux, "POST", backupPath+"/restore", req, 202, &job)
 		if uuid.Validate(job.ID) != nil || job.ID != plan.JobID || job.State != "restoring" {
 			t.Fatalf("incorrect job: %+v", job)
@@ -197,7 +253,7 @@ func TestArchiveRejectsUnsupportedEntries(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := parseArchive(raw); err == nil {
+		if _, err := s.parseArchive(raw); err == nil {
 			t.Fatalf("accepted unsupported archive %s", raw)
 		}
 	}
@@ -209,12 +265,14 @@ func TestRestoreFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DB.Close(); err != nil {
+	if err := s.app.Host.DB.SQL().Close(); err != nil {
 		t.Fatal(err)
 	}
-	if !s.begin(httptest.NewRecorder()) {
-		t.Fatal("busy")
-	}
+	httpserver.Handle(func(c httpapi.Request) {
+		if !s.begin(c) {
+			t.Fatal("busy")
+		}
+	})(httptest.NewRecorder(), httptest.NewRequest("POST", "/", nil))
 	job := restoreJob{ID: uuid.NewString(), State: "restoring"}
 	s.apply(job, values)
 	var status jobStatus

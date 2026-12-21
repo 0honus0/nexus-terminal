@@ -274,8 +274,8 @@ func TestNativeFileManagerImpact(t *testing.T) {
 	check(200)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	ws := c.subscribe(t, ctx, marketID, "marketplace.frontends")
-	before := snapshot[[]struct{ PluginID string }](t, ctx, ws, "marketplace.frontends")
+	ws := c.subscribe(t, ctx, "", "plugin.frontends")
+	before := snapshot[[]struct{ PluginID string }](t, ctx, ws, "plugin.frontends")
 	h.crash(t)
 	if _, _, err := ws.Read(ctx); err == nil || ctx.Err() != nil {
 		t.Fatal("host crash did not promptly disconnect the subscriber")
@@ -307,8 +307,8 @@ func TestNativeFileManagerImpact(t *testing.T) {
 	addFiles()
 	recovered, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	ws = c.subscribe(t, recovered, marketID, "marketplace.frontends")
-	after := snapshot[[]struct{ PluginID string }](t, recovered, ws, "marketplace.frontends")
+	ws = c.subscribe(t, recovered, "", "plugin.frontends")
+	after := snapshot[[]struct{ PluginID string }](t, recovered, ws, "plugin.frontends")
 	if !slices.Equal(before, after) {
 		t.Fatalf("frontend set changed after repair: %v -> %v", before, after)
 	}

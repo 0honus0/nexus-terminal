@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0honus0/nexus-terminal/backend/internal/platform/auth"
 	"github.com/0honus0/nexus-terminal/backend/internal/plugin/native"
+	"github.com/0honus0/nexus-terminal/backend/internal/system/auth/login"
 )
 
 func TestFrontendEntrySelection(t *testing.T) {
@@ -66,7 +66,7 @@ func TestNativeManifestShape(t *testing.T) {
 		}
 	}
 	pkg.Nexus.Entry = Entry{Backend: "native/backend.so"}
-	pkg.Nexus.Login = &auth.LoginSpec{ID: "example", Start: "begin", Finish: "end"}
+	pkg.Nexus.Login = &login.Spec{ID: "example", Start: "begin", Finish: "end"}
 	if pkg.Native() {
 		t.Fatal("accepted unsupported authentication provider")
 	}
@@ -182,7 +182,7 @@ func TestNativeInstallPlan(t *testing.T) {
 
 func TestLoginRequiresDualEntryRegardlessOfPackageName(t *testing.T) {
 	m := example("sample", "1.0.0", nil).Package
-	m.Nexus.Login = &auth.LoginSpec{ID: "example", Start: "begin", Finish: "end"}
+	m.Nexus.Login = &login.Spec{ID: "example", Start: "begin", Finish: "end"}
 	for _, id := range []string{"@test/login", "@other/custom", "unrelated"} {
 		m.Name = id
 		m.Nexus.Entry = Entry{Frontend: "web/index.js", Backend: "native/backend.so"}
@@ -203,7 +203,7 @@ func TestLoginRequiresDualEntryRegardlessOfPackageName(t *testing.T) {
 func TestLoginDeclarationValidation(t *testing.T) {
 	m := example("@example/login", "1.0.0", nil).Package
 	m.Nexus.Entry = Entry{Frontend: "web/index.js", Backend: "native/backend.so"}
-	for _, spec := range []auth.LoginSpec{
+	for _, spec := range []login.Spec{
 		{ID: "password", Start: "begin", Finish: "end"},
 		{ID: "invalid/path", Start: "begin", Finish: "end"},
 		{ID: "ok", Start: "begin", Finish: "begin"},

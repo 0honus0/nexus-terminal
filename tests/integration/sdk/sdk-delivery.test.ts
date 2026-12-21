@@ -20,15 +20,13 @@ import pkg from '../../../package.json' with { type: 'json' };
 import { GoHost } from '../../fixtures/go-host.js';
 import { MarketplaceRepositorySchema } from '../../../frontend/app/marketplace/marketplace-catalog-types.js';
 import {
-	MarketplacePluginListSchema,
+	InstalledPluginListSchema,
 	MarketplaceRuntimeImpactSchema,
 	MarketplaceUninstallPlanSchema,
 } from '../../../frontend/app/marketplace/marketplace-http-types.js';
 import { MarketplaceInstallPlanSchema } from '../../../frontend/app/marketplace/marketplace-install-types.js';
-import {
-	MarketplaceOperationSchema,
-	MarketplacePluginId,
-} from '../../../frontend/app/marketplace/marketplace-types.js';
+import { MarketplaceOperationSchema } from '../../../frontend/app/marketplace/marketplace-types.js';
+import { MarketplacePluginId } from '../../../frontend/app/marketplace/marketplace-types.js';
 
 import fixture from '../../fixtures/plugins/test/package.json' with { type: 'json' };
 import { backendProxy } from '../../../vite.config.js';
@@ -343,6 +341,6 @@ test('独立项目使用浏览器 SDK 编译插件，经 Go 宿主市场安装�
 	await expect(launcher).toBeVisible();
 	const removal = MarketplaceUninstallPlanSchema.parse(await (await call(endpoint + '/uninstall-plan')).json());
 	await operation(manager + '/uninstall', { pluginId, data: 'keep', revision: removal.revision });
-	assert.deepEqual(MarketplacePluginListSchema.parse(await (await call(manager + '/plugins')).json()).items, []);
+	assert.deepEqual(InstalledPluginListSchema.parse(await (await call(manager + '/plugins')).json()).items, []);
 	await expect(launcher).toHaveCount(0);
 });

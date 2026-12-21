@@ -10,7 +10,7 @@
 		vSelectableAction,
 	} from '../../ui/components/ui-components-api.js';
 	import type { MarketplaceCatalogPlugin, MarketplaceRepository } from './marketplace-catalog-types.js';
-	import type { MarketplacePlugin } from './marketplace-types.js';
+	import type { InstalledPlugin } from '../../plugin/registry/registry-types.js';
 	import {
 		defaultMarketplaceRelease,
 		marketplaceDescription,
@@ -22,7 +22,7 @@
 
 	const props = defineProps<{
 		plugins?: readonly MarketplaceCatalogPlugin[];
-		installed?: readonly MarketplacePlugin[];
+		installed?: readonly InstalledPlugin[];
 		repositories?: readonly MarketplaceRepository[];
 		query: string;
 		refreshing: boolean;

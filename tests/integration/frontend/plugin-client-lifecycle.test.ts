@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
-import { PluginWsClient } from '../../../frontend/plugin/runtime/plugin-ws-client-api.js';
-import { PluginHttpClient } from '../../../frontend/plugin/runtime/plugin-http-client-api.js';
-import { Tasks, type TaskEvent } from '../../../frontend/platform/task/task-api.js';
+import { PluginScope } from '../../../frontend/plugin/services/plugin-api.js';
+import { PluginWsClient } from '../../../frontend/plugin/services/plugin-ws-client-api.js';
+import { PluginHttpClient } from '../../../frontend/plugin/services/plugin-http-client-api.js';
+import { Tasks, type TaskEvent } from '../../../frontend/system/task/task-api.js';
 import type { UseWebSocketOptions } from '@vueuse/core';
 
 const mock = vi.hoisted(() => ({

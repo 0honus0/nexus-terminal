@@ -1,9 +1,9 @@
 import { expect, test } from './plugin-host-fixture.js';
-import { marketplaceFrontendBase } from '../../frontend/app/marketplace/marketplace-http-types.js';
+import { pluginFrontendBase } from '../../frontend/plugin/registry/registry-http-types.js';
 
 test.beforeEach(async ({ page, host: _host }) => {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
-	await page.route('**' + marketplaceFrontendBase + '/*/*/index.js', (route) =>
+	await page.route('**' + pluginFrontendBase + '/*/*/index.js', (route) =>
 		route.fulfill({
 			contentType: 'application/javascript',
 			body: `

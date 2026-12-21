@@ -1,8 +1,8 @@
 <script setup lang="ts">
 	import { useElementSize, useEventListener } from '@vueuse/core';
 	import { ref, watch } from 'vue';
-	import type { LogApi } from '../../platform/log/log-api.js';
-	import { useVisibleViewport, type LayoutProfile } from '../../platform/viewport/viewport-api.js';
+	import type { LogApi } from '../../system/log/log-api.js';
+	import { useVisibleViewport, type LayoutProfile } from '../../infra/viewport/viewport-api.js';
 	import { useOverlayVisibility } from '../../ui/interaction/ui-dismiss-layer-api.js';
 	import type { WindowApi } from './window-manager.js';
 	import WindowFrame from './WindowFrame.vue';

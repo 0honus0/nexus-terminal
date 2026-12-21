@@ -1,7 +1,7 @@
 import { GridStackEngine, Utils, type GridStackNode } from 'gridstack';
-import { desktopRows, LayoutProfiles } from './desktop-grid.js';
-import { type LayoutProfile } from '../../platform/viewport/viewport-api.js';
-import type { DesktopPage, DesktopTile } from './desktop-layout-types.js';
+import { desktopRows, LayoutProfiles } from '../../system/layout/desktop-grid-api.js';
+import { type LayoutProfile } from '../../infra/viewport/viewport-api.js';
+import type { DesktopPage, DesktopTile } from '../../system/layout/desktop-layout-types.js';
 
 interface DesktopGridMetrics {
 	readonly cellHeight: number;

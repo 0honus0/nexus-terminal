@@ -55,6 +55,8 @@ typedef struct {
 
 /* Both tables are borrowed during initialization. Copy the host table by
  * value and pass its opaque host_ctx back unchanged. Calls may be concurrent.
+ * Host calls must be synchronous on the thread executing the plugin entry.
+ * A worker, including one started by an earlier request, has no callback scope.
  * If initialization fails the plugin releases its own resources. The optional
  * shutdown runs once after calls drain and callbacks are disabled. */
 int nexus_plugin_init(const nexus_host_api *host, nexus_plugin_api *plugin);

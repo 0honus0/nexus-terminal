@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/0honus0/nexus-terminal/backend/internal/platform/version"
+	"github.com/0honus0/nexus-terminal/backend/internal/system/version"
 	"github.com/Masterminds/semver/v3"
 )
 

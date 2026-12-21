@@ -4,10 +4,10 @@
 	import { computed, nextTick, onScopeDispose, ref, shallowRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import type { z } from 'zod';
-	import type { LogApi } from '../../platform/log/log-api.js';
-	import type { StateClient } from '../../platform/state/state-api.js';
+	import type { PluginBrowserLogApi } from '../../plugin/services/plugin-log-api.js';
+	import type { PluginStateClientApi } from '../../plugin/services/plugin-state-client-api.js';
 	import { UiButton, UiDialog, UiField, UiInput, UiSection } from '../../ui/components/ui-components-api.js';
-	import { CodedError } from '../../platform/errors/error-api.js';
+	import { CodedError } from '../../infra/errors/error-api.js';
 
 	import { BackupTargetError, type BackupApi } from './backup-service.js';
 	import {
@@ -23,8 +23,8 @@
 
 	const { api, log, state } = defineProps<{
 		api: BackupApi;
-		log: Pick<LogApi, 'report'>;
-		state?: Pick<StateClient, 'subscribe'>;
+		log: Pick<PluginBrowserLogApi, 'report'>;
+		state: PluginStateClientApi;
 	}>();
 	const { t, locale } = useI18n({ useScope: 'global' });
 	const lifetime = new AbortController();
@@ -76,7 +76,6 @@
 		expectedJobId = undefined;
 		notifiedJob = next.id;
 		log.report({
-			source: 'backup',
 			level: next.state === 'succeeded' ? 'info' : 'error',
 			code: next.state === 'succeeded' ? 'BACKUP_RESTORED' : (next.error ?? 'BACKUP_RESTORE_FAILED'),
 			userVisible: true,
@@ -107,8 +106,8 @@
 		else stopStatus();
 	}
 
-	async function readStatus(afterSubmission = false): Promise<void> {
-		if (lifetime.signal.aborted || (statusRead && !afterSubmission)) return;
+	async function readStatus(replacePending = false): Promise<void> {
+		if (lifetime.signal.aborted || (statusRead && !replacePending)) return;
 		statusRead?.abort();
 		const request = new AbortController();
 		statusRead = request;
@@ -127,34 +126,23 @@
 		}
 	}
 
-	watch(
-		() => state,
-		(client, _, onCleanup) => {
-			statusConfirmed.value = false;
-			let live = true;
-			const unsubscribe = client?.subscribe(BackupStatusTopic, BackupJobSchema, {
-				updated: ({ job }) => {
-					if (!live) return;
-					statusConfirmed.value = true;
-					accept(job);
-				},
+	state.subscribe(
+		BackupStatusTopic,
+		BackupJobSchema,
+		{
+			updated: ({ job }) => {
+				statusConfirmed.value = true;
+				accept(job);
+			},
 
-				unconfirmed: () => {
-					if (!live) return;
-					statusConfirmed.value = false;
-					void readStatus();
-				},
-			});
-			onCleanup(() => {
-				live = false;
-				unsubscribe?.();
-				statusRead?.abort();
-				statusRead = undefined;
-			});
-			void readStatus();
+			unconfirmed: () => {
+				statusConfirmed.value = false;
+				void readStatus(true);
+			},
 		},
-		{ immediate: true },
+		lifetime.signal,
 	);
+	if (!statusConfirmed.value && !statusRead) void readStatus();
 	onScopeDispose(() => lifetime.abort());
 
 	async function run(kind: NonNullable<typeof loading.value>, operation: () => Promise<void>): Promise<void> {
@@ -166,7 +154,6 @@
 			if (lifetime.signal.aborted) return;
 			if (cause instanceof BackupTargetError) requirements.value = cause.problem.details;
 			log.report({
-				source: 'backup',
 				level: 'error',
 				code: cause instanceof CodedError ? cause.code : 'BACKUP_REQUEST_FAILED',
 				userVisible: true,
@@ -210,7 +197,7 @@
 			} finally {
 				setTimeout(() => URL.revokeObjectURL(url), 0);
 			}
-			log.report({ source: 'backup', level: 'info', code: 'BACKUP_EXPORTED', userVisible: true });
+			log.report({ level: 'info', code: 'BACKUP_EXPORTED', userVisible: true });
 		});
 	}
 
@@ -268,7 +255,6 @@
 				if (notifiedJob !== jobId && job.value?.id !== jobId) await readStatus(true);
 				if (!lifetime.signal.aborted && notifiedJob !== jobId && job.value?.id !== jobId)
 					log.report({
-						source: 'backup',
 						level: 'warn',
 						code: 'BACKUP_RESTORE_UNCONFIRMED',
 						userVisible: true,

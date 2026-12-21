@@ -14,7 +14,7 @@
 	import { useTimeoutFn } from '@vueuse/core';
 	import { computed, ref, useId, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { PluginStatus } from '../../plugin/runtime/plugin-state-types.js';
+	import { PluginStatus } from '../../plugin/services/plugin-state-types.js';
 	import { pluginStatusForVersion } from '../../plugin/runtime/plugin-status-api.js';
 	import type { PluginManifest } from '../../plugin/runtime/plugin-manifest-types.js';
 	import { resolvePluginIconAppearance } from '../../plugin/runtime/plugin-browser-api.js';
@@ -27,10 +27,10 @@
 	import type { MarketplaceInstallDialogState } from './marketplace-install-dialog-types.js';
 	import {
 		marketplaceDescription,
-		marketplaceLabel,
 		marketplacePackageName,
 		marketplacePluginAccent,
 	} from './marketplace-presentation.js';
+	import { pluginLabel } from '../../plugin/registry/plugin-label-api.js';
 	import { useMarketplaceLoading } from './use-marketplace-loading.js';
 
 	const { installation, previewPackage, previewVersion, repositoryLabel, backLabel, dependencyName } = defineProps<{
@@ -67,7 +67,7 @@
 	const targetName = computed(() =>
 		targetPackage.value
 			? marketplacePackageName(targetPackage.value, locale.value)
-			: targetId.value && marketplaceLabel(targetId.value),
+			: targetId.value && pluginLabel(targetId.value),
 	);
 	const targetDescription = computed(
 		() => targetPackage.value && marketplaceDescription(targetPackage.value, locale.value),
@@ -237,7 +237,7 @@
 				rows.push({
 					id,
 					issue,
-					name: (target ? targetName.value : dependencyName?.(id)) ?? marketplaceLabel(id),
+					name: (target ? targetName.value : dependencyName?.(id)) ?? pluginLabel(id),
 					source: target ? repositoryLabel : undefined,
 					version: target && !issue?.required && !issue?.actual ? targetVersion.value : undefined,
 				});

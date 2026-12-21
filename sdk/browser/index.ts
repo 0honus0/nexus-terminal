@@ -1,30 +1,25 @@
 /// <reference lib="esnext.temporal" preserve="true" />
 /// <reference types="web-bluetooth" preserve="true" />
 
-export {
-	LogLevelSchema,
-	LogParamsSchema,
-	type LogLevel,
-	type LogParams,
-} from '../../frontend/platform/log/log-types.js';
+export { LogLevelSchema, LogParamsSchema, type LogLevel, type LogParams } from '../../frontend/system/log/log-types.js';
 
 export {
 	PluginLogInputSchema,
 	type PluginLogApi,
 	type PluginLogInput,
-} from '../../frontend/plugin/runtime/plugin-log-api.js';
+} from '../../frontend/plugin/services/plugin-log-api.js';
 
 export type {
 	PluginBrowserLogApi,
 	PluginBrowserLogInput,
 	PluginLogMessages,
-} from '../../frontend/plugin/runtime/plugin-log-api.js';
+} from '../../frontend/plugin/services/plugin-log-api.js';
 
-export type { PluginScopeApi } from '../../frontend/plugin/runtime/plugin-api.js';
+export type { PluginScopeApi } from '../../frontend/plugin/services/plugin-api.js';
 
-export type { PluginLifecycleApi, PluginLifecycleState } from '../../frontend/platform/lifecycle/page-lifecycle-api.js';
+export type { PluginLifecycleApi, PluginLifecycleState } from '../../frontend/infra/lifecycle/page-lifecycle-api.js';
 
-export type { PluginViewApi, PluginViewCloseEvent } from '../../frontend/plugin/runtime/plugin-view-api.js';
+export type { PluginViewApi, PluginViewCloseEvent } from '../../frontend/plugin/services/plugin-view-api.js';
 
 export type {
 	PluginAppApi,
@@ -44,31 +39,31 @@ export type {
 	PluginComponentProps,
 	PluginWindowProps,
 	PluginContributions,
-} from '../../frontend/plugin/runtime/plugin-context-api.js';
+} from '../../frontend/plugin/contributions/plugin-context-api.js';
 
 export type {
 	AuthLoginActionApi,
 	AuthLoginContribution,
 	AuthLoginHttpApi,
-} from '../../frontend/platform/auth/auth-plugin-api.js';
+} from '../../frontend/system/auth/auth-plugin-api.js';
 
 export {
 	PluginStatus,
 	type PluginReadiness,
 	type PluginReadinessUpdate,
-} from '../../frontend/plugin/runtime/plugin-state-types.js';
+} from '../../frontend/plugin/services/plugin-state-types.js';
 
 export type {
 	PluginServiceReference,
 	PluginServiceSelection,
-} from '../../frontend/plugin/runtime/plugin-service-types.js';
+} from '../../frontend/plugin/services/plugin-service-types.js';
 
 export {
 	HttpProblemCodeSchema,
 	HttpProblemSchema,
 	type HttpProblem,
 	type HttpProblemCode,
-} from '../../frontend/platform/http/http-problem-http-types.js';
+} from '../../frontend/infra/http/http-problem-http-types.js';
 
 export type {
 	PluginWindowApi,
@@ -79,18 +74,18 @@ export type {
 	WindowTab,
 	WindowTabStatus,
 	WindowTabsOptions,
-} from '../../frontend/plugin/runtime/plugin-window-api.js';
+} from '../../frontend/plugin/services/plugin-window-api.js';
 
-export { PluginHttpError } from '../../frontend/platform/http/plugin-http-api.js';
+export { PluginHttpError } from '../../frontend/infra/http/plugin-http-api.js';
 
-export type { PluginHttpClientApi, PluginHttpQueueApi } from '../../frontend/plugin/runtime/plugin-http-client-api.js';
+export type { PluginHttpClientApi, PluginHttpQueueApi } from '../../frontend/plugin/services/plugin-http-client-api.js';
 
 export type {
 	PluginStateClientApi,
 	PluginStateObserver,
 	PluginStateUnconfirmed,
-} from '../../frontend/plugin/runtime/plugin-state-client-api.js';
+} from '../../frontend/plugin/services/plugin-state-client-api.js';
 
-export type { TaskEvent as PluginTaskEvent } from '../../frontend/platform/task/task-api.js';
+export type { TaskEvent as PluginTaskEvent } from '../../frontend/system/task/task-api.js';
 
-export type { PluginWsClientApi, PluginWsClientOptions } from '../../frontend/plugin/runtime/plugin-ws-client-api.js';
+export type { PluginWsClientApi, PluginWsClientOptions } from '../../frontend/plugin/services/plugin-ws-client-api.js';

@@ -29,6 +29,7 @@
 
 ### 格式化、类型与测试
 
+- 每次提交前对当前仓库全部源码执行格式化，包含未修改的 Go、TypeScript、Vue 和 Rust 文件。执行 `gofmt -w cmd backend sdk/go`、`pnpm format`、`cargo fmt --manifest-path sdk/rust/Cargo.toml --all`，独立模块和工作区按各自根目录补齐。检查 `gofmt -l`、`pnpm format:check` 与 `cargo fmt --all --check`，复核格式化差异，排除生成物、依赖与运行数据。
 - 本体与整个插件工程统一使用 `scripts/format` 工具包及其配置。执行 `pnpm format` 格式化，执行 `pnpm format:check` 检查。后端和 SDK 都纳入格式检查。依赖、构建产物、运行数据与锁文件不参与格式化。
 - Prettier 沿用旧项目排版参数，插件共用同一套规则。ESLint 保证函数、箭头函数、类方法、对象方法和导出声明之间留一个空行，注释跟随声明。SDK 和插件共享契约的顶层声明也留空行。
 - 修改后执行格式化、类型检查和相关测试。UI 设计改动的测试时间按界面规范执行。
@@ -38,8 +39,10 @@
 
 ### 模块边界与复审
 
+- 前后端插件登记遵循 [H12](docs/decisions/12-plugin-registration.md)，常驻市场和安装数据接口遵循 [H13](docs/decisions/13-installation-provider.md)。插件在自身入口注册，系统经公开接口使用已登记的能力。禁止手写内置应用清单、跨应用引用实现或在宿主按插件身份分支。重构以当前需求为准，直接替换过时设计，同步迁移调用方并删除旧接口、转发和无用文件。
+
 - 按业务职责保持高内聚、低耦合。插件持有业务协议、私有字段、界面和生命周期。本体提供通用能力、资源管理和会话校验。需要本体参与的例外应说明约束、授权范围与失败行为。
-- 通用能力归 `platform`，`plugin/runtime` 绑定实例、执行授权并回收资源。恢复事务由备份应用协调，数据所有者维护表级检查和读写操作。
+- 后端通用技术能力归 `infra`，账号、状态和版本服务归 `system`，插件数据归 `plugin/store`。`plugin/runtime` 绑定实例、执行授权并回收资源。恢复事务由备份应用协调，数据所有者维护表级检查和读写操作。
 - 跨模块只依赖公开契约，不读取对方的内部实现或样式。复审时核对功能和状态的归属，发现重复按「修改前确认」处理。
 - 分派子任务和复审时明确这些边界。逐模块记录审查范围、失败和回收路径、成熟库取舍，以及新增同类插件需改动哪些已有模块。修复后复核调用方和回归测试。
 
@@ -66,8 +69,8 @@
 
 ### 模块边界与依赖
 
-- 见 [H09](docs/decisions/09-source-layout.md)。`backend/internal/` 和 `frontend/` 按职责分组。`app/<模块>` 放内置功能，`plugin/<模块>` 放通用插件框架，`platform/<模块>` 放基础能力。浏览器的 `bootstrap/` 负责启动装配，`desktop/home` 管理桌面与布局，`desktop/window` 管理窗口，`ui/` 负责通用界面能力。模块依赖保持单向，包括类型导入。外部功能归独立插件仓库。详见[模块职责](docs/plugin-architecture.md)。
-- 后端由 `backend/host.go` 装配，`cmd/nexus` 负责进程入口。框架不反向引入内置应用，扩展实现只能通过公开契约注册。浏览器在 `bootstrap` 装配应用。`backend/architecture_test.go` 和前端边界测试约束依赖方向。
+- 见 [H09](docs/decisions/09-source-layout.md)。`backend/internal/` 和 `frontend/` 按职责分组。`app/<模块>` 放内置功能，`plugin/<模块>` 放通用插件框架，后端基础层与系统服务边界见 [H11](docs/decisions/11-backend-layers.md)。浏览器的 `bootstrap/` 负责启动装配，`desktop/home` 管理桌面与布局，`desktop/window` 管理窗口，`ui/` 负责通用界面能力。模块依赖保持单向，包括类型导入。外部功能归独立插件仓库。详见[模块职责](docs/plugin-architecture.md)。
+- 后端由 `backend/host.go` 启动，`backend/modules.go` 装配，`cmd/nexus` 负责进程入口。框架不反向引入内置应用，扩展实现只能通过公开契约注册。浏览器在 `bootstrap` 装配应用。`backend/architecture_test.go` 和前端边界测试约束依赖方向。
 
 ## 实例与生命周期
 

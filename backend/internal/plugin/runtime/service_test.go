@@ -2,28 +2,41 @@ package runtime
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/0honus0/nexus-terminal/backend/internal/platform/storage"
+	"github.com/0honus0/nexus-terminal/backend/internal/infra/httpserver"
+	"github.com/0honus0/nexus-terminal/backend/internal/infra/sqlite"
+	"github.com/0honus0/nexus-terminal/backend/internal/plugin/store"
+	"github.com/0honus0/nexus-terminal/backend/internal/system/module"
 	"github.com/google/uuid"
-	_ "modernc.org/sqlite"
 )
 
-func TestScopedCallbacks(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
+func testStorage(t *testing.T) *store.Service {
+	t.Helper()
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "data.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	db.SetMaxOpenConns(1)
-	s := Service{Storage: &storage.Service{DB: db}, Directory: t.TempDir()}
+	t.Cleanup(func() { db.Close() })
+	records := new(store.Service)
+	if err := records.Register(&module.Context{DB: db.Scope("store")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Initialize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return records
+}
+
+func TestScopedCallbacks(t *testing.T) {
+	s := Service{Storage: testStorage(t), Directory: t.TempDir()}
 	if err := s.Init(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -67,12 +80,7 @@ func TestScopedCallbacks(t *testing.T) {
 }
 
 func TestAuthOriginHints(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	s := Service{Storage: &storage.Service{DB: db}, Directory: t.TempDir()}
+	s := Service{Storage: testStorage(t), Directory: t.TempDir()}
 	if err := s.Init(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -120,10 +128,26 @@ func TestAuthOriginHints(t *testing.T) {
 	}
 }
 
+type testSessions struct{ done <-chan struct{} }
+
+func (a testSessions) SessionDone(*http.Request) <-chan struct{} { return a.done }
+func (testSessions) SessionID(*http.Request) string              { return "owner-session" }
+func (testSessions) Username(context.Context) (string, error)    { return "owner", nil }
+
+func testHandler(t *testing.T, s *Service) http.Handler {
+	t.Helper()
+	routes := new(httpserver.Router)
+	s.registerHTTP(routes.Group("/api/plugins"))
+	handler, err := routes.Build(func(next http.Handler) http.Handler { return next }, http.NotFoundHandler())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return httpserver.OriginPolicy{Next: handler}
+}
+
 func TestRouting(t *testing.T) {
 	s := Service{}
-	mux := http.NewServeMux()
-	s.Register(mux)
+	mux := testHandler(t, &s)
 	const base = "/api/plugins/%40test%2Fbackend/path"
 	for _, tc := range []struct {
 		method, path, body string

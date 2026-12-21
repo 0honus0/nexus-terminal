@@ -2,14 +2,9 @@ package runtime
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
-	"errors"
 	"regexp"
-	"strings"
-	"time"
 
-	"github.com/0honus0/nexus-terminal/backend/internal/platform/state"
 	"github.com/google/uuid"
 )
 
@@ -44,10 +39,10 @@ func (inst *Instance) callback(method string, input []byte) ([]byte, error) {
 	case "crypto.seal", "crypto.open":
 		return inst.crypt(method, input)
 	case "auth.account":
-		if ctx.Value(accountKey{}) == nil || inst.service.Username == nil {
+		if ctx.Value(accountKey{}) == nil || inst.service.Auth == nil {
 			return nil, errInvalid
 		}
-		name, err := inst.service.Username(ctx)
+		name, err := inst.service.Auth.Username(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -73,11 +68,9 @@ func (inst *Instance) callback(method string, input []byte) ([]byte, error) {
 			Name  string
 			State json.RawMessage
 		}
-		if json.Unmarshal(input, &req) != nil || len(req.Name) > 128 || !state.ValidTopicName(req.Name) || len(req.State) == 0 || inst.service.Publish == nil {
+		if json.Unmarshal(input, &req) != nil || len(req.State) == 0 || !inst.publisher.publish(req.Name, req.State) {
 			return nil, errInvalid
 		}
-		inst.topics[req.Name] = true
-		inst.service.Publish(inst.id, req.Name, req.State)
 		return []byte("{}"), nil
 	}
 	return inst.storage(ctx, method, input)
@@ -90,70 +83,20 @@ func (inst *Instance) crypt(method string, input []byte) ([]byte, error) {
 	if json.Unmarshal(input, &req) != nil {
 		return nil, errInvalid
 	}
+	if inst.service.Storage == nil {
+		return nil, errInvalid
+	}
+	records := inst.service.Storage.Namespace(inst.id)
 	var err error
 	if method == "crypto.seal" {
-		req.Value, err = inst.service.Storage.Seal(inst.id, req.Value)
+		req.Value, err = records.Seal(req.Value)
 	} else {
-		req.Value, err = inst.service.Storage.Open(inst.id, req.Value)
+		req.Value, err = records.Open(req.Value)
 	}
 	if err != nil {
 		return nil, err
 	}
 	return encodeMessage(req)
-}
-
-func (inst *Instance) allowsRPC(id, method string) bool {
-	return id != inst.id && inst.dependsOn[id] != "" && keyPattern.MatchString(method) && !strings.HasPrefix(method, "auth.")
-}
-
-func (inst *Instance) rpc(ctx context.Context, input []byte) ([]byte, error) {
-	return inst.callRPC(ctx, input, nil)
-}
-
-func (inst *Instance) callRPC(ctx context.Context, input []byte, link *rpcLink) ([]byte, error) {
-	var req struct {
-		PluginID string
-		Method   string
-		Input    json.RawMessage
-	}
-	if json.Unmarshal(input, &req) != nil || !inst.allowsRPC(req.PluginID, req.Method) {
-		return nil, errInvalid
-	}
-	// Permit cleanup of owned resources even after a request was cancelled.
-	if ctx.Err() != nil || ctx.Value(stopKey{}) != nil {
-		if !strings.HasSuffix(req.Method, ".close") {
-			return nil, errInvalid
-		}
-		if ctx.Err() != nil && ctx.Value(stopKey{}) == nil {
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(context.WithValue(context.WithoutCancel(ctx), stopKey{}, true), 5*time.Second)
-			defer cancel()
-		}
-	}
-	data, err := encodeMessage(map[string]any{"method": req.Method, "input": req.Input})
-	if err != nil {
-		return nil, err
-	}
-	s := inst.service
-	owner := s.instance(req.PluginID)
-	if link != nil {
-		if owner == nil {
-			return nil, errInvalid
-		}
-		// Reject invalid routes and output targets before consuming the input.
-		link.source.detached = true
-		link.out.owner = owner
-		ctx = context.WithValue(ctx, outputKey{}, &link.out)
-		ctx = context.WithValue(ctx, inputKey{}, &upload{inst: owner, reader: link.source.reader})
-	}
-	reply, err := s.invoke(context.WithValue(ctx, callerKey{}, inst), owner, "rpc.handle", data)
-	// Cancellation before native entry cannot deliver a resource owner's
-	// final close. Once admitted, Library.Call returns the actual result,
-	// even if cancellation happens concurrently. Never replay that call.
-	if owner != nil && strings.HasSuffix(req.Method, ".close") && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-		owner.queueClose("rpc.handle", json.RawMessage(data))
-	}
-	return reply, err
 }
 
 // Do not expand HTML characters in machine-to-machine JSON. A value near

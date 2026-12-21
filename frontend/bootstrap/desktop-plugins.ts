@@ -1,5 +1,5 @@
 import { contributionPluginId } from '../plugin/runtime/plugin-browser-api.js';
-import { PluginStatus } from '../plugin/runtime/plugin-state-types.js';
+import { PluginStatus } from '../plugin/services/plugin-state-types.js';
 import type { PluginStatuses } from '../plugin/runtime/plugin-status-api.js';
 import type { DesktopApi } from '../desktop/home/desktop-api.js';
 

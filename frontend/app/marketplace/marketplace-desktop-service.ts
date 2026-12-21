@@ -1,11 +1,12 @@
+import { PluginHttpError, type PluginHttpClientApi } from '../../plugin/services/plugin-http-client-api.js';
 import jsonPatch from 'fast-json-patch';
 import { shallowReadonly, shallowRef } from 'vue';
 import { v4 as uuid } from 'uuid';
-import type { z } from 'zod';
-import { HttpProblemSchema } from '../../platform/http/http-problem-http-types.js';
-import type { LogApi } from '../../platform/log/log-api.js';
-import type { StateClient } from '../../platform/state/state-api.js';
-import { CodedError } from '../../platform/errors/error-api.js';
+import { z } from 'zod';
+
+import type { PluginBrowserLogApi } from '../../plugin/services/plugin-log-api.js';
+import type { PluginStateClientApi } from '../../plugin/services/plugin-state-client-api.js';
+import { CodedError } from '../../infra/errors/error-api.js';
 import {
 	MarketplaceRepositorySchema,
 	type MarketplaceCatalogPlugin,
@@ -28,12 +29,9 @@ import {
 	MarketplaceOperationsSchema,
 	MarketplaceOperationsTopic,
 	MarketplaceOperationSchema,
-	MarketplacePluginId,
 	type MarketplaceOperation,
 } from './marketplace-types.js';
 import { sortMarketplacePlugins } from './marketplace-presentation.js';
-
-const base = `/api/plugins/${encodeURIComponent(MarketplacePluginId)}`;
 
 type UninstallPlan = z.infer<typeof MarketplaceUninstallPlanSchema>;
 
@@ -44,41 +42,10 @@ type Submission =
 	| { action: 'uninstall'; plan: UninstallPlan; data: 'keep' | 'clear' }
 	| { action: 'clear-data'; pluginId: string };
 
-async function request<Schema extends z.ZodType>(
-	path: string,
-	schema: Schema,
-	signal: AbortSignal,
-	method = 'GET',
-	body?: object,
-): Promise<z.output<Schema>> {
-	const response = await fetch(base + path, {
-		method,
-		signal,
-		...(body && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
-	});
-	if (!response.ok) {
-		const problem = HttpProblemSchema.safeParse(await response.json().catch(() => undefined));
-		throw new CodedError(problem.success ? problem.data.code : 'MARKETPLACE_REQUEST_FAILED');
-	}
-	const result = await response.json();
-	signal.throwIfAborted();
-	return schema.parse(result);
-}
-
-async function repositoryChange(path: string, method: string, signal: AbortSignal): Promise<void> {
-	const response = await fetch(base + path, { method, signal });
-	if (response.ok) {
-		await response.body?.cancel();
-		return;
-	}
-	const problem = HttpProblemSchema.safeParse(await response.json().catch(() => undefined));
-	throw new CodedError(problem.success ? problem.data.code : 'MARKETPLACE_REQUEST_FAILED');
-}
-
 /** 视图读取可随窗口关闭。已提交的操作由宿主执行，登录会话负责接收最终状态。 */
 export class MarketplaceDesktopApi {
 	readonly #signal: AbortSignal;
-	readonly #log: Pick<LogApi, 'report'>;
+	readonly #log: Pick<PluginBrowserLogApi, 'report'>;
 	readonly #owned = new Set<string>();
 	readonly #restartRequired = shallowRef(false);
 	#cleanupRevision = 0;
@@ -91,12 +58,42 @@ export class MarketplaceDesktopApi {
 	#revision = 0;
 	#published = 0;
 
-	constructor(signal: AbortSignal, log: Pick<LogApi, 'report'>) {
+	constructor(
+		signal: AbortSignal,
+		private readonly http: PluginHttpClientApi,
+		log: Pick<PluginBrowserLogApi, 'report'>,
+	) {
 		this.#signal = signal;
 		this.#log = log;
 	}
 
-	connect(state: Pick<StateClient, 'subscribe'>): () => void {
+	async #request<Schema extends z.ZodType>(
+		path: string,
+		schema: Schema,
+		signal: AbortSignal,
+		method = 'GET',
+		body?: object,
+	): Promise<z.output<Schema>> {
+		try {
+			return await this.http.json(path, schema, {
+				method,
+				signal,
+				...(body && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+			});
+		} catch (cause) {
+			if (cause instanceof PluginHttpError)
+				throw new CodedError(
+					cause.code === 'PLUGIN_HTTP_REQUEST_FAILED' ? 'MARKETPLACE_REQUEST_FAILED' : cause.code,
+				);
+			throw cause;
+		}
+	}
+
+	#repositoryChange(path: string, method: string, signal: AbortSignal) {
+		return this.#request(path, z.undefined(), signal, method);
+	}
+
+	connect(state: PluginStateClientApi): () => void {
 		const releaseOperations = state.subscribe(MarketplaceOperationsTopic, MarketplaceOperationsSchema, {
 			updated: (operations) => this.#accept(operations),
 
@@ -133,14 +130,14 @@ export class MarketplaceDesktopApi {
 
 	async readCleanup(signal: AbortSignal): Promise<void> {
 		const revision = ++this.#cleanupRevision;
-		const result = await request('/manager/cleanup', MarketplaceCleanupSchema, signal);
+		const result = await this.#request('/manager/cleanup', MarketplaceCleanupSchema, signal);
 		if (!this.#signal.aborted && !signal.aborted && revision === this.#cleanupRevision)
 			this.#restartRequired.value = result.restartRequired;
 	}
 
 	async readOperations(): Promise<readonly MarketplaceOperation[]> {
 		const revision = ++this.#revision;
-		const { items } = await request('/manager/operations', MarketplaceOperationListSchema, this.#signal);
+		const { items } = await this.#request('/manager/operations', MarketplaceOperationListSchema, this.#signal);
 		this.#accept(items, revision);
 		return this.operations.value;
 	}
@@ -158,7 +155,7 @@ export class MarketplaceDesktopApi {
 				: undefined;
 		const [catalog, repositories] = await Promise.allSettled([
 			initial,
-			request('/repositories', MarketplaceRepositoryListSchema, signal),
+			this.#request('/repositories', MarketplaceRepositoryListSchema, signal),
 		]);
 		signal.throwIfAborted();
 		if (repositories.status === 'fulfilled') {
@@ -178,7 +175,7 @@ export class MarketplaceDesktopApi {
 	}
 
 	async #readCatalog(signal: AbortSignal) {
-		return (await request('/plugins', MarketplaceCatalogListSchema, signal)).items;
+		return (await this.#request('/plugins', MarketplaceCatalogListSchema, signal)).items;
 	}
 
 	#publishCatalog(items: readonly MarketplaceCatalogPlugin[]): void {
@@ -188,23 +185,27 @@ export class MarketplaceDesktopApi {
 	}
 
 	async readRetained(signal: AbortSignal) {
-		return (await request('/manager/retained-data', MarketplaceRetainedDataListSchema, signal)).items;
+		return (await this.#request('/manager/retained-data', MarketplaceRetainedDataListSchema, signal)).items;
 	}
 
 	async readAttempts(signal: AbortSignal) {
-		return (await request('/manager/install-attempts', MarketplaceInstallAttemptsSchema, signal)).items;
+		return (await this.#request('/manager/install-attempts', MarketplaceInstallAttemptsSchema, signal)).items;
 	}
 
 	dismissAttempt(pluginId: string): Promise<void> {
-		return repositoryChange('/manager/install-attempts/' + encodeURIComponent(pluginId), 'DELETE', this.#signal);
+		return this.#repositoryChange(
+			'/manager/install-attempts/' + encodeURIComponent(pluginId),
+			'DELETE',
+			this.#signal,
+		);
 	}
 
 	previewInstall(source: MarketplacePlanInstall, signal: AbortSignal): Promise<MarketplaceInstallPlan> {
-		return request('/manager/install-plan', MarketplaceInstallPlanSchema, signal, 'POST', source);
+		return this.#request('/manager/install-plan', MarketplaceInstallPlanSchema, signal, 'POST', source);
 	}
 
 	previewRuntimeImpact(pluginId: string, signal: AbortSignal) {
-		return request(
+		return this.#request(
 			`/manager/plugins/${encodeURIComponent(pluginId)}/runtime-impact`,
 			MarketplaceRuntimeImpactSchema,
 			signal,
@@ -212,7 +213,7 @@ export class MarketplaceDesktopApi {
 	}
 
 	previewUninstall(pluginId: string, signal: AbortSignal): Promise<UninstallPlan> {
-		return request(
+		return this.#request(
 			`/manager/plugins/${encodeURIComponent(pluginId)}/uninstall-plan`,
 			MarketplaceUninstallPlanSchema,
 			signal,
@@ -222,19 +223,25 @@ export class MarketplaceDesktopApi {
 	saveRepository(input: { id?: string; url: string; label?: string }) {
 		const { id, url, label } = input;
 		return id
-			? request('/repositories/' + encodeURIComponent(id), MarketplaceRepositorySchema, this.#signal, 'PATCH', {
-					url,
-					label,
-				})
-			: request('/repositories', MarketplaceRepositorySchema, this.#signal, 'POST', { url });
+			? this.#request(
+					'/repositories/' + encodeURIComponent(id),
+					MarketplaceRepositorySchema,
+					this.#signal,
+					'PATCH',
+					{
+						url,
+						label,
+					},
+				)
+			: this.#request('/repositories', MarketplaceRepositorySchema, this.#signal, 'POST', { url });
 	}
 
 	refreshRepository(id: string, signal = this.#signal): Promise<void> {
-		return repositoryChange('/repositories/' + encodeURIComponent(id) + '/refresh', 'POST', signal);
+		return this.#repositoryChange('/repositories/' + encodeURIComponent(id) + '/refresh', 'POST', signal);
 	}
 
 	removeRepository(id: string): Promise<void> {
-		return repositoryChange('/repositories/' + encodeURIComponent(id), 'DELETE', this.#signal);
+		return this.#repositoryChange('/repositories/' + encodeURIComponent(id), 'DELETE', this.#signal);
 	}
 
 	async submit(command: Submission): Promise<MarketplaceOperation> {
@@ -265,21 +272,21 @@ export class MarketplaceDesktopApi {
 	#send(command: Submission, observationId: string) {
 		switch (command.action) {
 			case 'install':
-				return request('/manager/install', MarketplaceOperationSchema, this.#signal, 'POST', {
+				return this.#request('/manager/install', MarketplaceOperationSchema, this.#signal, 'POST', {
 					target: command.plan.target,
 					optionalServices: command.plan.optionalServices,
 					revision: command.plan.revision,
 					observationId,
 				});
 			case 'uninstall':
-				return request('/manager/uninstall', MarketplaceOperationSchema, this.#signal, 'POST', {
+				return this.#request('/manager/uninstall', MarketplaceOperationSchema, this.#signal, 'POST', {
 					pluginId: command.plan.pluginId,
 					revision: command.plan.revision,
 					data: command.data,
 					observationId,
 				});
 			case 'set-enabled':
-				return request(
+				return this.#request(
 					'/manager/plugins/' + encodeURIComponent(command.pluginId),
 					MarketplaceOperationSchema,
 					this.#signal,
@@ -291,7 +298,7 @@ export class MarketplaceDesktopApi {
 					},
 				);
 			case 'clear-data':
-				return request('/manager/clear-data', MarketplaceOperationSchema, this.#signal, 'POST', {
+				return this.#request('/manager/clear-data', MarketplaceOperationSchema, this.#signal, 'POST', {
 					pluginId: command.pluginId,
 					observationId,
 				});
@@ -306,7 +313,6 @@ export class MarketplaceDesktopApi {
 			if (!observationId || (state !== 'succeeded' && state !== 'failed') || !this.#owned.delete(observationId))
 				continue;
 			this.#log.report({
-				source: 'marketplace',
 				level: state === 'failed' ? 'error' : 'info',
 				code: error ?? 'MARKETPLACE_OPERATION_SUCCEEDED',
 				params: {

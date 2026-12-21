@@ -1,4 +1,5 @@
-import { marketplaceFrontendBase } from '../../frontend/app/marketplace/marketplace-http-types.js';
+import { installedPluginsPath } from '../fixtures/builtin-api.js';
+import { pluginFrontendBase } from '../../frontend/plugin/registry/registry-http-types.js';
 import manifest from '../fixtures/plugins/test/package.json' with { type: 'json' };
 import { expect, test } from './plugin-host-fixture.js';
 
@@ -16,14 +17,12 @@ const installed = {
 
 for (const failure of [true, false]) {
 	test(`无应用入口的浏览器插件按实例显示${failure ? '激活失败' : '待配置'}`, async ({ page, host: _host }) => {
-		await page.route('**/api/plugins/*/manager/plugins', (route) =>
+		await page.route('**' + installedPluginsPath, (route) =>
 			route.fulfill({
-				json: {
-					items: [installed],
-				},
+				json: { revision: 'initial', items: [installed] },
 			}),
 		);
-		await page.route('**' + marketplaceFrontendBase + '/*/*/index.js', (route) =>
+		await page.route('**' + pluginFrontendBase + '/*/*/index.js', (route) =>
 			route.fulfill({
 				contentType: 'text/javascript',
 				body: failure
@@ -47,14 +46,12 @@ for (const failure of [true, false]) {
 test('升级期间保留桌面预览，激活完成后删除新版缺少的入口', async ({ page, host }) => {
 	let version = manifest.version;
 	const released = Promise.withResolvers<void>();
-	await page.route('**/api/plugins/*/manager/plugins', (route) =>
+	await page.route('**' + installedPluginsPath, (route) =>
 		route.fulfill({
-			json: {
-				items: [{ ...installed, version, kind: 'application' }],
-			},
+			json: { revision: host.inventoryRevision(), items: [{ ...installed, version, kind: 'application' }] },
 		}),
 	);
-	await page.route('**' + marketplaceFrontendBase + '/*/*/index.js', async (route) => {
+	await page.route('**' + pluginFrontendBase + '/*/*/index.js', async (route) => {
 		const upgrade = version !== manifest.version;
 		if (upgrade) await released.promise;
 		await route.fulfill({
@@ -76,8 +73,9 @@ test('升级期间保留桌面预览，激活完成后删除新版缺少的入�
 	await expect.poll(hasOldKey).toBe(true);
 	version = '2.0.0';
 	await page.goto('about:blank');
+	host.changeInventory();
 	host.setPluginVersion(version);
-	const requested = page.waitForRequest('**' + marketplaceFrontendBase + '/*/2.0.0/index.js');
+	const requested = page.waitForRequest('**' + pluginFrontendBase + '/*/2.0.0/index.js');
 	try {
 		await page.goto('/');
 		await requested;
@@ -92,8 +90,10 @@ test('升级期间保留桌面预览，激活完成后删除新版缺少的入�
 });
 
 test('插件通过浏览器 SDK 读取的状态与市场同步更新', async ({ page, host: _host }) => {
-	await page.route('**/api/plugins/*/manager/plugins', (route) => route.fulfill({ json: { items: [installed] } }));
-	await page.route('**' + marketplaceFrontendBase + '/*/*/index.js', (route) =>
+	await page.route('**' + installedPluginsPath, (route) =>
+		route.fulfill({ json: { revision: 'initial', items: [installed] } }),
+	);
+	await page.route('**' + pluginFrontendBase + '/*/*/index.js', (route) =>
 		route.fulfill({
 			contentType: 'text/javascript',
 			body: `

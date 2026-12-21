@@ -1,15 +1,16 @@
-import { PluginStatus } from '../../../frontend/plugin/runtime/plugin-state-types.js';
+import { MarketplaceInventory } from '../../../frontend/app/marketplace/inventory-provider.js';
+import { PluginHttpClient } from '../../../frontend/plugin/services/plugin-http-client-api.js';
+import { MarketplacePluginId } from '../../../frontend/app/marketplace/marketplace-types.js';
+import { PluginStatus } from '../../../frontend/plugin/services/plugin-state-types.js';
 import { flushPromises, mount } from '@vue/test-utils';
 import { markRaw } from 'vue';
 import { createI18n } from 'vue-i18n';
 import { expect, it, vi } from 'vitest';
-import { appMessages } from '../../../frontend/bootstrap/app-messages.js';
-import { MarketplaceInventoryApi } from '../../../frontend/app/marketplace/marketplace-inventory-api.js';
-import {
-	MarketplaceApp,
-	MarketplaceDesktopApi,
-	MarketplaceBlockedWindow,
-} from '../../../frontend/app/marketplace/marketplace-desktop-api.js';
+import { appMessages } from '../../fixtures/app-messages.js';
+import { PluginInventoryApi } from '../../../frontend/plugin/registry/plugin-inventory-api.js';
+import MarketplaceApp from '../../../frontend/app/marketplace/MarketplaceApp.vue';
+import { MarketplaceDesktopApi } from '../../../frontend/app/marketplace/marketplace-desktop-service.js';
+import MarketplaceBlockedWindow from '../../../frontend/app/marketplace/MarketplaceBlockedWindow.vue';
 import MarketplacePluginDialog from '../../../frontend/app/marketplace/MarketplacePluginDialog.vue';
 import { MarketplaceInstallPlanSchema } from '../../../frontend/app/marketplace/marketplace-install-types.js';
 
@@ -22,7 +23,10 @@ const repository = {
 
 function render() {
 	const report = vi.fn();
-	const api = markRaw(new MarketplaceDesktopApi(new AbortController().signal, { report }));
+	const signal = new AbortController().signal;
+	const api = markRaw(
+		new MarketplaceDesktopApi(signal, new PluginHttpClient(MarketplacePluginId, signal), { report }),
+	);
 	const refresh = vi.spyOn(api, 'refreshCatalog').mockResolvedValue();
 	vi.spyOn(api, 'readRetained').mockResolvedValue([]);
 	vi.spyOn(api, 'readAttempts').mockResolvedValue([]);
@@ -518,7 +522,15 @@ it('依赖跳转返回列表后按插件身份恢复行焦点', async () => {
 
 it('受阻窗口随清单切换停用和缺失提示，恢复请求保留调用方身份', async () => {
 	const session = new AbortController();
-	const inventory = markRaw(new MarketplaceInventoryApi(session.signal, { report: vi.fn() }));
+	const inventory = markRaw(
+		new PluginInventoryApi(
+			session.signal,
+			{ report: vi.fn() },
+			new MarketplaceInventory(new PluginHttpClient(MarketplacePluginId, session.signal), {
+				subscribe: () => () => {},
+			}),
+		),
+	);
 	const provider = {
 		pluginId: '@test/provider',
 		displayName: 'Provider',
@@ -541,8 +553,8 @@ it('受阻窗口随清单切换停用和缺失提示，恢复请求保留调用�
 		'fetch',
 		vi
 			.fn()
-			.mockResolvedValueOnce(Response.json({ items: [consumer, provider] }))
-			.mockResolvedValueOnce(Response.json({ items: [consumer] })),
+			.mockResolvedValueOnce(Response.json({ revision: 'initial', items: [consumer, provider] }))
+			.mockResolvedValueOnce(Response.json({ revision: 'initial', items: [consumer] })),
 	);
 	const wrapper = mount(MarketplaceBlockedWindow, {
 		props: { inventory, pluginId: consumer.pluginId },

@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/0honus0/nexus-terminal/backend/internal/platform/web"
+	"github.com/0honus0/nexus-terminal/backend/internal/infra/httpserver"
 )
 
 type transferKey struct{}
@@ -27,16 +27,16 @@ func (s *Service) transferContext(w http.ResponseWriter, r *http.Request, inst *
 		return r.Context(), func() {}
 	}
 	var session <-chan struct{}
-	if s.SessionDone != nil {
-		session = s.SessionDone(r)
+	if s.Auth != nil {
+		session = s.Auth.SessionDone(r)
 		select {
 		case <-session:
-			web.Fail(w, 401, "AUTH_REQUIRED")
+			httpserver.Fail(w, 401, "AUTH_REQUIRED")
 			return nil, func() {}
 		default:
 		}
 		if session == nil {
-			web.Fail(w, 401, "AUTH_REQUIRED")
+			httpserver.Fail(w, 401, "AUTH_REQUIRED")
 			return nil, func() {}
 		}
 	}
@@ -46,7 +46,7 @@ func (s *Service) transferContext(w http.ResponseWriter, r *http.Request, inst *
 	active := s.active[inst.id] == inst && !inst.paused
 	s.mu.Unlock()
 	if !active {
-		web.Fail(w, 404, "HTTP_NOT_FOUND")
+		httpserver.Fail(w, 404, "HTTP_NOT_FOUND")
 		return nil, func() {}
 	}
 
@@ -192,7 +192,7 @@ func (inst *Instance) download(ctx context.Context, w http.ResponseWriter, res r
 		c, err := inst.readStream(ctx, res.Stream)
 		if err != nil {
 			if first {
-				web.Fail(w, 502, "PLUGIN_STREAM_FAILED")
+				httpserver.Fail(w, 502, "PLUGIN_STREAM_FAILED")
 				return
 			}
 			// Do not turn a truncated chunked download into a successful response.

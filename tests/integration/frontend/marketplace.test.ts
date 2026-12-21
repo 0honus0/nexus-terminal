@@ -1,16 +1,17 @@
-import { effectScope, nextTick, shallowRef } from 'vue';
-import {
-	MarketplaceInventoryApi,
-	useMarketplaceInventoryUpdates,
-} from '../../../frontend/app/marketplace/marketplace-inventory-api.js';
 import { afterEach, expect, it, vi } from 'vitest';
-import { MarketplaceDesktopApi } from '../../../frontend/app/marketplace/marketplace-desktop-api.js';
+import { MarketplaceDesktopApi } from '../../../frontend/app/marketplace/marketplace-desktop-service.js';
 import {
+	MarketplacePluginId,
 	MarketplaceCleanupTopic,
 	MarketplaceOperationsTopic,
 	type MarketplaceOperation,
 } from '../../../frontend/app/marketplace/marketplace-types.js';
-import type { StateClient } from '../../../frontend/platform/state/state-api.js';
+import type { PluginStateClientApi } from '../../../frontend/plugin/services/plugin-state-client-api.js';
+import { PluginHttpClient } from '../../../frontend/plugin/services/plugin-http-client-api.js';
+
+function marketplace(signal: AbortSignal, log: ConstructorParameters<typeof MarketplaceDesktopApi>[2]) {
+	return new MarketplaceDesktopApi(signal, new PluginHttpClient(MarketplacePluginId, signal), log);
+}
 
 const clearData = { action: 'clear-data', pluginId: '@test/plugin' } as const;
 const queued: MarketplaceOperation = {
@@ -76,7 +77,7 @@ it.each([204, 502])('publishes the cached catalog before a refresh with status %
 		}),
 	);
 	const view = new AbortController();
-	const api = new MarketplaceDesktopApi(view.signal, { report: vi.fn() });
+	const api = marketplace(view.signal, { report: vi.fn() });
 	const reading = api.refreshCatalog(true, view.signal);
 	await started.promise;
 	try {
@@ -103,7 +104,7 @@ it('discards a stale catalog read when the repository view starts a newer read',
 	);
 	const scope = new AbortController();
 	const oldView = new AbortController();
-	const api = new MarketplaceDesktopApi(scope.signal, { report: vi.fn() });
+	const api = marketplace(scope.signal, { report: vi.fn() });
 	const obsolete = api.refreshCatalog(true, oldView.signal);
 	oldView.abort();
 	await api.refreshCatalog(false, scope.signal);
@@ -127,7 +128,7 @@ it('读取响应体期间视图被关闭，丢弃迟到的管理数据', async (
 		}),
 	);
 	const view = new AbortController();
-	const api = new MarketplaceDesktopApi(new AbortController().signal, { report: vi.fn() });
+	const api = marketplace(new AbortController().signal, { report: vi.fn() });
 	const pending = api.readRetained(view.signal);
 	await reading.promise;
 	view.abort();
@@ -141,7 +142,7 @@ it.each([false, true])(
 		const old = Promise.withResolvers<Response>();
 		const newer = Promise.withResolvers<Response>();
 		vi.stubGlobal('fetch', vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(newer.promise));
-		const api = new MarketplaceDesktopApi(new AbortController().signal, { report: vi.fn() });
+		const api = marketplace(new AbortController().signal, { report: vi.fn() });
 		const first = api.readOperations();
 		const second = api.readOperations();
 		const olderResult = Response.json({ items: [queued] });
@@ -166,11 +167,11 @@ it('keeps a terminal update received over the state connection while an older HT
 		'fetch',
 		vi.fn(() => pending.promise),
 	);
-	const api = new MarketplaceDesktopApi(new AbortController().signal, { report: vi.fn() });
+	const api = marketplace(new AbortController().signal, { report: vi.fn() });
 	let publish!: (operations: MarketplaceOperation[]) => void;
-	const state: Pick<StateClient, 'subscribe'> = {
+	const state: PluginStateClientApi = {
 		subscribe(topic, schema, observer) {
-			if (topic.name !== MarketplaceOperationsTopic.name) return () => {};
+			if (topic !== MarketplaceOperationsTopic) return () => {};
 			publish = (operations) => observer.updated(schema.parse(operations));
 			return () => {};
 		},
@@ -203,11 +204,11 @@ it.each(['before the response fails', 'during reconciliation'] as const)(
 		});
 		vi.stubGlobal('fetch', fetch);
 		const report = vi.fn();
-		const api = new MarketplaceDesktopApi(new AbortController().signal, { report });
+		const api = marketplace(new AbortController().signal, { report });
 		let publish!: (operations: MarketplaceOperation[]) => void;
 		const release = api.connect({
 			subscribe(topic, schema, observer) {
-				if (topic.name !== MarketplaceOperationsTopic.name) return () => {};
+				if (topic !== MarketplaceOperationsTopic) return () => {};
 				publish = (operations) => observer.updated(schema.parse(operations));
 				return () => {};
 			},
@@ -241,14 +242,14 @@ it('清理状态优先使用较新的主题快照，退出时取消两个订阅'
 		vi.fn(() => pending.promise),
 	);
 	const scope = new AbortController();
-	const api = new MarketplaceDesktopApi(scope.signal, { report: vi.fn() });
+	const api = marketplace(scope.signal, { report: vi.fn() });
 	const released = vi.fn();
 	let publish!: (restartRequired: boolean) => void;
 	const release = api.connect({
 		subscribe(topic, schema, observer) {
-			if (topic.name === MarketplaceCleanupTopic.name)
+			if (topic === MarketplaceCleanupTopic)
 				publish = (restartRequired) => observer.updated(schema.parse({ restartRequired }));
-			return () => released(topic.name);
+			return () => released(topic);
 		},
 	});
 	try {
@@ -262,8 +263,8 @@ it('清理状态优先使用较新的主题快照，退出时取消两个订阅'
 	} finally {
 		release();
 	}
-	expect(released).toHaveBeenCalledWith(MarketplaceCleanupTopic.name);
-	expect(released).toHaveBeenCalledWith(MarketplaceOperationsTopic.name);
+	expect(released).toHaveBeenCalledWith(MarketplaceCleanupTopic);
+	expect(released).toHaveBeenCalledWith(MarketplaceOperationsTopic);
 });
 
 it('确认安装只提交预览目标、摘要和操作标识', async () => {
@@ -291,120 +292,9 @@ it('确认安装只提交预览目标、摘要和操作标识', async () => {
 	});
 	vi.stubGlobal('fetch', send);
 	const scope = new AbortController();
-	const api = new MarketplaceDesktopApi(scope.signal, { report: vi.fn() });
+	const api = marketplace(scope.signal, { report: vi.fn() });
 	const plan = await api.previewInstall(target, scope.signal);
 	const op = await api.submit({ action: 'install', plan });
 	expect(op.change).toEqual(change);
 	expect(send).toHaveBeenCalledTimes(2);
-});
-
-const installedRecord = {
-	pluginId: '@test/plugin',
-	version: '1.0.0',
-	kind: 'application',
-	hasBackend: false,
-	dependsOn: {},
-	source: { kind: 'local' },
-	enabled: true,
-	runtime: null,
-	issue: null,
-};
-
-it('替换首读不延长启动等待，超时后仍可重新读取并保持最后确认的清单', async () => {
-	const deadline = new AbortController();
-	vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal);
-	const session = new AbortController();
-	const report = vi.fn();
-	const inventory = new MarketplaceInventoryApi(session.signal, { report });
-	const stale = Promise.withResolvers<Response>();
-	const fetch = vi
-		.fn<typeof globalThis.fetch>()
-		.mockReturnValueOnce(stale.promise)
-		.mockReturnValueOnce(stale.promise)
-		.mockResolvedValueOnce(Response.json({ items: [installedRecord] }))
-		.mockResolvedValueOnce(Response.json({ items: [installedRecord, { pluginId: 'incomplete' }] }));
-	vi.stubGlobal('fetch', fetch);
-	const first = inventory.refresh();
-	const current = inventory.refresh();
-	await first;
-	expect(inventory.initialReadSettled.value).toBe(false);
-	expect(inventory.loading.value).toBe(true);
-	expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(true);
-	deadline.abort();
-	await current;
-	expect(inventory.initialReadSettled.value).toBe(true);
-	expect(inventory.installed.value).toBeUndefined();
-	expect(report).toHaveBeenCalledExactlyOnceWith(
-		expect.objectContaining({ code: 'MARKETPLACE_PLUGINS_READ_FAILED' }),
-	);
-	await inventory.refresh();
-	expect(inventory.installed.value).toEqual([installedRecord]);
-	await inventory.refresh();
-	expect(report).toHaveBeenCalledTimes(2);
-	stale.resolve(Response.json({ items: [] }));
-	await new Promise((resolve) => setTimeout(resolve, 0));
-	expect(inventory.installed.value).toEqual([installedRecord]);
-	expect(inventory.loading.value).toBe(false);
-	session.abort();
-});
-
-it('只在提交、首次到达终态及对应贡献撤销时更新清单，桌面关闭停止监听', async () => {
-	const session = new AbortController();
-	const inventory = new MarketplaceInventoryApi(session.signal, { report: vi.fn() });
-	const disabled = { ...installedRecord, enabled: false };
-	const dependent = {
-		...installedRecord,
-		pluginId: '@test/dependent',
-		dependsOn: { [installedRecord.pluginId]: '^1.0.0' },
-	};
-	vi.stubGlobal(
-		'fetch',
-		vi.fn(async () => Response.json({ items: [disabled, dependent] })),
-	);
-	await inventory.refresh();
-	expect(inventory.dependencyBlocks.value.get(dependent.pluginId)).toEqual([
-		{ pluginId: installedRecord.pluginId, reason: 'disabled' },
-	]);
-	const refresh = vi.spyOn(inventory, 'refresh').mockResolvedValue(undefined);
-	const scope = effectScope();
-	const operations = shallowRef<readonly MarketplaceOperation[]>([queued]);
-	const contributions = shallowRef(new Set([installedRecord.pluginId, dependent.pluginId]));
-	const running: MarketplaceOperation = {
-		...queued,
-		state: 'running',
-		committed: true,
-		change: {
-			action: 'set-enabled',
-			enabled: false,
-			impactRevision: 'a'.repeat(64),
-			pluginId: installedRecord.pluginId,
-		},
-	};
-	const complete = { ...succeeded, change: running.change };
-	try {
-		scope.run(() => useMarketplaceInventoryUpdates(inventory, operations, contributions, shallowRef(true)));
-		operations.value = [running];
-		await nextTick();
-		expect(refresh).toHaveBeenCalledTimes(1);
-		operations.value = [{ ...running }];
-		await nextTick();
-		expect(refresh).toHaveBeenCalledTimes(1);
-		operations.value = [complete];
-		await nextTick();
-		expect(refresh).toHaveBeenCalledTimes(2);
-		operations.value = [{ ...complete }];
-		contributions.value = new Set([installedRecord.pluginId]);
-		await nextTick();
-		expect(refresh).toHaveBeenCalledTimes(2);
-		contributions.value = new Set();
-		await nextTick();
-		expect(refresh).toHaveBeenCalledTimes(3);
-		scope.stop();
-		operations.value = [{ ...complete, state: 'failed' }];
-		await nextTick();
-		expect(refresh).toHaveBeenCalledTimes(3);
-	} finally {
-		scope.stop();
-		session.abort();
-	}
 });

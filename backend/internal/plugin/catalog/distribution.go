@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"io/fs"
 	"path"
-	"runtime"
 	"strings"
 	"unicode"
 
@@ -68,8 +67,8 @@ func (m Manifest) Matches(d Distribution) bool {
 	if d.Platform == nil {
 		return m.BrowserOnly()
 	}
-	return m.Native() && native.Supported() &&
-		*d.Platform == (Platform{OS: "linux", Arch: runtime.GOARCH, Libc: "glibc", ABI: "1"})
+	target := d.Platform
+	return m.Native() && target.Node == "" && native.Matches(target.OS, target.Arch, target.Libc, target.ABI)
 }
 
 // IntegrityDigest checks the single SRI value used in both planning and download.

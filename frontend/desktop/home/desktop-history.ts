@@ -1,7 +1,7 @@
 import { useEventListener, useMediaQuery } from '@vueuse/core';
 import { nextTick, onScopeDispose, watch } from 'vue';
 import { v4 as uuid } from 'uuid';
-import { compactViewportQuery } from '../../platform/viewport/viewport-api.js';
+import { compactViewportQuery } from '../../infra/viewport/viewport-api.js';
 import type { DismissLayer } from '../../ui/interaction/ui-dismiss-layer-api.js';
 
 export function useDesktopHistory(layers: () => readonly DismissLayer[]): void {

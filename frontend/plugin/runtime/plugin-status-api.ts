@@ -3,8 +3,8 @@ import {
 	type PluginReadiness,
 	type PluginRuntimeInfo,
 	type PluginRuntimeIssue,
-} from './plugin-state-types.js';
-import type { PluginBackendState } from './plugin-context-api.js';
+} from '../services/plugin-state-types.js';
+import type { PluginBackendState } from '../contributions/plugin-context-api.js';
 import type { PluginManifest } from './plugin-manifest-types.js';
 
 /** 安装记录与运行时分开发布，装配层只提供合并所需的事实。 */

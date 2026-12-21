@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { PluginWsClient } from '../../../frontend/plugin/runtime/plugin-ws-client-api.js';
+import { PluginWsClient } from '../../../frontend/plugin/services/plugin-ws-client-api.js';
 
 // Exercise VueUse's reconnect scheduler, replacing only the browser transport.
 class Socket {

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
-	"github.com/0honus0/nexus-terminal/backend/internal/platform/auth"
+	"github.com/0honus0/nexus-terminal/backend/internal/system/auth/login"
 	"github.com/Masterminds/semver/v3"
 	"github.com/google/uuid"
 )
@@ -48,7 +48,7 @@ type Nexus struct {
 	I18n             map[string]Translation `json:"i18n,omitempty"`
 	Mandatory        bool                   `json:"mandatory,omitempty"`
 	RequiredFor      []string               `json:"requiredFor,omitempty"`
-	Login            *auth.LoginSpec        `json:"login,omitempty"`
+	Login            *login.Spec            `json:"login,omitempty"`
 	Prelogin         bool                   `json:"prelogin,omitempty"`
 }
 
@@ -115,7 +115,7 @@ type Previous struct {
 type Installed struct {
 	Package Manifest
 	Previous
-	// Transient activation state is not part of the package inventory revision.
+	// The registry includes the underlying failure in Previous.Revision.
 	StartFailed bool `json:"-"`
 }
 

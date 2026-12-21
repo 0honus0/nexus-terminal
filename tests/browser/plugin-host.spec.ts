@@ -1,17 +1,15 @@
+import { installedPluginsPath as inventoryPath, settingsBase } from '../fixtures/builtin-api.js';
 import { randomUUID } from 'node:crypto';
 import type { Locator, Page } from '@playwright/test';
 import { version as hostVersion } from '../../package.json' with { type: 'json' };
-import { LayoutProfileSchema } from '../../frontend/platform/viewport/viewport-api.js';
-import { marketplaceFrontendBase } from '../../frontend/app/marketplace/marketplace-http-types.js';
+import { LayoutProfileSchema } from '../../frontend/infra/viewport/viewport-api.js';
+import { pluginFrontendBase } from '../../frontend/plugin/registry/registry-http-types.js';
 import type { MarketplaceInstallPlan } from '../../frontend/app/marketplace/marketplace-install-types.js';
-import {
-	MarketplacePluginId,
-	type MarketplaceOperation,
-	type MarketplacePlugin,
-} from '../../frontend/app/marketplace/marketplace-types.js';
-import type { PluginRuntimeInfo } from '../../frontend/plugin/runtime/plugin-state-types.js';
-import { settingsBase } from '../../frontend/app/settings/settings-http-types.js';
-import { defaultSettings } from '../../frontend/app/settings/settings-types.js';
+import { type InstalledPlugin } from '../../frontend/plugin/registry/registry-types.js';
+import { MarketplacePluginId } from '../../frontend/app/marketplace/marketplace-types.js';
+import { type MarketplaceOperation } from '../../frontend/app/marketplace/marketplace-types.js';
+import type { PluginRuntimeInfo } from '../../frontend/plugin/services/plugin-state-types.js';
+import { defaultSettings } from '../../frontend/system/preferences/settings-types.js';
 import fixtureManifest from '../fixtures/plugins/test/package.json' with { type: 'json' };
 import { testPluginEntry } from './frontend-fixture.js';
 import { expect, test } from './plugin-host-fixture.js';
@@ -26,7 +24,7 @@ for (const entryFails of [false, true]) {
 	test(`桌面等待首批插件入口完成（入口失败：${entryFails}）`, async ({ page, host: _host }) => {
 		const release = Promise.withResolvers<void>();
 		let requested = false;
-		await page.route('**' + marketplaceFrontendBase + '/*/*/index.js', async (route) => {
+		await page.route('**' + pluginFrontendBase + '/*/*/index.js', async (route) => {
 			requested = true;
 			await release.promise;
 			if (entryFails) await route.fulfill({ status: 503 });
@@ -52,7 +50,7 @@ for (const entryFails of [false, true]) {
 
 test('插件入口短暂不可用后在原页面恢复', async ({ page, host: _host }) => {
 	let attempts = 0;
-	await page.route('**' + marketplaceFrontendBase + '/*/*/index.js', (route) => {
+	await page.route('**' + pluginFrontendBase + '/*/*/index.js', (route) => {
 		if (++attempts === 1) return route.fulfill({ status: 503 });
 		return route.fallback();
 	});
@@ -65,7 +63,7 @@ test('插件入口短暂不可用后在原页面恢复', async ({ page, host: _h
 
 test('重新收到已安装清单时恢复加载失败的插件入口', async ({ page, host }) => {
 	let available = false;
-	await page.route('**' + marketplaceFrontendBase + '/*/*/index.js', (route) =>
+	await page.route('**' + pluginFrontendBase + '/*/*/index.js', (route) =>
 		available ? route.fallback() : route.fulfill({ status: 503 }),
 	);
 
@@ -97,7 +95,7 @@ for (const firstReadFailed of [false, true]) {
 			if (reads === initialReads + 1) await releasePoll.promise;
 			return route.fulfill({ json: { initialized: true, account: null, methods: [] } });
 		});
-		await page.route('**/api/marketplace/frontends/prelogin', async (route) => {
+		await page.route('**/api/registry/frontends/prelogin', async (route) => {
 			if (++preloginReads === 1) await releasePrelogin.promise;
 			return route.fulfill({ json: { items: [] } });
 		});
@@ -148,12 +146,12 @@ for (const failsAgain of [false, true]) {
 	});
 }
 
-const installedPluginsPath = `**/api/plugins/${encodeURIComponent(MarketplacePluginId)}/manager/plugins`;
+const installedPluginsPath = '**' + inventoryPath;
 
 test('OpenID Connect 的完整名称显示在 1×1 磁贴内', async ({ page, host: _host }) => {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	const pluginId = fixtureManifest.name;
-	await page.route(`**${marketplaceFrontendBase}/${encodeURIComponent(pluginId)}/*/index.js`, (route) =>
+	await page.route(`**${pluginFrontendBase}/${encodeURIComponent(pluginId)}/*/index.js`, (route) =>
 		route.fulfill({
 			contentType: 'text/javascript',
 			body: `export function activate(context) {
@@ -207,6 +205,7 @@ test('再次进入时会话确认后先显示桌面，插件就绪后在原位�
 		if (returning) await releaseInventory.promise;
 		await route.fulfill({
 			json: {
+				revision: 'initial',
 				items: [
 					{
 						pluginId,
@@ -225,7 +224,7 @@ test('再次进入时会话确认后先显示桌面，插件就绪后在原位�
 			},
 		});
 	});
-	await page.route(`**${marketplaceFrontendBase}/${encodeURIComponent(pluginId)}/*/index.js`, async (route) => {
+	await page.route(`**${pluginFrontendBase}/${encodeURIComponent(pluginId)}/*/index.js`, async (route) => {
 		if (returning) await releaseEntry.promise;
 		await route.fallback();
 	});
@@ -390,7 +389,7 @@ for (const keepLoginMethod of [true, false]) {
 		await page.setViewportSize({ width: 390, height: 844 });
 		const { name: pluginId, version } = fixtureManifest;
 		const baseURL = `/api/auth/plugins/${Buffer.from(pluginId).toString('base64url')}/passkey/`;
-		const entryURL = `${marketplaceFrontendBase}/${encodeURIComponent(pluginId)}/${version}/index.js`;
+		const entryURL = `${pluginFrontendBase}/${encodeURIComponent(pluginId)}/${version}/index.js`;
 		let signedIn = false;
 		await page.route('**/api/auth/state', (route) =>
 			route.fulfill({
@@ -402,7 +401,7 @@ for (const keepLoginMethod of [true, false]) {
 				},
 			}),
 		);
-		await page.route('**/api/marketplace/frontends/prelogin', (route) =>
+		await page.route('**/api/registry/frontends/prelogin', (route) =>
 			route.fulfill({
 				json: { items: [{ pluginId, version, dependsOn: {}, entryURL, hasBackend: false, backend: null }] },
 			}),
@@ -469,7 +468,7 @@ test('账号密码登录在桌面就绪时应用账号外观和语言', async ({
 		signedIn = true;
 		return route.fulfill({ json: account });
 	});
-	await page.route('**/api/marketplace/frontends/prelogin', (route) => route.fulfill({ json: { items: [] } }));
+	await page.route('**/api/registry/frontends/prelogin', (route) => route.fulfill({ json: { items: [] } }));
 	await page.route('**' + settingsBase, (route) =>
 		route.fulfill({ json: { revision: 2, preferences: { ...defaultSettings, locale: 'zh', theme: 'dark' } } }),
 	);
@@ -740,6 +739,7 @@ test('联动更新先预览版本变更，确认后提交目标和计划摘要�
 	await page.route(installedPluginsPath, (route) =>
 		route.fulfill({
 			json: {
+				revision: host.inventoryRevision(),
 				items: steps.map(({ package: manifest, previous }) => ({
 					pluginId: manifest.name,
 					version: previous.version,
@@ -858,16 +858,16 @@ test('桌面首次渲染时市场卡片已有安装数量和正确尺寸', async
 		pages: [
 			{
 				id: 'home',
-				tiles: [{ key: 'builtin:marketplace', x: 0, y: 0, w: 2, h: 1 }],
+				tiles: [{ key: 'builtin:@nexus-terminal/marketplace', x: 0, y: 0, w: 2, h: 1 }],
 			},
 		],
-		hidden: ['builtin:settings', 'builtin:log', 'builtin:backup'],
+		hidden: ['builtin:@nexus-terminal/settings', 'builtin:@nexus-terminal/log', 'builtin:@nexus-terminal/backup'],
 		current: 'home',
 	};
 	host.setLayout({ compact: layout, medium: layout, wide: layout });
 	await page.addInitScript(() => {
 		const observer = new MutationObserver(() => {
-			const tile = document.querySelector('[data-tile="builtin:marketplace"] .marketplace-tile');
+			const tile = document.querySelector('[data-tile="builtin:@nexus-terminal/marketplace"] .marketplace-tile');
 			if (!tile) return;
 			observer.disconnect();
 			document.documentElement.dataset.firstTileCount = tile.querySelector('strong')?.textContent;
@@ -908,10 +908,10 @@ test('插件数量读取超时后仍显示桌面', async ({ page, host }) => {
 		pages: [
 			{
 				id: 'home',
-				tiles: [{ key: 'builtin:marketplace', x: 0, y: 0, w: 2, h: 1 }],
+				tiles: [{ key: 'builtin:@nexus-terminal/marketplace', x: 0, y: 0, w: 2, h: 1 }],
 			},
 		],
-		hidden: ['builtin:settings', 'builtin:log', 'builtin:backup'],
+		hidden: ['builtin:@nexus-terminal/settings', 'builtin:@nexus-terminal/log', 'builtin:@nexus-terminal/backup'],
 		current: 'home',
 	};
 	host.setLayout({ compact: layout, medium: layout, wide: layout });
@@ -932,13 +932,17 @@ test('市场封面的安装统计在方形、竖向和横向格位都不显示�
 	for (const size of ['2x2', '3x3', '1x4', '2x3', '3x2']) {
 		const [w, h] = size.split('x').map(Number);
 		const layout = {
-			pages: [{ id: 'home', tiles: [{ key: 'builtin:marketplace', x: 0, y: 0, w, h }] }],
-			hidden: ['builtin:settings', 'builtin:log', 'builtin:backup'],
+			pages: [{ id: 'home', tiles: [{ key: 'builtin:@nexus-terminal/marketplace', x: 0, y: 0, w, h }] }],
+			hidden: [
+				'builtin:@nexus-terminal/settings',
+				'builtin:@nexus-terminal/log',
+				'builtin:@nexus-terminal/backup',
+			],
 			current: 'home',
 		};
 		host.setLayout({ compact: layout, medium: layout, wide: layout });
 		await page.goto('/?size=' + size);
-		const tile = page.locator('[data-tile="builtin:marketplace"]');
+		const tile = page.locator('[data-tile="builtin:@nexus-terminal/marketplace"]');
 		const summary = tile.locator('[data-desktop-part="cover-summary"]');
 		await expect(summary).toBeVisible();
 		expect(
@@ -951,7 +955,7 @@ test('市场封面的安装统计在方形、竖向和横向格位都不显示�
 });
 
 test('设置封面在桌面和手机的竖向格位左对齐，摘要保持平铺', async ({ page, host }) => {
-	const tile = page.locator('[data-tile="builtin:settings"]');
+	const tile = page.locator('[data-tile="builtin:@nexus-terminal/settings"]');
 	const identity = tile.locator('[data-desktop-part="cover-identity"]');
 	const summary = tile.locator('[data-desktop-part="cover-summary"]');
 	const art = tile.locator('[data-desktop-part="cover-art"]');
@@ -963,8 +967,12 @@ test('设置封面在桌面和手机的竖向格位左对齐，摘要保持平�
 		for (const size of sizes) {
 			const [w, h] = size.split('x').map(Number);
 			const layout = {
-				pages: [{ id: 'home', tiles: [{ key: 'builtin:settings', x: 0, y: 0, w, h }] }],
-				hidden: ['builtin:marketplace', 'builtin:log', 'builtin:backup'],
+				pages: [{ id: 'home', tiles: [{ key: 'builtin:@nexus-terminal/settings', x: 0, y: 0, w, h }] }],
+				hidden: [
+					'builtin:@nexus-terminal/marketplace',
+					'builtin:@nexus-terminal/log',
+					'builtin:@nexus-terminal/backup',
+				],
 				current: 'home',
 			};
 			host.setLayout({ compact: layout, medium: layout, wide: layout });
@@ -1001,7 +1009,7 @@ test('设置封面在桌面和手机的竖向格位左对齐，摘要保持平�
 test('日志磁贴在 2×1、2×2、3×1 和 1×2 对齐统计，零值按日志等级着色', async ({ page, host }) => {
 	await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
 
-	await page.route('**' + marketplaceFrontendBase + '/*/*/index.js', (route) =>
+	await page.route('**' + pluginFrontendBase + '/*/*/index.js', (route) =>
 		route.fulfill({
 			contentType: 'application/javascript',
 			body: `
@@ -1019,7 +1027,7 @@ test('日志磁贴在 2×1、2×2、3×1 和 1×2 对齐统计，零值按日志
 			`,
 		}),
 	);
-	const tile = page.locator('[data-tile="builtin:log"]');
+	const tile = page.locator('[data-tile="builtin:@nexus-terminal/log"]');
 	const button = tile.getByRole('button', { name: 'Logs', exact: true });
 	const summary = tile.locator('[data-desktop-part="cover-summary"]');
 	const values = summary.locator('strong');
@@ -1057,13 +1065,13 @@ test('日志磁贴在 2×1、2×2、3×1 和 1×2 对齐统计，零值按日志
 				{
 					id: 'home',
 					tiles: [
-						{ key: 'builtin:log', x: 0, y: 0, w, h },
-						{ key: 'builtin:marketplace', x: 0, y: h, w, h },
-						{ key: 'builtin:backup', x: 0, y: 4, w: 1, h: 1 },
+						{ key: 'builtin:@nexus-terminal/log', x: 0, y: 0, w, h },
+						{ key: 'builtin:@nexus-terminal/marketplace', x: 0, y: h, w, h },
+						{ key: 'builtin:@nexus-terminal/backup', x: 0, y: 4, w: 1, h: 1 },
 					],
 				},
 			],
-			hidden: ['builtin:settings'],
+			hidden: ['builtin:@nexus-terminal/settings'],
 			current: 'home',
 		};
 		host.setLayout({ compact: layout, medium: layout, wide: layout });
@@ -1268,7 +1276,7 @@ for (const { disabling, inventoryFirst } of [
 		const pluginId = '@nexus-terminal/test';
 		const app = { key: `${pluginId}:applications:counter`, x: 2, y: 0, w: 2, h: 1 };
 		const widget = { key: `${pluginId}:widgets:counter`, x: 2, y: 0, w: 2, h: 1 };
-		const marketTile = { key: 'builtin:marketplace', x: 0, y: 0, w: 2, h: 1 };
+		const marketTile = { key: 'builtin:@nexus-terminal/marketplace', x: 0, y: 0, w: 2, h: 1 };
 		const layout = {
 			wide: {
 				current: 'home',
@@ -1300,9 +1308,11 @@ for (const { disabling, inventoryFirst } of [
 			runtime: null,
 			issue: null,
 		};
-		const pins = [app.key, 'builtin:settings'];
+		const pins = [app.key, 'builtin:@nexus-terminal/settings'];
 		let items = [plugin];
-		await page.route(installedPluginsPath, (route) => route.fulfill({ json: { items } }));
+		await page.route(installedPluginsPath, (route) =>
+			route.fulfill({ json: { revision: host.inventoryRevision(), items } }),
+		);
 		host.setLayout(layout);
 		host.setPins(pins);
 		await page.goto('/');
@@ -1327,6 +1337,7 @@ for (const { disabling, inventoryFirst } of [
 			expect(savedLayout()).toEqual(before);
 		}
 		items = disabling ? [{ ...plugin, enabled: false }] : [];
+		host.changeInventory();
 		host.setOperations([
 			{
 				id: randomUUID(),
@@ -1365,7 +1376,7 @@ for (const { disabling, inventoryFirst } of [
 					})),
 				});
 		}
-		await expect.poll(savedPins).toEqual(disabling ? pins : ['builtin:settings']);
+		await expect.poll(savedPins).toEqual(disabling ? pins : ['builtin:@nexus-terminal/settings']);
 		await page.setViewportSize({ width: 390, height: 780 });
 		if (disabling) host.setLayout(before);
 		await page.reload();
@@ -1374,6 +1385,7 @@ for (const { disabling, inventoryFirst } of [
 		if (disabling) {
 			items = [plugin];
 			host.setPluginVersion(plugin.version);
+			host.changeInventory();
 			host.setOperations([
 				{
 					id: randomUUID(),
@@ -1407,7 +1419,7 @@ test('必需依赖停用后统一暂停打开入口，原窗口可定位依赖�
 	const version = '1.0.0';
 	const installedDescription = 'An example application';
 	const betaDescription = 'A different preview of the example application';
-	const installed: readonly MarketplacePlugin[] = (
+	const installed: readonly InstalledPlugin[] = (
 		[
 			{
 				pluginId: appId,
@@ -1443,7 +1455,9 @@ test('必需依赖停用后统一暂停打开入口，原窗口可定位依赖�
 		issue: null,
 	}));
 	let items = installed;
-	await page.route(installedPluginsPath, (route) => route.fulfill({ json: { items } }));
+	await page.route(installedPluginsPath, (route) =>
+		route.fulfill({ json: { revision: host.inventoryRevision(), items } }),
+	);
 	await page.route('**/api/plugins/*/plugins', (route) =>
 		route.fulfill({
 			json: {
@@ -1469,7 +1483,7 @@ test('必需依赖停用后统一暂停打开入口，原窗口可定位依赖�
 			},
 		}),
 	);
-	await page.route('**' + marketplaceFrontendBase + '/' + encodeURIComponent(appId) + '/*/index.js', (route) =>
+	await page.route('**' + pluginFrontendBase + '/' + encodeURIComponent(appId) + '/*/index.js', (route) =>
 		route.fulfill({
 			contentType: 'text/javascript',
 			body: `
@@ -1493,21 +1507,25 @@ test('必需依赖停用后统一暂停打开入口，原窗口可定位依赖�
 		state: 'running',
 		committed: true,
 	};
-	await page.route(`${installedPluginsPath}/${encodeURIComponent(providerId)}`, async (route) => {
-		const { enabled, observationId } = route.request().postDataJSON();
-		expect(enabled).toBe(true);
-		items = installed;
-		const operation: MarketplaceOperation = {
-			id: randomUUID(),
-			createdAt: new Date().toISOString(),
-			observationId,
-			change: { action: 'set-enabled', pluginId: providerId, enabled: true },
-			state: 'succeeded',
-			committed: true,
-		};
-		host.setOperations([operation]);
-		await route.fulfill({ status: 202, json: operation });
-	});
+	await page.route(
+		`**/api/plugins/${encodeURIComponent(MarketplacePluginId)}/manager/plugins/${encodeURIComponent(providerId)}`,
+		async (route) => {
+			const { enabled, observationId } = route.request().postDataJSON();
+			expect(enabled).toBe(true);
+			items = installed;
+			const operation: MarketplaceOperation = {
+				id: randomUUID(),
+				createdAt: new Date().toISOString(),
+				observationId,
+				change: { action: 'set-enabled', pluginId: providerId, enabled: true },
+				state: 'succeeded',
+				committed: true,
+			};
+			host.changeInventory();
+			host.setOperations([operation]);
+			await route.fulfill({ status: 202, json: operation });
+		},
+	);
 	await page.goto('/');
 	const launcher = page.getByRole('button', { name: 'Counter', exact: true });
 	await launcher.click({ button: 'right' });
@@ -1519,6 +1537,7 @@ test('必需依赖停用后统一暂停打开入口，原窗口可定位依赖�
 	await expect(counter.getByText('Count: 1')).toBeVisible();
 
 	items = installed.map((item) => (item.pluginId === providerId ? { ...item, enabled: false } : item));
+	host.changeInventory();
 	host.setOperations([disable]);
 	await expect(counter.getByText('Foundation is disabled')).toBeVisible();
 	await expect(counter).toHaveAttribute('data-window-id', windowId);
@@ -1584,6 +1603,7 @@ test('必需依赖停用后统一暂停打开入口，原窗口可定位依赖�
 	await expect(counter.getByText('Count: 0')).toBeVisible();
 
 	items = installed.filter((item) => item.pluginId !== providerId);
+	host.changeInventory();
 	host.setOperations([
 		{
 			id: randomUUID(),
@@ -1605,6 +1625,7 @@ test('必需依赖停用后统一暂停打开入口，原窗口可定位依赖�
 	items = items.map((item) =>
 		otherProviders.some(([id]) => id === item.pluginId) ? { ...item, enabled: false } : item,
 	);
+	host.changeInventory();
 	host.setOperations(
 		otherProviders.map(([pluginId]) => ({
 			...disable,
@@ -1742,6 +1763,7 @@ test('已安装管理页在桌面和窄屏沿用市场窗口宽度，返回按�
 	await page.route(installedPluginsPath, (route) =>
 		route.fulfill({
 			json: {
+				revision: 'initial',
 				items: [
 					{
 						pluginId: '@nexus-terminal/test',
@@ -1791,13 +1813,13 @@ test('桌面第六行可编辑保存，旋转与缩窗保留原始格位', async
 					{
 						id: 'home',
 						tiles: [
-							{ key: 'builtin:settings', x: 0, y: 0, w: 1, h: 1 },
-							{ key: 'builtin:backup', x: 0, y: 2, w: 1, h: 1 },
-							{ key: 'builtin:log', x: 0, y: 5, w: 1, h: 1 },
+							{ key: 'builtin:@nexus-terminal/settings', x: 0, y: 0, w: 1, h: 1 },
+							{ key: 'builtin:@nexus-terminal/backup', x: 0, y: 2, w: 1, h: 1 },
+							{ key: 'builtin:@nexus-terminal/log', x: 0, y: 5, w: 1, h: 1 },
 						],
 					},
 				],
-				hidden: ['builtin:marketplace'],
+				hidden: ['builtin:@nexus-terminal/marketplace'],
 				current: 'home',
 			},
 		]),
@@ -1807,7 +1829,7 @@ test('桌面第六行可编辑保存，旋转与缩窗保留原始格位', async
 	await page.goto('/');
 	const desktop = page.locator('.desktop-shell');
 	const canvas = page.locator('.desktop-canvas:not([inert])');
-	const logTile = canvas.locator('[data-tile="builtin:log"]');
+	const logTile = canvas.locator('[data-tile="builtin:@nexus-terminal/log"]');
 	await expect.poll(() => canvas.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
 	await expect(page.getByRole('status', { name: 'Page 1 of 2' })).toBeAttached();
 	await page.getByRole('button', { name: 'Page 2' }).click();
@@ -1830,15 +1852,19 @@ test('桌面第六行可编辑保存，旋转与缩窗保留原始格位', async
 		const secondPage = page.getByRole('status', { name: 'Page 2 of 2' });
 		if (!(await secondPage.count())) await expect(logTile).toHaveAttribute('gs-y', '5');
 		for (const profile of LayoutProfileSchema.options)
-			expect(host.layout()?.[profile].pages[0]?.tiles.find((t) => t.key === 'builtin:log')?.y).toBe(5);
+			expect(
+				host.layout()?.[profile].pages[0]?.tiles.find((t) => t.key === 'builtin:@nexus-terminal/log')?.y,
+			).toBe(5);
 	}
 
 	await page.setViewportSize({ width: 844, height: 390 });
 	const frame = desktop.locator('.desktop-grid-frame');
 	await expect.poll(async () => (await frame.boundingBox())!.width).toBeGreaterThan(780);
 	await expect(page.getByRole('status', { name: 'Page 1 of 2' })).toBeAttached();
-	await expect(canvas.locator('[data-tile="builtin:backup"] .grid-stack-item-content')).toBeInViewport({ ratio: 1 });
-	await expect(canvas.locator('[data-tile="builtin:backup"]')).toHaveAttribute('gs-y', '2');
+	await expect(
+		canvas.locator('[data-tile="builtin:@nexus-terminal/backup"] .grid-stack-item-content'),
+	).toBeInViewport({ ratio: 1 });
+	await expect(canvas.locator('[data-tile="builtin:@nexus-terminal/backup"]')).toHaveAttribute('gs-y', '2');
 	await expect(logTile).toHaveCount(0);
 
 	await page.setViewportSize({ width: 844, height: 320 });
@@ -1853,7 +1879,7 @@ test('桌面第六行可编辑保存，旋转与缩窗保留原始格位', async
 	await moveLogs.press('ArrowDown');
 	await expect(logTile).toHaveAttribute('gs-y', '5');
 	await expect
-		.poll(() => host.layout()?.medium.pages[0]?.tiles.find((tile) => tile.key === 'builtin:log')?.y)
+		.poll(() => host.layout()?.medium.pages[0]?.tiles.find((tile) => tile.key === 'builtin:@nexus-terminal/log')?.y)
 		.toBe(5);
 	await page.reload();
 	await page.setViewportSize({ width: 844, height: 760 });
@@ -1946,8 +1972,11 @@ test('窗口布局只读取当前分档的位置', async ({ page, host: _host })
 		localStorage.setItem(
 			'nexus.windows.bounds',
 			JSON.stringify({
-				compact: { 'builtin:log': bounds(620), 'builtin:marketplace': bounds(720) },
-				wide: { 'builtin:marketplace': bounds(760) },
+				compact: {
+					'builtin:@nexus-terminal/log': bounds(620),
+					'builtin:@nexus-terminal/marketplace': bounds(720),
+				},
+				wide: { 'builtin:@nexus-terminal/marketplace': bounds(760) },
 			}),
 		);
 	});
@@ -1966,7 +1995,10 @@ test('窗口布局拒绝未定义的分档记录并使用默认位置', async ({
 	await page.setViewportSize({ width: 1440, height: 1000 });
 	await page.addInitScript(() => {
 		const bounds = { x: 120, y: 40, width: 760, height: 420 };
-		localStorage.setItem('nexus.windows.bounds', JSON.stringify({ narrow: {}, wide: { 'builtin:log': bounds } }));
+		localStorage.setItem(
+			'nexus.windows.bounds',
+			JSON.stringify({ narrow: {}, wide: { 'builtin:@nexus-terminal/log': bounds } }),
+		);
 	});
 	await page.goto('/');
 	await page.getByRole('button', { name: 'Logs', exact: true }).click();
@@ -2027,7 +2059,7 @@ test('恢复归档桌面的分页、跨页移动和内置窗口布局', async ({
 	await desktop.getByRole('button', { name: 'Next page' }).click();
 	await expect(desktop.getByRole('status', { name: 'Page 1 of 2' })).toBeAttached();
 	await expect(desktop.locator('.desktop-grid-page')).toHaveCount(1);
-	const tile = desktop.locator('[data-tile="builtin:settings"]');
+	const tile = desktop.locator('[data-tile="builtin:@nexus-terminal/settings"]');
 	const handle = (await tile.getByRole('button', { name: 'Move Settings', exact: true }).boundingBox())!;
 	const card = (await tile.boundingBox())!;
 	const grid = (await desktop.locator('.desktop-grid-frame').boundingBox())!;
@@ -2055,7 +2087,7 @@ test('桌面编辑控件使用当前应用名称，语言切换不修改保存�
 	const desktop = page.locator('.desktop-shell');
 	const counter = desktop.locator('[data-tile="@nexus-terminal/test:applications:counter"]');
 	await expect(counter.getByRole('button', { name: 'Counter', exact: true })).toBeVisible();
-	const settings = desktop.locator('[data-tile="builtin:settings"]');
+	const settings = desktop.locator('[data-tile="builtin:@nexus-terminal/settings"]');
 
 	const readLayout = () => host.layout();
 
@@ -2112,7 +2144,7 @@ test('桌面页面双向滑动，磁贴可直接拖到页码并保存', async ({
 	expect(motion).toContain('translate3d(-20%, 0px, 0px)');
 	await expect(desktop.locator('.desktop-grid-page')).toHaveCount(1);
 
-	const tile = desktop.locator('[data-tile="builtin:settings"]');
+	const tile = desktop.locator('[data-tile="builtin:@nexus-terminal/settings"]');
 	const handle = (await tile.getByRole('button', { name: 'Move Settings', exact: true }).boundingBox())!;
 	const second = desktop.getByRole('button', { name: 'Page 2', exact: true });
 	const destination = (await second.boundingBox())!;
@@ -2255,7 +2287,9 @@ for (const input of ['键盘', '指针'] as const) {
 		await page.addInitScript(() => {
 			localStorage.setItem(
 				'nexus.windows.bounds',
-				JSON.stringify({ wide: { 'builtin:settings': { x: 1010, y: 620, width: 400, height: 250 } } }),
+				JSON.stringify({
+					wide: { 'builtin:@nexus-terminal/settings': { x: 1010, y: 620, width: 400, height: 250 } },
+				}),
 			);
 		});
 		await page.goto('/');
@@ -2506,7 +2540,7 @@ test('窄屏窗口跟随键盘遮挡后的可视区域并在收起时恢复', as
 test('桌面卡片在编辑模式可以拖动并使用唯一的角落手柄缩放', async ({ page, host: _host }) => {
 	await page.goto('/');
 	const desktop = page.locator('.desktop-shell');
-	const tile = desktop.locator('[data-tile="builtin:settings"]');
+	const tile = desktop.locator('[data-tile="builtin:@nexus-terminal/settings"]');
 	const move = tile.getByRole('button', { name: 'Move Settings', exact: true });
 	const resize = tile.locator('.desktop-tile__resize');
 	const settings = settingsWindow(page);
@@ -2712,7 +2746,9 @@ test('系统减少动态效果时保留动画偏好，速度控件在动画可�
 
 test('桌面卡片保留圆角键盘焦点，鼠标收起和关闭窗口不留下焦点圈', async ({ page, host: _host }) => {
 	await page.goto('/');
-	const launcher = page.locator('[data-tile="builtin:settings"]').getByRole('button', { name: 'Settings' });
+	const launcher = page
+		.locator('[data-tile="builtin:@nexus-terminal/settings"]')
+		.getByRole('button', { name: 'Settings' });
 	const settings = settingsWindow(page);
 
 	await expect(launcher).toHaveCSS('border-radius', '22px');
@@ -2739,7 +2775,7 @@ test('桌面卡片保留圆角键盘焦点，鼠标收起和关闭窗口不留�
 	await expect(launcher).toBeFocused();
 	await expect(launcher).toHaveCSS('outline-style', 'solid');
 
-	const icon = page.locator('[data-tile="builtin:log"]').getByRole('button', { name: 'Logs' });
+	const icon = page.locator('[data-tile="builtin:@nexus-terminal/log"]').getByRole('button', { name: 'Logs' });
 	await icon.focus();
 	await expect(icon).toHaveCSS('border-radius', '19px');
 });
@@ -2992,9 +3028,10 @@ test('发现仅显示未安装的应用和扩展', async ({ page, host: _host })
 			},
 		}),
 	);
-	await page.route('**/api/plugins/*/manager/plugins', (route) =>
+	await page.route(installedPluginsPath, (route) =>
 		route.fulfill({
 			json: {
+				revision: 'initial',
 				items: [
 					{ pluginId: application, displayName: 'Counter', kind: 'application', enabled: true },
 					{ pluginId: installedExtension, displayName: 'Gateway', kind: 'extension', enabled: false },
@@ -3108,9 +3145,10 @@ test('刷新显示可更新版本，确认版本变更后开始更新', async ({
 			},
 		}),
 	);
-	await page.route('**/api/plugins/*/manager/plugins', (route) =>
+	await page.route(installedPluginsPath, (route) =>
 		route.fulfill({
 			json: {
+				revision: host.inventoryRevision(),
 				items: [
 					{
 						pluginId,
@@ -3158,6 +3196,7 @@ test('刷新显示可更新版本，确认版本变更后开始更新', async ({
 		expect(submitted).toEqual({ target, revision: 'a'.repeat(64) });
 		await installGate.promise;
 		installed = newVersion;
+		host.changeInventory();
 		host.setPluginVersion(newVersion);
 		return route.fulfill({
 			status: 202,
@@ -3350,6 +3389,7 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 			revision: '0'.repeat(64),
 		});
 		accepted = true;
+		host.changeInventory();
 		await route.fulfill({
 			status: 202,
 			json: {
@@ -3363,9 +3403,10 @@ test('市场卡片恢复本地化介绍，详情按来源和版本预览依赖�
 			},
 		});
 	});
-	await page.route('**/api/plugins/*/manager/plugins', (route) =>
+	await page.route(installedPluginsPath, (route) =>
 		route.fulfill({
 			json: {
+				revision: host.inventoryRevision(),
 				items: accepted
 					? [
 							{
@@ -3533,6 +3574,7 @@ test('插件详情转入已安装管理后，返回列表将焦点交给已安�
 	await page.route(installedPluginsPath, (route) =>
 		route.fulfill({
 			json: {
+				revision: host.inventoryRevision(),
 				items: installed
 					? [
 							{
@@ -3559,6 +3601,7 @@ test('插件详情转入已安装管理后，返回列表将焦点交给已安�
 	await expect(details).toBeVisible();
 	await expect(details.getByText(manifest.description, { exact: true })).toBeVisible();
 	installed = true;
+	host.changeInventory();
 	host.setOperations([
 		{
 			id: randomUUID(),
@@ -3694,13 +3737,13 @@ test('日志在 1×1 和 3×3 格位均可从默认封面打开', async ({ page,
 
 	for (const size of [1, 3]) {
 		const layout = {
-			pages: [{ id: 'home', tiles: [{ key: 'builtin:log', x: 0, y: 0, w: size, h: size }] }],
+			pages: [{ id: 'home', tiles: [{ key: 'builtin:@nexus-terminal/log', x: 0, y: 0, w: size, h: size }] }],
 			hidden: [],
 			current: 'home',
 		};
 		host.setLayout({ compact: layout, medium: layout, wide: layout });
 		await page.goto('/?log-size=' + size);
-		const tile = page.locator('[data-tile="builtin:log"]');
+		const tile = page.locator('[data-tile="builtin:@nexus-terminal/log"]');
 		await expect
 			.poll(() =>
 				tile.evaluate((element) => ['gs-w', 'gs-h'].map((name) => Number(element.getAttribute(name) ?? 1))),
@@ -3716,7 +3759,7 @@ test('日志在 1×1 和 3×3 格位均可从默认封面打开', async ({ page,
 
 test('市场管理页展示内置应用，隐藏卡片后仍可打开和恢复显示', async ({ page, host: _host }) => {
 	await page.goto('/');
-	const tile = page.locator('[data-tile="builtin:log"]');
+	const tile = page.locator('[data-tile="builtin:@nexus-terminal/log"]');
 	await expect(tile.getByRole('button', { name: 'Logs', exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Plugin Marketplace', exact: true }).click();
 	const market = page.getByRole('region', { name: 'Plugin Marketplace' });
@@ -3960,6 +4003,7 @@ test('已安装卡片按清单区分应用与扩展，启用意图独立于运�
 			firstRequest.resolve();
 			await finishFirst.promise;
 			appEnabled = enabled;
+			host.changeInventory();
 		}
 		const failed = pluginId === '@example/support';
 		await route.fulfill({
@@ -3993,9 +4037,10 @@ test('已安装卡片按清单区分应用与扩展，启用意图独立于运�
 			},
 		});
 	});
-	await page.route('**/api/plugins/*/manager/plugins', (route) =>
+	await page.route(installedPluginsPath, (route) =>
 		route.fulfill({
 			json: {
+				revision: host.inventoryRevision(),
 				items: [
 					{
 						...byId('@nexus-terminal/test'),
@@ -4228,9 +4273,10 @@ test('卸载预览保持面板和页脚位置，取消后恢复键盘焦点', as
 	const release = Promise.withResolvers<void>();
 	let previews = 0;
 	host.setPluginVersion(version);
-	await page.route('**/api/plugins/*/manager/plugins', (route) =>
+	await page.route(installedPluginsPath, (route) =>
 		route.fulfill({
 			json: {
+				revision: host.inventoryRevision(),
 				items: [
 					{
 						pluginId,
@@ -4339,9 +4385,10 @@ test('市场按清单显示插件名称，停用及刷新后仍随语言变化',
 	let enabled = true;
 
 	host.setPluginVersion(version);
-	await page.route('**/api/plugins/*/manager/plugins', (route) =>
+	await page.route(installedPluginsPath, (route) =>
 		route.fulfill({
 			json: {
+				revision: host.inventoryRevision(),
 				items: [
 					{
 						pluginId,
@@ -4366,6 +4413,7 @@ test('市场按清单显示插件名称，停用及刷新后仍随语言变化',
 	await page.route('**/api/plugins/*/manager/plugins/' + encodeURIComponent(pluginId), async (route) => {
 		const request = route.request().postDataJSON();
 		enabled = request.enabled;
+		host.changeInventory();
 		host.setPluginVersion(enabled ? version : null);
 		await route.fulfill({
 			status: 202,
@@ -4543,9 +4591,10 @@ for (const later of [false, true]) {
 			operation = { ...operation, observationId: route.request().postDataJSON().observationId };
 			return route.fulfill({ status: 202, json: operation });
 		});
-		await page.route('**/api/plugins/*/manager/plugins', (route) =>
+		await page.route(installedPluginsPath, (route) =>
 			route.fulfill({
 				json: {
+					revision: host.inventoryRevision(),
 					items: installed
 						? [
 								{
@@ -4670,6 +4719,7 @@ for (const later of [false, true]) {
 
 		installed = true;
 		host.setRuntime([runtime]);
+		host.changeInventory();
 		host.setOperations([{ ...operation, state: 'succeeded', completedPackages: [dependency, pluginId] }]);
 		await expect(currentStage).toHaveText('Installed — setup required');
 		await expect(bar).toHaveAccessibleName('Installed — setup required');
@@ -4753,3 +4803,40 @@ for (const later of [false, true]) {
 		await expect(details.getByRole('button', { name: 'Configure', exact: true })).toBeVisible();
 	});
 }
+
+test('市场视图加载较慢时设置仍可打开，加载完成后按声明位置补回市场', async ({ page, host }) => {
+	host.setPluginVersion(null);
+	const release = Promise.withResolvers<void>();
+	let waiting = false;
+	await page.route(/\/assets\/desktop-[\w-]+\.js$/u, async (route) => {
+		const response = await route.fetch();
+		if ((await response.text()).includes('marketplace.title')) {
+			waiting = true;
+			await release.promise;
+		}
+		await route.fulfill({ response });
+	});
+	const market = page.getByRole('button', { name: 'Plugin Marketplace', exact: true });
+	try {
+		await page.goto('/');
+		await expect.poll(() => waiting).toBe(true);
+		await expect(page.locator('.desktop-shell')).toBeVisible({ timeout: 3000 });
+		await expect(market).toHaveCount(0);
+		await page.getByRole('button', { name: 'Settings', exact: true }).click();
+		await expect(settingsWindow(page)).toBeVisible();
+	} finally {
+		release.resolve();
+	}
+	await expect(market).toBeVisible();
+	await expect(settingsWindow(page)).toBeVisible();
+	for (const profile of LayoutProfileSchema.options) {
+		const tiles = host.layout()?.[profile].pages[0].tiles;
+		expect(tiles?.slice(0, 2).map(({ key }) => key)).toEqual([
+			'builtin:@nexus-terminal/marketplace',
+			'builtin:@nexus-terminal/settings',
+		]);
+	}
+	await settingsWindow(page).getByRole('button', { name: 'Close application', exact: true }).click();
+	await market.click();
+	await expect(page.getByRole('region', { name: 'Plugin Marketplace', exact: true })).toBeVisible();
+});

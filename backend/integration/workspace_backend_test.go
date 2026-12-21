@@ -4,7 +4,6 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -15,12 +14,22 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0honus0/nexus-terminal/backend/internal/platform/storage"
+	"github.com/0honus0/nexus-terminal/backend/internal/system/auth"
+	"github.com/0honus0/nexus-terminal/backend/internal/system/module"
+	"github.com/0honus0/nexus-terminal/backend/internal/system/state"
+
+	"github.com/0honus0/nexus-terminal/backend/internal/infra/httpserver"
+	"github.com/0honus0/nexus-terminal/backend/internal/infra/sqlite"
 	"github.com/0honus0/nexus-terminal/backend/internal/plugin/catalog"
 	"github.com/0honus0/nexus-terminal/backend/internal/plugin/native"
 	"github.com/0honus0/nexus-terminal/backend/internal/plugin/runtime"
-	_ "modernc.org/sqlite"
+	"github.com/0honus0/nexus-terminal/backend/internal/plugin/store"
 )
+
+type workspaceAuth struct{ auth.Service }
+
+func (*workspaceAuth) SessionID(*http.Request) string            { return "fixture" }
+func (*workspaceAuth) SessionDone(*http.Request) <-chan struct{} { return make(chan struct{}) }
 
 // Load the packaged Rust library directly so this test also checks the
 // ABI independently of the market's dependency planner and install flow.
@@ -60,22 +69,35 @@ func TestNativeWorkspaceBackend(t *testing.T) {
 		source.SHA256 = hex.EncodeToString(digest.Sum(nil))
 		break
 	}
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "host.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	db.SetMaxOpenConns(1)
+	records := &store.Service{KeyPath: filepath.Join(t.TempDir(), "backend.key")}
+	if err := records.Register(&module.Context{DB: db.Scope("store")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Initialize(ctx); err != nil {
+		t.Fatal(err)
+	}
 	service := runtime.Service{
-		Storage:   &storage.Service{DB: db, KeyPath: filepath.Join(t.TempDir(), "backend.key")},
+		Storage:   records,
 		Directory: t.TempDir(),
+	}
+	routes := new(httpserver.Router)
+	if err := service.Register(&module.Context{HTTP: routes.Group("/api"), Directory: t.TempDir(), State: new(state.Hub), Auth: new(workspaceAuth)}); err != nil {
+		t.Fatal(err)
 	}
 	if err := service.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
 	defer service.Close()
-	mux := http.NewServeMux()
-	service.Register(mux)
+
+	mux, err := routes.Build(func(next http.Handler) http.Handler { return next }, http.NotFoundHandler())
+	if err != nil {
+		t.Fatal(err)
+	}
 	activate := func() {
 		t.Helper()
 		instance, err := service.Prepare(ctx, source, pkg)

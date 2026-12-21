@@ -1,12 +1,16 @@
-import { CodedError } from '../../../frontend/platform/errors/error-api.js';
+import { CodedError } from '../../../frontend/infra/errors/error-api.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { createI18n } from 'vue-i18n';
-import { authMessages } from '../../../frontend/platform/auth/auth-api.js';
-import { appMessages } from '../../../frontend/bootstrap/app-messages.js';
+import { authMessages } from '../../../frontend/system/auth/auth-api.js';
+import { appMessages } from '../../fixtures/app-messages.js';
 import BackupApp from '../../../frontend/app/backup/BackupApp.vue';
-import type { BackupApi } from '../../../frontend/app/backup/backup-api.js';
-import type { StateClient } from '../../../frontend/platform/state/state-api.js';
+import type { BackupApi } from '../../../frontend/app/backup/backup-service.js';
+import { shallowRef } from 'vue';
+import {
+	PluginStateClient,
+	type StateClientSource,
+} from '../../../frontend/plugin/services/plugin-state-client-api.js';
 import type { BackupStatusSchema } from '../../../frontend/app/backup/backup-http-types.js';
 import type { z } from 'zod';
 
@@ -22,15 +26,22 @@ function render(
 	const status = vi.fn(async () => ({ job: await initial }));
 	const report = vi.fn();
 	const api = { status, ...operations } as unknown as BackupApi;
-	const state = {
-		subscribe(_topic: unknown, _schema: unknown, observer: { updated: (value: { job: Job | null }) => void }) {
-			update = (value) => observer.updated({ job: value });
-			return () => {};
-		},
-	} as unknown as Pick<StateClient, 'subscribe'>;
+	const source = shallowRef<ReturnType<StateClientSource>>(
+		live
+			? {
+					subscribe(_topic, _schema, observer) {
+						update = (value) => observer.updated(_schema.parse({ job: value }));
+						return () => {};
+					},
+				}
+			: undefined,
+	);
+	const state = new PluginStateClient('@nexus-terminal/backup', new AbortController().signal, () => source.value, {
+		report,
+	});
 	const wrapper = mount(BackupApp, {
 		attachTo: document.body,
-		props: { api, state: live ? state : undefined, log: { report } },
+		props: { api, state, log: { report } },
 		global: {
 			plugins: [
 				createI18n({
@@ -44,7 +55,7 @@ function render(
 			],
 		},
 	});
-	return { wrapper, update, report, status };
+	return { wrapper, update, report, status, source };
 }
 
 afterEach(() => {
@@ -301,10 +312,10 @@ it('previews a valid archive larger than the default JSON request limit', async 
 
 it('refreshes status immediately after switching state sources and ignores previous results', async () => {
 	const previous = Promise.withResolvers<Job | null>();
-	const { wrapper, status, update, report } = render(previous.promise);
+	const { wrapper, status, update, report, source } = render(previous.promise);
 	try {
 		status.mockResolvedValue({ job });
-		await wrapper.setProps({ state: undefined });
+		source.value = undefined;
 		await flushPromises();
 		expect(status).toHaveBeenCalledTimes(2);
 		previous.resolve(null);

@@ -3,7 +3,7 @@
 	import { computed } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { DesktopTileCover, type DesktopTileProps } from '../../desktop/home/desktop-api.js';
-	import type { LogHistoryApi } from '../../platform/log/log-api.js';
+	import type { LogHistoryApi } from '../../hostapi/app-api.js';
 
 	const { size, history } = defineProps<DesktopTileProps & { history: LogHistoryApi }>();
 	const { t, n } = useI18n({ useScope: 'global' });

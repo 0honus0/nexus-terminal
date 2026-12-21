@@ -1,10 +1,10 @@
-import { marketplaceFrontendBase } from '../../frontend/app/marketplace/marketplace-http-types.js';
+import { pluginFrontendBase } from '../../frontend/plugin/registry/registry-http-types.js';
 import { expect, test } from './plugin-host-fixture.js';
 
 test('市场、设置和插件窗口实时跟随壁纸和主题，单独覆盖只影响声明方', async ({ page, host: _host }) => {
 	await page.setViewportSize({ width: 1600, height: 1000 });
 	await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
-	await page.route('**' + marketplaceFrontendBase + '/*/*/index.js', (route) =>
+	await page.route('**' + pluginFrontendBase + '/*/*/index.js', (route) =>
 		route.fulfill({
 			contentType: 'text/javascript',
 			body: `

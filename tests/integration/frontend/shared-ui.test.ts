@@ -1,8 +1,8 @@
 import { mount } from '@vue/test-utils';
 import { expect, it, vi } from 'vitest';
 import { defineComponent, h, nextTick, onUnmounted, shallowRef, type Component } from 'vue';
-import { AppLifecycle } from '../../../frontend/platform/lifecycle/page-lifecycle-api.js';
-import { LogApi } from '../../../frontend/platform/log/log-api.js';
+import { AppLifecycle } from '../../../frontend/infra/lifecycle/page-lifecycle-api.js';
+import { LogApi } from '../../../frontend/system/log/log-api.js';
 import {
 	PluginRuntime,
 	PluginViewScope,

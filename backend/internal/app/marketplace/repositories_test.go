@@ -12,19 +12,19 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/0honus0/nexus-terminal/backend/internal/platform/version"
 	"github.com/0honus0/nexus-terminal/backend/internal/plugin/catalog"
+	"github.com/0honus0/nexus-terminal/backend/internal/system/version"
 	"github.com/google/uuid"
 )
 
-func openCatalog(t *testing.T) (*Service, *http.ServeMux) {
+func openCatalog(t *testing.T) (*Service, http.Handler) {
 	t.Helper()
 	var h testHost
 	h.start(t)
 	return h.market, h.mux
 }
 
-func request(mux *http.ServeMux, method, path, body string) *httptest.ResponseRecorder {
+func request(mux http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, repositoryBase+path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Cookie", "session=host")
@@ -41,7 +41,9 @@ func example(name, version string, deps map[string]string) catalog.Release {
 }
 
 func TestRepositoryLifecycle(t *testing.T) {
-	s, mux := openCatalog(t)
+	var h testHost
+	h.start(t)
+	s, mux := h.market, h.mux
 	var repos struct{ Items []catalog.Repository }
 	first := request(mux, "GET", "/repositories", "")
 	if err := json.Unmarshal(first.Body.Bytes(), &repos); err != nil || len(repos.Items) != 1 || !repos.Items[0].Official {
@@ -99,10 +101,8 @@ func TestRepositoryLifecycle(t *testing.T) {
 	if w := request(mux, "DELETE", "/repositories/"+original.ID, ""); w.Code != 204 {
 		t.Fatal(w.Body)
 	}
-	s.Close()
-	if err := s.Init(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	h.restart(t)
+	s = h.market
 	all, err := s.catalogIndex(t.Context())
 	if err != nil || len(all.Repositories) != 1 || all.Repositories[repo.ID].Label != "Local" || len(all.Plugins[name]) != 2 {
 		t.Fatal(err, all)
@@ -164,7 +164,7 @@ func insertCatalog(t *testing.T, s *Service, items []catalog.Plugin) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.DB.Exec("INSERT INTO repositories VALUES (?,?,?,?)", id, "https://example.test/"+id, "Test", raw)
+	_, err = s.app.Host.DB.SQL().Exec("INSERT INTO repositories VALUES (?,?,?,?)", id, "https://example.test/"+id, "Test", raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +229,7 @@ func TestInvalidRangeDoesNotBreakCatalog(t *testing.T) {
 		json.NewEncoder(w).Encode(broken)
 	}))
 	defer server.Close()
-	if _, err := s.DB.Exec("UPDATE repositories SET url=? WHERE id=?", server.URL, id); err != nil {
+	if _, err := s.app.Host.DB.SQL().Exec("UPDATE repositories SET url=? WHERE id=?", server.URL, id); err != nil {
 		t.Fatal(err)
 	}
 	w := request(mux, "POST", "/repositories/"+id+"/refresh", "")
@@ -245,7 +245,7 @@ func TestInvalidRangeDoesNotBreakCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec("UPDATE repositories SET catalog=? WHERE id=?", raw, id); err != nil {
+	if _, err := s.app.Host.DB.SQL().Exec("UPDATE repositories SET catalog=? WHERE id=?", raw, id); err != nil {
 		t.Fatal(err)
 	}
 	insertCatalog(t, s, []catalog.Plugin{{ID: "other", Versions: []catalog.Release{example("other", "1.0.0", nil)}}})
@@ -260,27 +260,20 @@ func TestInvalidRangeDoesNotBreakCatalog(t *testing.T) {
 
 func TestHostServicesArePublishedAndReserved(t *testing.T) {
 	const id = "@example/host-service"
-	s, mux := openCatalog(t)
-	s.Close()
-	s.Builtins = []string{PluginID, id}
-	var published []runtimeInfo
-	s.Publish = func(_ string, topic string, value any) {
-		if topic == "plugin.runtime" {
-			published = value.([]runtimeInfo)
-		}
-	}
-	check(t, s.Init(t.Context()))
-	if !reflect.DeepEqual(published, []runtimeInfo{ready(PluginID, version.Host), ready(id, version.Host)}) {
-		t.Fatalf("unexpected services %+v", published)
-	}
 
+	h := testHost{builtins: []string{PluginID, id}}
+	h.start(t)
+	s, mux := h.market, h.mux
+	if len(h.runtimes) != 2 || h.runtimes[0].ID != PluginID || h.runtimes[1].ID != id || h.runtimes[1].Version != version.Host || h.runtimes[1].Runtime != "running" {
+		t.Fatalf("unexpected services %+v", h.runtimes)
+	}
 	reserved := example(id, "1.0.0", nil)
 	repo := insertCatalog(t, s, []catalog.Plugin{
 		{ID: id, Versions: []catalog.Release{reserved}},
 		{ID: appID, Versions: []catalog.Release{example(appID, "1.0.0", map[string]string{id: "*"})}},
 	})
 	// A malformed cache cannot relabel a reserved package as an external one.
-	_, err := s.DB.Exec("UPDATE repositories SET catalog=json_insert(catalog,'$[#]',json_object('id','alias','versions',json_extract(catalog,'$[0].versions'))) WHERE id=?", repo)
+	_, err := s.app.Host.DB.SQL().Exec("UPDATE repositories SET catalog=json_insert(catalog,'$[#]',json_object('id','alias','versions',json_extract(catalog,'$[0].versions'))) WHERE id=?", repo)
 	check(t, err)
 	w := request(mux, "GET", "/plugins", "")
 	var result struct{ Items []catalog.Plugin }
@@ -294,12 +287,12 @@ func TestHostServicesArePublishedAndReserved(t *testing.T) {
 		}
 	}
 
-	s.Close()
+	h.plugins.Close()
 	raw, err := json.Marshal(reserved.Package)
 	check(t, err)
-	_, err = s.DB.Exec("INSERT INTO market_installed VALUES(?,?,?,?,1)", id, raw, repo, uuid.NewString())
+	_, err = s.app.Host.DB.SQL().Exec("INSERT INTO plugin_installations VALUES(?,?,?,?,1)", id, raw, repo, uuid.NewString())
 	check(t, err)
-	if err = s.Init(t.Context()); err == nil {
+	if err = h.plugins.Init(t.Context()); err == nil {
 		t.Fatal("loaded a package with a host service ID")
 	}
 }
@@ -315,7 +308,7 @@ func TestCloseCancelsRefresh(t *testing.T) {
 	}))
 	defer remote.Close()
 	id := insertCatalog(t, s, []catalog.Plugin{})
-	_, err := s.DB.Exec("UPDATE repositories SET url=? WHERE id=?", remote.URL, id)
+	_, err := s.app.Host.DB.SQL().Exec("UPDATE repositories SET url=? WHERE id=?", remote.URL, id)
 	check(t, err)
 	result := make(chan int, 1)
 	go func() { result <- request(mux, "POST", "/repositories/"+id+"/refresh", "").Code }()

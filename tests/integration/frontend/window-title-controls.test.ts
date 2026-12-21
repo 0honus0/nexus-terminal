@@ -2,10 +2,10 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { markRaw, nextTick, shallowRef } from 'vue';
 import { createI18n } from 'vue-i18n';
-import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
-import { appMessages } from '../../../frontend/bootstrap/app-messages.js';
+import { PluginScope } from '../../../frontend/plugin/services/plugin-api.js';
+import { appMessages } from '../../fixtures/app-messages.js';
 import { WindowChrome } from '../../../frontend/desktop/window/window-chrome.js';
-import type { WindowTab } from '../../../frontend/plugin/runtime/plugin-window-api.js';
+import type { WindowTab } from '../../../frontend/plugin/services/plugin-window-api.js';
 import WindowTitleControls from '../../../frontend/desktop/window/WindowTitleControls.vue';
 
 const scroll = vi.fn();

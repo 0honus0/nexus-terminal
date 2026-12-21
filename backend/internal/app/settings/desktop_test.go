@@ -10,6 +10,8 @@ import (
 	"testing"
 )
 
+const layoutPath = "/layout"
+
 func TestLayoutRevisionIsIndependent(t *testing.T) {
 	var updates int
 	s, mux := host(t, func(string, string, any) { updates++ })
@@ -100,7 +102,7 @@ func TestInvalidDesktopLayout(t *testing.T) {
 }
 
 func TestDockPinChanges(t *testing.T) {
-	const path = settingsPath + "/pins"
+	const path = "/pins"
 	var updates []int64
 	service, mux := host(t, func(_, _ string, v any) { updates = append(updates, v.(snapshot).Revision) })
 	for _, keys := range []any{nil, []string{}, []string{"a", "a"}, []string{""}, []any{1}} {
@@ -110,7 +112,7 @@ func TestDockPinChanges(t *testing.T) {
 	var group sync.WaitGroup
 	for _, key := range []string{"a", "b"} {
 		group.Go(func() {
-			if _, err := service.update(t.Context(), changePins, map[string]any{"keys": []any{key}, "pinned": true}); err != nil {
+			if _, err := service.update(t.Context(), changePins([]any{key}, true)); err != nil {
 				t.Error(err)
 			}
 		})

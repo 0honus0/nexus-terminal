@@ -91,10 +91,10 @@ func TestNativeActivationRollbackAndRetirement(t *testing.T) {
 	h.start(t)
 	repo := h.nativeRepository(t)
 	h.installVersion(t, repo, "1.0.0", "")
-	old := h.market.snapshot()[appID]
+	old := h.snapshot()[appID]
 	endpoint := "/api/plugins/" + url.QueryEscape(appID) + "/test"
 	path := "/plugins/" + url.QueryEscape(appID)
-	if v := old.view(); !v.HasBackend || v.Runtime == nil || v.Runtime.Runtime != "running" || v.Runtime.Readiness.State != "ready" {
+	if v := old.View; !v.HasBackend || v.Runtime == nil || v.Runtime.Runtime != "running" || v.Runtime.Readiness.State != "ready" {
 		t.Fatalf("unexpected view %+v", v)
 	}
 	h.request(t, "GET", endpoint, nil, 200, nil)
@@ -102,9 +102,9 @@ func TestNativeActivationRollbackAndRetirement(t *testing.T) {
 	if h.backends.Pending() {
 		t.Fatal("idempotent enable retired an active backend")
 	}
-	check(t, h.backends.Storage.Set(t.Context(), appID, "key", []byte("true")))
-	h.installVersion(t, repo, "2.0.0", invalidBackend)
-	if current := h.market.snapshot()[appID]; current.key != old.key || current.entryURL != old.entryURL {
+	check(t, h.backends.Storage.Namespace(appID).Set(t.Context(), "key", []byte("true")))
+	h.installVersion(t, repo, "2.0.0", "MARKETPLACE_BACKEND_INVALID")
+	if current := h.snapshot()[appID]; current.key != old.key || current.entryURL != old.entryURL {
 		t.Fatal("failed upgrade retired the live package")
 	}
 	h.request(t, "GET", old.entryURL, nil, 200, nil)
@@ -112,11 +112,11 @@ func TestNativeActivationRollbackAndRetirement(t *testing.T) {
 	h.assertStored(t, appID, "key", "true")
 
 	// Revert a database failure after the old instance was paused.
-	_, err := h.db.Exec("CREATE TRIGGER block_data BEFORE DELETE ON market_installed BEGIN SELECT RAISE(ABORT,'storage busy'); END")
+	_, err := h.db.Exec("CREATE TRIGGER block_data BEFORE DELETE ON plugin_installations BEGIN SELECT RAISE(ABORT,'storage busy'); END")
 	check(t, err)
 	remove := func(data, issue string) {
 		t.Helper()
-		h.command(t, "POST", "/uninstall", map[string]any{"pluginId": appID, "revision": h.market.snapshot().impact(appID).Revision, "data": data}, issue)
+		h.command(t, "POST", "/uninstall", map[string]any{"pluginId": appID, "revision": h.impact(appID).Revision, "data": data}, issue)
 	}
 	remove("clear", failed)
 	h.assertStored(t, appID, "key", "true")
@@ -128,10 +128,10 @@ func TestNativeActivationRollbackAndRetirement(t *testing.T) {
 	h.assertStored(t, appID, "key", "true")
 	h.request(t, "GET", old.entryURL, nil, 404, nil)
 	h.checkBackendVersion(t, appID, "1.1.0")
-	if v := h.market.snapshot()[appID]; v.entryURL != "" || v.runtime() == nil || v.runtime().Version != "1.1.0" {
+	if v := h.snapshot()[appID]; v.entryURL != "" || v.Runtime == nil || v.Runtime.Version != "1.1.0" {
 		t.Fatal("backend-only upgrade did not replace mixed package")
 	}
-	h.command(t, "PATCH", path, map[string]any{"enabled": false, "impactRevision": h.market.snapshot().impact(appID).Revision}, "")
+	h.command(t, "PATCH", path, map[string]any{"enabled": false, "impactRevision": h.impact(appID).Revision}, "")
 	h.request(t, "GET", endpoint, nil, 404, nil)
 	h.command(t, "PATCH", path, map[string]any{"enabled": true}, "")
 	h.checkBackendVersion(t, appID, "1.1.0")
@@ -143,7 +143,7 @@ func TestNativeActivationRollbackAndRetirement(t *testing.T) {
 	h.installVersion(t, repo, "1.0.0", "")
 	h.installVersion(t, repo, "3.0.0", "")
 	h.request(t, "GET", endpoint, nil, 404, nil)
-	if v := h.market.snapshot()[appID].view(); v.HasBackend || v.Runtime != nil {
+	if v := h.snapshot()[appID].View; v.HasBackend || v.Runtime != nil {
 		t.Fatalf("stale runtime %+v", v)
 	}
 	h.assertStored(t, appID, "key", "true")
@@ -176,12 +176,12 @@ func TestDisabledUpgradeChecksRegistrationBeforeReplacement(t *testing.T) {
 	repo := h.nativeRepository(t)
 	h.installVersion(t, repo, "1.0.0", "")
 	path := "/plugins/" + url.QueryEscape(appID)
-	h.command(t, "PATCH", path, map[string]any{"enabled": false, "impactRevision": h.market.snapshot().impact(appID).Revision}, "")
-	old := h.market.snapshot()[appID]
-	h.installVersion(t, repo, "2.0.0", invalidBackend)
+	h.command(t, "PATCH", path, map[string]any{"enabled": false, "impactRevision": h.impact(appID).Revision}, "")
+	old := h.snapshot()[appID]
+	h.installVersion(t, repo, "2.0.0", "MARKETPLACE_BACKEND_INVALID")
 	h.restart(t)
-	current := h.market.snapshot()[appID]
-	if current.key != old.key || current.pkg.Version != "1.0.0" || current.enabled || current.entryURL != "" {
+	current := h.snapshot()[appID]
+	if current.key != old.key || current.pkg.Version != "1.0.0" || current.Enabled || current.entryURL != "" {
 		t.Fatal("invalid replacement changed disabled package")
 	}
 	if _, err := h.assets.BackendSource(current.key, current.pkg); err != nil {
@@ -190,7 +190,7 @@ func TestDisabledUpgradeChecksRegistrationBeforeReplacement(t *testing.T) {
 	h.installVersion(t, repo, "1.1.0", "")
 	endpoint := "/api/plugins/" + url.QueryEscape(appID) + "/test"
 	h.request(t, "GET", endpoint, nil, 404, nil)
-	if p := h.market.snapshot()[appID]; p.enabled || p.pkg.Version != "1.1.0" {
+	if p := h.snapshot()[appID]; p.Enabled || p.pkg.Version != "1.1.0" {
 		t.Fatal("validating registration changed activation intent")
 	}
 	h.command(t, "PATCH", path, map[string]bool{"enabled": true}, "")
@@ -201,19 +201,18 @@ func TestCleanupAfterReusingIdleBackend(t *testing.T) {
 	var h testHost
 	h.start(t)
 	var events []bool
-	h.market.Publish = func(id, topic string, data any) {
+	h.market.app.State = publishFunc(func(id, topic string, data any) {
 		if id == PluginID && topic == "marketplace.cleanup" {
 			events = append(events, data.(map[string]bool)["restartRequired"])
 		}
-		h.publish(id, topic, data)
-	}
-	h.backends.CleanupChanged = h.market.PublishCleanup
+		h.Publish(id, topic, data)
+	})
 	h.installVersion(t, h.nativeRepository(t), "1.0.0", "")
 	path := "/plugins/" + url.QueryEscape(appID)
 	for _, enabled := range []bool{false, true} {
 		body := map[string]any{"enabled": enabled}
 		if !enabled {
-			body["impactRevision"] = h.market.snapshot().impact(appID).Revision
+			body["impactRevision"] = h.impact(appID).Revision
 		}
 		h.command(t, "PATCH", path, body, "")
 		var status map[string]bool

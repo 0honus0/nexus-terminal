@@ -22,7 +22,7 @@ func TestRestoreAcrossRestart(t *testing.T) {
 
 	var saved preferences
 	client.call(t, "PATCH", settingsPath, `{"theme":"dark","wallpaper":"dunes","desktopStyle":"cream"}`, 200, nil)
-	client.call(t, "PATCH", settingsPath+"/pins", `{"keys":["builtin:settings"],"pinned":true}`, 200, &saved)
+	client.call(t, "PATCH", settingsRoot+"/pins", `{"keys":["builtin:settings"],"pinned":true}`, 200, &saved)
 	const password = "fixture-archive"
 	var file json.RawMessage
 	client.call(t, "POST", backup+"/export", encode(t, map[string]string{"password": password}), 200, &file)

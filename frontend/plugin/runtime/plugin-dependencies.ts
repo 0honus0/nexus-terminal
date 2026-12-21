@@ -1,11 +1,11 @@
 import { Graph, alg, type Label } from '@dagrejs/graphlib';
 import satisfies from 'semver/functions/satisfies.js';
-import { CodedError } from '../../platform/errors/error-api.js';
+import { CodedError } from '../../infra/errors/error-api.js';
 import { validOptionalServices } from './plugin-manifest-types.js';
 import { BrowserPluginScope } from './plugin-scope.js';
-import type { PluginScope, PluginScopeApi } from './plugin-api.js';
-import { PluginServiceSelectionSchema, type PluginServiceSelection } from './plugin-service-types.js';
-import { PluginReadinessUpdateSchema, type PluginReadiness } from './plugin-state-types.js';
+import type { PluginScope, PluginScopeApi } from '../services/plugin-api.js';
+import { PluginServiceSelectionSchema, type PluginServiceSelection } from '../services/plugin-service-types.js';
+import { PluginReadinessUpdateSchema, type PluginReadiness } from '../services/plugin-state-types.js';
 
 export interface PluginIdentity {
 	readonly id: string;
@@ -20,7 +20,11 @@ export function checkPluginDependencies({ id, dependsOn, optionalServices }: Plu
 		throw new CodedError('PLUGIN_OPTIONAL_SERVICES_INVALID');
 }
 
-function providerRange({ dependsOn, optionalServices }: PluginIdentity, id: string): string | undefined {
+function providerRange(
+	{ id: ownerId, linked, dependsOn, optionalServices }: PluginDependencyOwner,
+	id: string,
+): string | undefined {
+	if (linked && ownerId !== id) return '*';
 	if (Object.hasOwn(dependsOn, id)) return dependsOn[id];
 	if (optionalServices && Object.hasOwn(optionalServices, id)) return optionalServices[id];
 }
@@ -67,6 +71,7 @@ interface ServiceUse {
 }
 
 export interface PluginDependencyOwner extends PluginIdentity {
+	readonly linked: boolean;
 	readonly scope: PluginScope;
 	readonly canProvide: () => boolean;
 	readonly services: Map<string, ServiceRegistration>;
@@ -117,11 +122,25 @@ export class PluginDependencies {
 		this.#report = report;
 	}
 
+	registerLinked(identity: Pick<PluginIdentity, 'id' | 'version'>, scope: PluginScope): PluginDependencyOwner {
+		return this.#register({ ...identity, dependsOn: {} }, scope, () => true, true);
+	}
+
 	register(identity: PluginIdentity, scope: PluginScope, canProvide = () => true): PluginDependencyOwner {
+		return this.#register(identity, scope, canProvide, false);
+	}
+
+	#register(
+		identity: PluginIdentity,
+		scope: PluginScope,
+		canProvide: () => boolean,
+		linked: boolean,
+	): PluginDependencyOwner {
 		checkPluginDependencies(identity);
 		const { id, version, dependsOn, optionalServices } = identity;
 		if (this.#owners.has(id)) throw new CodedError('PLUGIN_DUPLICATE_ID');
 		const owner: PluginDependencyOwner = {
+			linked,
 			id,
 			version,
 			dependsOn,

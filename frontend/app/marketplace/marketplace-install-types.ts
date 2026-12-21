@@ -5,13 +5,10 @@ import {
 	NativePluginPlatformSchema,
 	PluginDistributionSchema,
 } from './marketplace-catalog-types.js';
-import {
-	MarketplacePluginSourceSchema,
-	MarketplaceRepositorySourceSchema,
-	MarketplaceOptionalServicesSchema,
-} from './marketplace-types.js';
+import { InstalledPluginSourceSchema, RepositorySourceSchema } from '../../plugin/registry/registry-types.js';
+import { MarketplaceOptionalServicesSchema } from './marketplace-types.js';
 
-export { MarketplaceRepositorySourceSchema, type MarketplaceRepositorySource } from './marketplace-types.js';
+export { RepositorySourceSchema, type RepositorySource } from '../../plugin/registry/registry-types.js';
 
 export const MarketplaceInstallIssueSchema = z.strictObject({
 	code: z.enum([
@@ -37,14 +34,14 @@ export type MarketplaceInstallIssue = z.infer<typeof MarketplaceInstallIssueSche
 const MarketplaceInstallStepSchema = z
 	.strictObject({
 		package: PluginManifestSchema,
-		source: MarketplacePluginSourceSchema,
+		source: InstalledPluginSourceSchema,
 		repository: MarketplaceRepositorySchema.optional(),
 		distribution: PluginDistributionSchema.optional(),
 		action: z.enum(['install', 'reuse', 'update']),
 		enabled: z.boolean(),
 		previous: z
 			.strictObject({
-				source: MarketplacePluginSourceSchema,
+				source: InstalledPluginSourceSchema,
 				version: z.string(),
 				enabled: z.boolean(),
 				revision: z.string(),
@@ -63,7 +60,7 @@ export type MarketplaceInstallStep = z.infer<typeof MarketplaceInstallStepSchema
 
 /** 只读确认计划。执行时须重验来源、产物和已安装基线。 */
 export const MarketplaceInstallPlanSchema = z.strictObject({
-	target: MarketplaceRepositorySourceSchema,
+	target: RepositorySourceSchema,
 	revision: z.hash('sha256'),
 	optionalServices: MarketplaceOptionalServicesSchema.optional(),
 	options: z

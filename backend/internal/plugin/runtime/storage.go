@@ -23,34 +23,34 @@ func (inst *Instance) storage(ctx context.Context, method string, input []byte) 
 	if err := json.Unmarshal(input, &req); err != nil {
 		return nil, errInvalid
 	}
-	store := inst.service.Storage
-	if store == nil {
+	if inst.service.Storage == nil {
 		return nil, errInvalid
 	}
+	records := inst.service.Storage.Namespace(inst.id)
 	var err error
 	switch method {
 	case "storage.get":
-		v, e := store.Get(ctx, inst.id, req.Key)
+		v, e := records.Get(ctx, req.Key)
 		if e != nil {
 			return nil, e
 		}
 		return encodeMessage(map[string]any{"value": v})
 	case "secret.get":
-		v, e := store.Secret(ctx, inst.id, req.ID)
+		v, e := records.Secret(ctx, req.ID)
 		if e != nil {
 			return nil, e
 		}
 		return encodeMessage(map[string]any{"value": v})
 	case "storage.set":
-		err = store.Set(ctx, inst.id, req.Key, req.Value)
+		err = records.Set(ctx, req.Key, req.Value)
 	case "storage.delete":
-		err = store.Delete(ctx, inst.id, req.Key)
+		err = records.Delete(ctx, req.Key)
 	case "storage.commit":
 		var value *string
 		if req.Secret == nil || json.Unmarshal(req.Secret.Value, &value) != nil {
 			return nil, errInvalid
 		}
-		err = store.Commit(ctx, inst.id, req.Key, req.Value, req.Secret.ID, value)
+		err = records.Commit(ctx, req.Key, req.Value, req.Secret.ID, value)
 	default:
 		return nil, errInvalid
 	}

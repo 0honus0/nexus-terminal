@@ -3,10 +3,10 @@
 	import { computed } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { UiButton, UiEmptyState } from '../../ui/components/ui-components-api.js';
-	import type { MarketplaceInventoryApi } from './marketplace-inventory-api.js';
-	import { marketplaceInstalledName } from './marketplace-presentation.js';
+	import type { PluginInventoryApi } from '../../plugin/registry/plugin-inventory-api.js';
+	import { installedPluginName } from '../../plugin/registry/plugin-label-api.js';
 
-	const { inventory, pluginId } = defineProps<{ inventory: MarketplaceInventoryApi; pluginId: string }>();
+	const { inventory, pluginId } = defineProps<{ inventory: PluginInventoryApi; pluginId: string }>();
 	const emit = defineEmits<{ recover: [pluginId: string] }>();
 	const { t, locale } = useI18n({ useScope: 'global' });
 	const block = computed(() => inventory.primaryBlock(pluginId));
@@ -14,7 +14,7 @@
 		const cause = block.value;
 		if (!cause) return t('marketplace.status.blocked');
 		const dependency = inventory.byId.value?.get(cause.pluginId);
-		const name = dependency ? marketplaceInstalledName(dependency, locale.value) : cause.pluginId;
+		const name = dependency ? installedPluginName(dependency, locale.value) : cause.pluginId;
 		return t('marketplace.dependency.' + cause.reason, { name });
 	});
 </script>

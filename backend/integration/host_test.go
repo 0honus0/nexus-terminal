@@ -167,7 +167,11 @@ func (c *device) subscribe(t *testing.T, ctx context.Context, id, name string) *
 	conn, _, err := websocket.Dial(ctx, "ws://"+origin.Host+"/api/state/ws", &websocket.DialOptions{HTTPHeader: req.Header})
 	must(t, err)
 	t.Cleanup(func() { conn.CloseNow() })
-	must(t, wsjson.Write(ctx, conn, map[string]any{"type": "subscribe", "topic": map[string]string{"pluginId": id, "name": name}}))
+	topic := map[string]string{"name": name}
+	if id != "" {
+		topic["pluginId"] = id
+	}
+	must(t, wsjson.Write(ctx, conn, map[string]any{"type": "subscribe", "topic": topic}))
 	return conn
 }
 

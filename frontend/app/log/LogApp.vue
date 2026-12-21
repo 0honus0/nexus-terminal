@@ -10,8 +10,7 @@
 		UiScrollArea,
 		UiToolbar,
 	} from '../../ui/components/ui-components-api.js';
-	import { LogLevelSchema } from '../../platform/log/log-types.js';
-	import type { LogHistoryApi } from '../../platform/log/log-api.js';
+	import { LogLevelSchema, type LogHistoryApi } from '../../hostapi/app-api.js';
 	import LogRow from './LogRow.vue';
 
 	const { history, minimized } = defineProps<{ history: LogHistoryApi; minimized: boolean }>();

@@ -45,7 +45,7 @@
 
 窗口按宿主分档，弹窗与菜单跟随原生全屏挂载点。终端辅助键分两行显示，每行九个。
 
-- **定位** `frontend/platform/viewport/viewport-api.ts` 的 `useVisibleViewport`、`frontend/desktop/window/WindowLayer.vue`、`frontend/ui/components/ui-dialog-geometry.ts` 和公共弹窗、选择器、菜单。
+- **定位** `frontend/infra/viewport/viewport-api.ts` 的 `useVisibleViewport`、`frontend/desktop/window/WindowLayer.vue`、`frontend/ui/components/ui-dialog-geometry.ts` 和公共弹窗、选择器、菜单。
 - **验收** 在 639、640、699、700 px 间调整宽度，安全区无缺失或重复。全屏中可打开下拉菜单，返回只关闭最上层并恢复焦点。320 px 下打开 RDP 证书确认，指纹可读，三项操作不截断，永久信任与单次信任可清楚区分。
 
 ### 终端手势与软键盘 · workspace

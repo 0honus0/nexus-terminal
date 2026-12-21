@@ -2,7 +2,7 @@
 	import { GridStack, type GridItemHTMLElement } from 'gridstack';
 	import 'gridstack/dist/gridstack.min.css';
 	import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-	import type { DesktopPage, DesktopTile } from './desktop-layout-types.js';
+	import type { DesktopPage, DesktopTile } from '../../system/layout/desktop-layout-types.js';
 
 	const { page, columns, rows, cellHeight, margin, editing, dropOnPage } = defineProps<{
 		page: DesktopPage;

@@ -1,14 +1,12 @@
 import type { PluginManifest } from '../../plugin/runtime/plugin-manifest-types.js';
-import type {
-	MarketplaceInstallPlan,
-	MarketplaceInstallStep,
-	MarketplaceRepositorySource,
-} from './marketplace-install-types.js';
-import type { MarketplaceOperation, MarketplacePlugin } from './marketplace-types.js';
+import type { MarketplaceInstallPlan, MarketplaceInstallStep } from './marketplace-install-types.js';
+import type { RepositorySource } from '../../plugin/registry/registry-types.js';
+import type { MarketplaceOperation } from './marketplace-types.js';
+import type { InstalledPlugin } from '../../plugin/registry/registry-types.js';
 import type { PluginStatuses } from '../../plugin/runtime/plugin-status-api.js';
 
 export interface MarketplaceInstallDialogState {
-	target: MarketplaceRepositorySource;
+	target: RepositorySource;
 	targetPackage?: PluginManifest;
 	optionalPackages?: ReadonlyMap<string, PluginManifest>;
 	selectedOptionalServices?: readonly string[];
@@ -20,7 +18,7 @@ export interface MarketplaceInstallDialogState {
 	submissionFailed: boolean;
 	submitting: boolean;
 	busy: boolean;
-	installed?: readonly MarketplacePlugin[];
+	installed?: readonly InstalledPlugin[];
 	loadingInstalled: boolean;
 	pluginStatuses: PluginStatuses;
 }

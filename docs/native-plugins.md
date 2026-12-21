@@ -73,6 +73,8 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory ../plugin/dist/native
 
 ## 宿主回调
 
+ABI 1 保持不变。回调必须在当前同步入口的原线程执行。后台线程或额外的 Go 协程只能处理自有数据，待后续同步入口再调用宿主。嵌套 RPC 返回时恢复外层调用的作用域。
+
 [Rust SDK](../sdk/rust/README.md#宿主能力) 和 [Go SDK](../sdk/go/README.md#宿主能力) 在当前调用内封装以下能力。Go 包函数以处理函数收到的 `store` 为首个参数。二进制正文直接使用 ABI v1 的字节缓冲区。SDK 入口不授予额外权限。
 
 | 宿主回调            | 输入                            | 返回                     | Rust                       | Go                     |

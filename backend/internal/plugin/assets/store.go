@@ -33,7 +33,7 @@ var (
 	ErrFrontend = errors.New("invalid plugin frontend")
 )
 
-// Store is initialized once. The market serializes installation and garbage collection.
+// Store is initialized once. The registry serializes installation and garbage collection.
 type Store struct {
 	Directory string
 
@@ -45,7 +45,7 @@ type Store struct {
 	active    map[string]*Entry
 }
 
-// Entry holds the private browser root until the market commits a staged revision.
+// Entry holds the private browser root until the registry commits a staged revision.
 type Entry struct {
 	path       string
 	key        string
@@ -97,7 +97,7 @@ func (s *Store) Close() {
 	s.root.Close()
 }
 
-// Prepare returns an opaque key. The marketplace persists it only after the
+// Prepare returns an opaque key. The registry persists it only after the
 // entire plan succeeds. Temporary and uncommitted bundles are collected on boot.
 func (s *Store) Prepare(ctx context.Context, manifest catalog.Manifest, dist catalog.Distribution) (string, error) {
 	if manifest.Validate() != nil || !manifest.Matches(dist) {
@@ -249,7 +249,7 @@ func (s *Store) openPackage(key string, manifest catalog.Manifest) (*os.Root, er
 }
 
 // BackendSource verifies the installed library against the digest kept in the
-// marketplace database. The market serializes loading with package removal.
+// registry database. The registry serializes loading with package removal.
 func (s *Store) BackendSource(key string, manifest catalog.Manifest) (native.Source, error) {
 	if !manifest.Native() {
 		return native.Source{}, ErrPackage

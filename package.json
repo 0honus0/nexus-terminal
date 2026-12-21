@@ -12,10 +12,10 @@
     "./browser/ui": "./sdk/browser/ui-api.ts"
   },
   "scripts": {
-    "start:backend": "go run ./cmd/nexus",
+    "start:backend": "node scripts/link-builtins.mjs && go run ./cmd/nexus",
     "start:frontend": "vite",
-    "build:backend": "go build -o dist/nexus-dev ./cmd/nexus",
-    "build:host": "pnpm build:frontend && node scripts/bundle.mjs && go build -trimpath -tags bundled -ldflags=\"-s -w\" -o dist/nexus ./cmd/nexus",
+    "build:backend": "node scripts/link-builtins.mjs && go build -o dist/nexus-dev ./cmd/nexus",
+    "build:host": "node scripts/link-builtins.mjs && pnpm build:frontend && node scripts/bundle.mjs && go build -trimpath -tags bundled -ldflags=\"-s -w\" -o dist/nexus ./cmd/nexus",
     "build:frontend": "vite build",
     "build:sdk": "node scripts/sdk/build.mjs",
     "pack:sdk": "pnpm build:sdk && pnpm --dir dist/sdk pack --pack-destination ..",
@@ -30,7 +30,7 @@
     "typecheck": "vue-tsc --noEmit && vue-tsc -p tests/tsconfig.json",
     "format": "nexus-format .",
     "format:check": "nexus-format --check .",
-    "check": "pnpm typecheck && pnpm format:check"
+    "check": "node scripts/link-builtins.mjs --check && pnpm typecheck && pnpm format:check"
   },
   "dependencies": {
     "@dagrejs/graphlib": "^4.0.7",

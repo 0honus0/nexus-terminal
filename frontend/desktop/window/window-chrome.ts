@@ -1,8 +1,8 @@
 import { computed, shallowReactive, shallowRef, toValue } from 'vue';
-import type { LogApi } from '../../platform/log/log-api.js';
-import type { PluginScopeApi } from '../../plugin/runtime/plugin-api.js';
-import { CodedError } from '../../platform/errors/error-api.js';
-import type { WindowActionsOptions, WindowTabsOptions } from '../../plugin/runtime/plugin-window-api.js';
+import type { LogApi } from '../../system/log/log-api.js';
+import type { PluginScopeApi } from '../../plugin/services/plugin-api.js';
+import { CodedError } from '../../infra/errors/error-api.js';
+import type { WindowActionsOptions, WindowTabsOptions } from '../../plugin/services/plugin-window-api.js';
 
 /** 分别维护一份标签登记和多组动作登记，执行前复核登记与条目仍然有效。 */
 export class WindowChrome {

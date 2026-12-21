@@ -1,51 +1,22 @@
 <script setup lang="ts">
-	import type { WindowLauncher } from '../desktop/window/window-launcher-api.js';
-	import { promiseTimeout, useEventListener, usePreferredDark, usePreferredReducedMotion } from '@vueuse/core';
+	import { promiseTimeout, useEventListener } from '@vueuse/core';
 	import { computed, onScopeDispose, ref, shallowRef, watch, type Component } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import type { StateClient } from '../platform/state/state-api.js';
-	import type { AuthLoginEntries } from '../platform/auth/auth-plugin-api.js';
+	import { useAppearance } from '../system/appearance/appearance-api.js';
+	import { useAppContext } from './context.js';
+	import { readStorage, writeStorage } from '../infra/storage/storage-api.js';
+	import type { SettingsPreferences } from '../system/preferences/settings-types.js';
+	import type { PluginThemeEntry } from '../plugin/runtime/plugin-browser-api.js';
 	import AuthPage from './AuthPage.vue';
-	import type { AuthApi } from '../platform/auth/auth-api.js';
 	import LogNotices from './LogNotices.vue';
-	import type { LogApi } from '../platform/log/log-api.js';
-	import type { MarketplaceInventoryApi } from '../app/marketplace/marketplace-inventory-api.js';
-	import { SettingsPreferencesApi } from '../app/settings/settings-preferences-api.js';
-	import {
-		DefaultDesktopStyle,
-		DefaultWindowThemeColor,
-		type SettingsPreferences,
-	} from '../app/settings/settings-types.js';
-	import type { PluginContributionList, PluginThemeEntry } from '../plugin/runtime/plugin-browser-api.js';
-	import type { PluginStatuses } from '../plugin/runtime/plugin-status-api.js';
 	import { UiSelect, UiTooltipLayer, UiTransition } from '../ui/components/ui-base-api.js';
-	import { provideUiMotion } from '../ui/motion/ui-motion-api.js';
-	import { provideUiThemes, UiThemes } from '../ui/theme/ui-theme-api.js';
 	import AppStartup from './AppStartup.vue';
-	import type { DesktopLayoutSnapshot } from '../desktop/home/desktop-layout-types.js';
+	import type { DesktopLayoutSnapshot } from '../system/layout/desktop-layout-types.js';
 	import { readDesktopPreview, type DesktopPreview } from './desktop-preview.js';
 
-	const props = defineProps<{
-		contributions: PluginContributionList;
-		loginEntries: AuthLoginEntries;
-		log: LogApi;
-		auth: AuthApi;
-		getState: () => Pick<StateClient, 'subscribe'> | undefined;
-		getPluginStatuses: () => PluginStatuses;
-		getInventory: () => MarketplaceInventoryApi | undefined;
-		desktopPluginsReady: () => boolean;
-		sessionUnavailable: () => boolean;
-		retrySession: () => void;
-		preloginPending: () => boolean;
-		resumingLogin: () => boolean;
-		preparePlugins: () => void;
-		windowLauncher: Pick<WindowLauncher, 'attach'>;
-	}>();
+	const { plugins, auth, preferences, log, session, previewSpeed, applications } = useAppContext();
+	const { contributions } = plugins;
 	const { locale, t } = useI18n({ useScope: 'global' });
-	const preferences = new SettingsPreferencesApi({
-		locale: locale.value === 'zh' ? 'zh' : 'en',
-		log: props.log,
-	});
 	const settings = preferences.value;
 	const languageOptions = [
 		{ value: 'en', label: 'English' },
@@ -58,11 +29,11 @@
 			if (value === 'en' || value === 'zh') preferences.update({ locale: value });
 		},
 	});
-	const inventory = computed(props.getInventory);
-	const signedIn = computed(() => !!props.auth.state.value?.account);
+	const inventory = computed(() => plugins.inventory);
+	const signedIn = computed(() => !!auth.state.value?.account);
 
 	// Keep startup visible until the server has confirmed the initial session state.
-	const checkingSession = computed(() => props.auth.state.value === undefined);
+	const checkingSession = computed(() => auth.state.value === undefined);
 
 	const desktop = shallowRef<Component>();
 	const initialLayout = shallowRef<DesktopLayoutSnapshot | null>();
@@ -75,7 +46,7 @@
 	const desktopReloadKey = 'nexus.desktop.reloading';
 	// 登录页已显示时，等桌面首屏可呈现后再切换。
 	const loginVisible = computed<boolean>((wasVisible) => {
-		if (checkingSession.value || props.resumingLogin()) return false;
+		if (checkingSession.value || session.resumingLogin) return false;
 		if (!signedIn.value) return true;
 		return wasVisible === true && !desktopReady.value && !desktopFailed.value;
 	});
@@ -85,7 +56,7 @@
 	});
 
 	function syncSessionPath(): void {
-		const session = props.auth.state.value;
+		const session = auth.state.value;
 		const { pathname, search, hash } = location;
 		if (!session || (pathname !== '/' && pathname !== '/login')) return;
 
@@ -93,52 +64,54 @@
 		if (pathname !== target) history.replaceState(history.state, '', target + search + hash);
 	}
 
-	watch([props.auth.state, loginVisible], syncSessionPath, { immediate: true });
+	watch([auth.state, loginVisible], syncSessionPath, { immediate: true });
 	useEventListener(window, 'popstate', syncSessionPath);
 
-	const signingOut = ref(false);
-	const previewSpeed = ref<number>();
-	const reducedMotion = usePreferredReducedMotion();
-	const motionEnabled = computed(() => displayedSettings.value.motionEffects && reducedMotion.value !== 'reduce');
-	const motionSpeed = computed(() => previewSpeed.value ?? displayedSettings.value.animationSpeed);
-	provideUiMotion({ enabled: motionEnabled, speed: motionSpeed });
+	const { themes, motionEnabled } = useAppearance(displayedSettings, previewSpeed, locale, (themeId) =>
+		preferences.update({ themeId }),
+	);
+	const registeredThemes = new Map<PluginThemeEntry, () => void>();
+
 	watch(
-		[motionEnabled, motionSpeed],
-		([enabled, speed]) => {
-			document.documentElement.dataset.uiMotion = enabled ? 'full' : 'reduced';
-			document.documentElement.style.setProperty('--ui-motion-speed', String(speed));
+		() => contributions.value.filter((entry) => entry.kind === 'themes'),
+		(entries) => {
+			const current = new Set(entries);
+			for (const [entry, dispose] of registeredThemes) {
+				if (current.has(entry)) continue;
+				dispose();
+				registeredThemes.delete(entry);
+			}
+			for (const entry of entries) {
+				if (!entry.lifetime.signal.aborted && !registeredThemes.has(entry))
+					registeredThemes.set(entry, themes.registerTheme(entry.context.self.id, entry));
+			}
 		},
 		{ immediate: true },
 	);
-	watch(
-		[signedIn, () => props.getState()],
-		([active, state]) => {
-			if (active) preferences.connect(state);
-			else preferences.disconnect();
-		},
-		{ immediate: true },
-	);
-	onScopeDispose(() => preferences.disconnect());
+	onScopeDispose(() => registeredThemes.clear());
 
 	function loadDesktop(): Promise<void> {
-		return (desktopLoad ??= import('./AppDesktop.vue')
+		if (desktopLoad) return desktopLoad;
+		void applications.preload();
+		const loading = import('./AppDesktop.vue')
 			.then(({ default: component }) => {
-				desktop.value = component;
+				if (desktopLoad === loading) desktop.value = component;
 			})
 			.catch((cause: unknown) => {
-				desktopLoad = undefined;
+				if (desktopLoad === loading) desktopLoad = undefined;
 				throw cause;
-			}));
+			});
+		return (desktopLoad = loading);
 	}
 
 	function prepareHome(): void {
-		props.preparePlugins();
+		plugins.prepare();
 		void loadDesktop().catch(() => undefined);
 	}
 
 	// 会话请求发出后，并行准备上次使用过的桌面。
 	watch(
-		props.auth.checking,
+		auth.checking,
 		(checking) => {
 			if (!checking) return;
 			desktopPreview.value = readDesktopPreview();
@@ -150,10 +123,10 @@
 	async function recoverDesktop(signal: AbortSignal): Promise<boolean> {
 		const active = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
 		try {
-			if (sessionStorage.getItem(desktopReloadKey)) return false;
+			if (readStorage('sessionStorage', desktopReloadKey) !== null) return false;
 			while (!active.aborted) {
 				try {
-					await props.auth.reconcileSession(active);
+					await auth.reconcileSession(active);
 					break;
 				} catch {
 					if (!active.aborted) await promiseTimeout(1000);
@@ -161,7 +134,7 @@
 			}
 			if (active.aborted || !signedIn.value) return false;
 			// A failed module fetch can stay cached for this document.
-			sessionStorage.setItem(desktopReloadKey, 'true');
+			if (!writeStorage('sessionStorage', desktopReloadKey, 'true')) return false;
 			location.reload();
 			return true;
 		} catch {
@@ -171,17 +144,16 @@
 
 	function markDesktopReady(): void {
 		desktopReady.value = true;
-		try {
-			sessionStorage.removeItem(desktopReloadKey);
-		} catch {
-			// Session storage may be disabled by the browser.
-		}
+		writeStorage('sessionStorage', desktopReloadKey, null);
 	}
 
 	watch(
 		signedIn,
 		(active, _, onCleanup) => {
 			if (!active) {
+				// A new login retries missing applications. Successful imports stay cached.
+				desktopLoad = undefined;
+				desktop.value = undefined;
 				desktopReady.value = false;
 				initialLayout.value = undefined;
 				return;
@@ -204,7 +176,7 @@
 				if (loadFailed && (await recoverDesktop(scope.signal))) return;
 				if (scope.signal.aborted) return;
 				desktopFailed.value = true;
-				props.log.report({ source: 'app', level: 'error', code: 'APP_DESKTOP_LOAD_FAILED' });
+				log.report({ source: 'app', level: 'error', code: 'APP_DESKTOP_LOAD_FAILED' });
 			});
 		},
 		{ immediate: true },
@@ -212,104 +184,9 @@
 
 	function retryStartup(): void {
 		if (desktopFailed.value) location.reload();
-		else props.retrySession();
-	}
-
-	const dark = usePreferredDark();
-	const selectedTheme = computed({
-		get: () => displayedSettings.value.themeId,
-
-		set: (themeId) => preferences.update({ themeId }),
-	});
-	const baseMode = computed(() => {
-		const mode = displayedSettings.value.theme;
-		return mode === 'dark' || (mode === 'system' && dark.value) ? 'dark' : 'light';
-	});
-	const themes = new UiThemes(document.documentElement, selectedTheme, locale, baseMode);
-	provideUiThemes(themes);
-	onScopeDispose(() => themes.close());
-	const registeredThemes = new Map<PluginThemeEntry, () => void>();
-
-	watch(
-		() => props.contributions.value.filter((entry) => entry.kind === 'themes'),
-		(entries) => {
-			const current = new Set(entries);
-			for (const [entry, dispose] of registeredThemes) {
-				if (current.has(entry)) continue;
-				dispose();
-				registeredThemes.delete(entry);
-			}
-			for (const entry of entries) {
-				if (!entry.lifetime.signal.aborted && !registeredThemes.has(entry))
-					registeredThemes.set(entry, themes.registerTheme(entry.context.self.id, entry));
-			}
-		},
-		{ immediate: true },
-	);
-	onScopeDispose(() => registeredThemes.clear());
-
-	watch(
-		baseMode,
-		(mode) => {
-			document.documentElement.dataset.uiMode = mode;
-		},
-		{ immediate: true },
-	);
-
-	watch(
-		() => displayedSettings.value.desktopStyle,
-		(style) => {
-			document.documentElement.dataset.uiDesktopStyle = style ?? DefaultDesktopStyle;
-		},
-		{ immediate: true },
-	);
-
-	watch(
-		() => displayedSettings.value.wallpaper,
-		(wallpaper) => {
-			document.documentElement.dataset.uiWallpaper = wallpaper;
-		},
-		{ immediate: true },
-	);
-
-	watch(
-		() => displayedSettings.value.windowThemeColor,
-		(color) => {
-			const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-			if (meta) meta.content = color ?? DefaultWindowThemeColor;
-		},
-		{ immediate: true },
-	);
-	watch(
-		() => displayedSettings.value.dialogTitlebarSize,
-		(size) => {
-			document.documentElement.dataset.uiDialogTitlebarSize = size;
-		},
-		{ immediate: true },
-	);
-
-	watch(
-		() => displayedSettings.value.locale,
-		(language) => {
-			locale.value = language;
-			document.documentElement.lang = language;
-		},
-		{ immediate: true },
-	);
-
-	async function logout(): Promise<void> {
-		if (signingOut.value) return;
-		signingOut.value = true;
-		try {
-			await props.auth.logout();
-		} catch (cause) {
-			props.auth.reportFailure(cause);
-		} finally {
-			signingOut.value = false;
-		}
+		else session.retrySession();
 	}
 </script>
-
 <template>
 	<UiTooltipLayer />
 	<LogNotices :log="log" />
@@ -317,7 +194,7 @@
 		<AppStartup
 			v-if="!loginVisible && !desktopReady"
 			:motion-enabled="motionEnabled"
-			:failure="desktopFailed ? 'desktop' : sessionUnavailable() ? 'session' : undefined"
+			:failure="desktopFailed ? 'desktop' : session.sessionUnavailable ? 'session' : undefined"
 			:retrying="checkingSession && auth.checking.value"
 			@retry="retryStartup"
 		/>
@@ -325,8 +202,8 @@
 	<AuthPage
 		v-if="loginVisible"
 		:auth="auth"
-		:login-entries="loginEntries"
-		:prelogin-pending="preloginPending()"
+		:login-entries="plugins.loginEntries"
+		:prelogin-pending="session.preloginPending"
 		@sign-in="prepareHome"
 	>
 		<template #language>
@@ -346,19 +223,8 @@
 		:is="desktop"
 		v-if="signedIn && desktop && inventory && initialLayout !== undefined"
 		:initial-layout="initialLayout"
-		v-model:preview-speed="previewSpeed"
-		:plugins-ready="desktopPluginsReady()"
-		:preferences="preferences"
-		:auth="auth"
-		:contributions="contributions"
-		:log="log"
-		:state="getState()"
-		:plugin-statuses="getPluginStatuses()"
 		:inventory="inventory"
 		:startup-preview="loginVisible ? undefined : desktopPreview"
-		:signing-out="signingOut"
-		:window-launcher="windowLauncher"
 		@ready="markDesktopReady"
-		@logout="logout"
 	/>
 </template>

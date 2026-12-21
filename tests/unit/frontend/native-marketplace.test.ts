@@ -2,19 +2,16 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import ranges from '../../fixtures/manifest-ranges.json' with { type: 'json' };
 import { PluginManifestSchema } from '../../../frontend/plugin/runtime/plugin-manifest-types.js';
-import { marketplaceDependencyBlocks } from '../../../frontend/app/marketplace/marketplace-dependencies.js';
-import { PluginStatus } from '../../../frontend/plugin/runtime/plugin-state-types.js';
+import { pluginDependencyBlocks } from '../../../frontend/plugin/registry/plugin-dependencies-api.js';
+import { PluginStatus } from '../../../frontend/plugin/services/plugin-state-types.js';
 import { resolvePluginStatus, pluginStatusForVersion } from '../../../frontend/plugin/runtime/plugin-status-api.js';
 import {
 	MarketplaceConfirmInstallSchema,
 	MarketplacePlanInstallSchema,
 } from '../../../frontend/app/marketplace/marketplace-http-types.js';
 import { MarketplaceInstallPlanSchema } from '../../../frontend/app/marketplace/marketplace-install-types.js';
-import {
-	MarketplaceFrontendsSchema,
-	MarketplacePluginSchema,
-	MarketplaceOperationSchema,
-} from '../../../frontend/app/marketplace/marketplace-types.js';
+import { PluginFrontendsSchema, InstalledPluginSchema } from '../../../frontend/plugin/registry/registry-types.js';
+import { MarketplaceOperationSchema } from '../../../frontend/app/marketplace/marketplace-types.js';
 
 const source = {
 	kind: 'repository',
@@ -68,7 +65,7 @@ test('可选服务仅允许前端按包名声明，市场不将缺席的提供�
 	]) {
 		assert.equal(PluginManifestSchema.safeParse({ ...manifest, nexus: { ...nexus, ...change } }).success, false);
 	}
-	const item = MarketplacePluginSchema.parse({
+	const item = InstalledPluginSchema.parse({
 		pluginId: source.pluginId,
 		version: source.version,
 		dependsOn: {},
@@ -81,7 +78,7 @@ test('可选服务仅允许前端按包名声明，市场不将缺席的提供�
 		runtime: null,
 	});
 	assert.deepEqual(item.optionalServices, optionalServices);
-	assert.equal(marketplaceDependencyBlocks(new Map([[item.pluginId, item]])).size, 0);
+	assert.equal(pluginDependencyBlocks(new Map([[item.pluginId, item]])).size, 0);
 });
 
 test('浏览器拒绝宿主不接受的清单字段，并保留合法版本的构建信息', () => {
@@ -99,7 +96,7 @@ test('浏览器拒绝宿主不接受的清单字段，并保留合法版本的�
 
 test('应用配置状态合并同版本后端与前端就绪信息，停用和依赖受阻时不开放配置入口', () => {
 	const { pluginId, version } = source;
-	const item = MarketplacePluginSchema.parse({
+	const item = InstalledPluginSchema.parse({
 		pluginId,
 		version,
 		dependsOn: {},
@@ -232,13 +229,13 @@ test('原生安装要求匹配 ABI 和入口，允许复用已安装的后端', 
 test('无前端入口的后端可以参与依赖图，并可显示宿主拒绝加载的原因', () => {
 	const identity = { pluginId: source.pluginId, version: source.version };
 	const plugin = { ...identity, dependsOn: {}, hasBackend: true };
-	MarketplaceFrontendsSchema.parse([{ ...plugin, entryURL: null }]);
-	MarketplacePluginSchema.parse({
+	PluginFrontendsSchema.parse([{ ...plugin, entryURL: null }]);
+	InstalledPluginSchema.parse({
 		...plugin,
 		source,
 		enabled: true,
 		kind: 'extension',
-		issue: 'MARKETPLACE_BACKEND_INVALID',
+		issue: 'PLUGIN_BACKEND_INVALID',
 		runtime: {
 			...identity,
 			runtime: 'failed',

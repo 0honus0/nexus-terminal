@@ -2,11 +2,11 @@ import { afterAll, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { computed, h, nextTick, ref } from 'vue';
 import { createI18n } from 'vue-i18n';
-import { authMessages, type AuthApi } from '../../../frontend/platform/auth/auth-api.js';
-import { appMessages } from '../../../frontend/bootstrap/app-messages.js';
+import { authMessages, type AuthApi } from '../../../frontend/system/auth/auth-api.js';
+import { appMessages } from '../../fixtures/app-messages.js';
 import { UiThemes, provideUiThemes } from '../../../frontend/ui/theme/ui-theme-api.js';
 import SettingsApp from '../../../frontend/app/settings/SettingsApp.vue';
-import { SettingsPreferencesApi } from '../../../frontend/app/settings/settings-preferences-api.js';
+import { SettingsPreferencesApi } from '../../../frontend/system/preferences/settings-preferences-api.js';
 
 vi.stubGlobal(
 	'ResizeObserver',

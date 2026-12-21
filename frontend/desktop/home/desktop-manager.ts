@@ -8,10 +8,10 @@ import {
 	type DesktopPage,
 	type DesktopTile,
 	type DesktopProfile,
-} from './desktop-layout-types.js';
-import { desktopRows, LayoutProfiles } from './desktop-grid.js';
-import { LayoutProfileSchema, type LayoutProfile } from '../../platform/viewport/viewport-api.js';
-import type { LogApi } from '../../platform/log/log-api.js';
+} from '../../system/layout/desktop-layout-types.js';
+import { desktopRows, LayoutProfiles } from '../../system/layout/desktop-grid-api.js';
+import { LayoutProfileSchema, type LayoutProfile } from '../../infra/viewport/viewport-api.js';
+import type { LogApi } from '../../system/log/log-api.js';
 
 import { mergeDesktopLayout } from './desktop-layout-save.js';
 import { findDesktopPosition } from './desktop-grid-layout.js';

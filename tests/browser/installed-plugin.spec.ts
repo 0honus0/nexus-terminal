@@ -1,3 +1,4 @@
+import { settingsBase, settingsLayoutPath, backupBase, SettingsTopic } from '../fixtures/builtin-api.js';
 import { version as hostVersion } from '../../package.json' with { type: 'json' };
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
@@ -15,24 +16,18 @@ import { preview } from 'vite';
 import { GoHost } from '../fixtures/go-host.js';
 import { MarketplaceInstallPlanSchema } from '../../frontend/app/marketplace/marketplace-install-types.js';
 import { MarketplaceRepositorySchema } from '../../frontend/app/marketplace/marketplace-catalog-types.js';
-import { BackupFileSchema, backupBase } from '../../frontend/app/backup/backup-http-types.js';
+import { BackupFileSchema } from '../../frontend/app/backup/backup-http-types.js';
 import {
-	MarketplacePluginListSchema,
+	InstalledPluginListSchema,
 	MarketplaceRuntimeImpactSchema,
 } from '../../frontend/app/marketplace/marketplace-http-types.js';
-import {
-	MarketplaceFrontendsTopic,
-	MarketplaceOperationSchema,
-	MarketplacePluginId,
-} from '../../frontend/app/marketplace/marketplace-types.js';
-import {
-	settingsBase,
-	SettingsSnapshotSchema,
-	settingsLayoutPath,
-} from '../../frontend/app/settings/settings-http-types.js';
-import { DesktopLayoutSnapshotSchema } from '../../frontend/desktop/home/desktop-layout-types.js';
-import { SettingsTopic } from '../../frontend/app/settings/settings-types.js';
-import { StateCommandSchema, StateMessageSchema, stateTopicKey } from '../../frontend/platform/state/state-ws-types.js';
+import { PluginFrontendsTopic } from '../../frontend/plugin/registry/registry-types.js';
+import { MarketplacePluginId } from '../../frontend/app/marketplace/marketplace-types.js';
+import { MarketplaceOperationSchema } from '../../frontend/app/marketplace/marketplace-types.js';
+import { SettingsSnapshotSchema } from '../../frontend/app/settings/settings-http-types.js';
+import { DesktopLayoutSnapshotSchema } from '../../frontend/system/layout/desktop-layout-types.js';
+
+import { StateCommandSchema, StateMessageSchema, stateTopicKey } from '../../frontend/system/state/state-ws-types.js';
 import type { DesktopProfile } from '../../frontend/desktop/home/desktop-api.js';
 import { backendProxy } from '../../vite.config.js';
 
@@ -312,7 +307,7 @@ test('已安装插件的加载与撤销，以及内置设置和备份恢复', as
 			return path.includes('/frontends/') && path.endsWith('/index.mjs');
 		};
 
-		const frontendTopic = stateTopicKey(MarketplaceFrontendsTopic);
+		const frontendTopic = stateTopicKey(PluginFrontendsTopic);
 		let snapshots = 0;
 		let resyncs = 0;
 		let settingsSubscriptions = 0;
@@ -1028,7 +1023,7 @@ for (const single of [false, true]) {
 			},
 		]);
 		const installed = await page.request.get(origin + marketplace + '/plugins');
-		const { items } = MarketplacePluginListSchema.parse(await installed.json());
+		const { items } = InstalledPluginListSchema.parse(await installed.json());
 		expect(items.map((plugin) => plugin.pluginId).sort()).toEqual(single ? [id] : [provider, id]);
 	});
 }
@@ -1174,7 +1169,7 @@ test('插件市场安装、并发升级、停用、启用和卸载浏览器插�
 	const failedInstallations = await page.request.get(origin + marketplace + '/plugins');
 	expect(failedInstallations.ok()).toBe(true);
 	expect(
-		MarketplacePluginListSchema.parse(await failedInstallations.json()).items.find((item) => item.pluginId === id),
+		InstalledPluginListSchema.parse(await failedInstallations.json()).items.find((item) => item.pluginId === id),
 	).toMatchObject({
 		version: '1.0.0',
 		enabled: true,
@@ -1441,7 +1436,7 @@ for (const compact of [false, true]) {
 				await expect(page.getByRole('status', { name: 'Page 2 of 3' })).toBeAttached();
 				await expect
 					.poll(async () => (await read())?.pages[1]?.tiles.map((tile) => tile.key))
-					.toContain('builtin:settings');
+					.toContain('builtin:@nexus-terminal/settings');
 				const saved = await read();
 				await other.getByRole('button', { name: 'Move Settings', exact: true }).press('ArrowDown');
 				await expect(
@@ -1485,7 +1480,7 @@ test('不同浏览器实时同步桌面风格和工具栏，桌面布局只在�
 		await page.getByRole('button', { name: 'Resize Settings', exact: true }).press('Shift+ArrowRight');
 		await expect
 			.poll(() => page.evaluate(() => localStorage.getItem('nexus.windows.bounds')))
-			.toContain('builtin:settings');
+			.toContain('builtin:@nexus-terminal/settings');
 		await page.getByRole('button', { name: /Liquid Glass/u }).click();
 		await expect(other.locator('html')).toHaveAttribute('data-ui-desktop-style', 'glass');
 		await page.getByRole('button', { name: 'Close application', exact: true }).click();

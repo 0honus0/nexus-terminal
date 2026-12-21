@@ -10,7 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0honus0/nexus-terminal/backend/internal/platform/storage"
+	"github.com/0honus0/nexus-terminal/backend/internal/infra/sqlite/api"
+	"github.com/0honus0/nexus-terminal/backend/internal/plugin/store/api"
 )
 
 func restoreValue(t *testing.T, values map[string]any) string {
@@ -45,8 +46,8 @@ func TestRestoreAndPatchPublication(t *testing.T) {
 	value := restoreValue(t, values)
 	restored := make(chan error, 1)
 	go func() {
-		restored <- s.WithRestore(ctx, value, func(write WriteRestore) error {
-			tx, err := s.DB.BeginTx(ctx, nil)
+		restored <- s.WithRestore(ctx, value, func(write storeapi.WriteRestore) error {
+			tx, err := s.app.Host.DB.SQL().BeginTx(ctx, nil)
 			if err != nil {
 				return err
 			}
@@ -71,7 +72,7 @@ func TestRestoreAndPatchPublication(t *testing.T) {
 	// The transaction has committed, but the next writer must not publish
 	// until this revision has reached all subscribers.
 	var n int
-	if err := s.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM related_data").Scan(&n); err != nil {
+	if err := s.app.Host.DB.SQL().QueryRowContext(ctx, "SELECT COUNT(*) FROM related_data").Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	current, err := s.read(ctx)
@@ -84,7 +85,7 @@ func TestRestoreAndPatchPublication(t *testing.T) {
 	}
 	patch := make(chan error, 1)
 	go func() {
-		_, err := s.update(ctx, patchSettings, map[string]any{"locale": "zh"})
+		_, err := s.update(ctx, patchSettings(map[string]any{"locale": "zh"}))
 		patch <- err
 	}()
 	close(release)
@@ -105,15 +106,15 @@ func TestRestoreRollsBackRelatedWrites(t *testing.T) {
 	var events int
 	s, _ := host(t, func(string, string, any) { events++ })
 	ctx := t.Context()
-	if err := s.WithRestore(ctx, restoreValue(t, map[string]any{"locale": "en"}), func(WriteRestore) error {
+	if err := s.WithRestore(ctx, restoreValue(t, map[string]any{"locale": "en"}), func(storeapi.WriteRestore) error {
 		t.Fatal("incomplete settings reached the write transaction")
 		return nil
 	}); err != errInvalid {
 		t.Fatalf("accepted partial settings: %v", err)
 	}
 	// A late failure of the settings update rolls back preceding writes.
-	err := s.WithRestore(ctx, restoreValue(t, defaults), func(write WriteRestore) error {
-		tx, err := s.DB.BeginTx(ctx, nil)
+	err := s.WithRestore(ctx, restoreValue(t, defaults), func(write storeapi.WriteRestore) error {
+		tx, err := s.app.Host.DB.SQL().BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}
@@ -139,18 +140,18 @@ func TestRestoreWithoutCommitDoesNotPublish(t *testing.T) {
 	value := restoreValue(t, defaults)
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := s.WithRestore(canceled, value, func(WriteRestore) error {
+	if err := s.WithRestore(canceled, value, func(storeapi.WriteRestore) error {
 		t.Fatal("canceled restore opened a transaction")
 		return nil
 	}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled restore returned %v", err)
 	}
-	if err := s.WithRestore(ctx, value, func(WriteRestore) error { return nil }); err != errInvalid {
+	if err := s.WithRestore(ctx, value, func(storeapi.WriteRestore) error { return nil }); err != errInvalid {
 		t.Fatalf("omitted write returned %v", err)
 	}
 	aborted := errors.New("commit aborted")
-	err := s.WithRestore(ctx, value, func(write WriteRestore) error {
-		tx, err := s.DB.BeginTx(ctx, nil)
+	err := s.WithRestore(ctx, value, func(write storeapi.WriteRestore) error {
+		tx, err := s.app.Host.DB.SQL().BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}
@@ -178,11 +179,11 @@ func TestRestoreTableGuards(t *testing.T) {
 		ddl  string
 		want error
 	}{
-		{"CREATE TRIGGER unexpected AFTER UPDATE ON preferences BEGIN SELECT 1; END", storage.ErrTrigger},
-		{"CREATE TABLE unexpected(link REFERENCES PREFERENCES(id))", storage.ErrForeignKey},
+		{"CREATE TRIGGER unexpected AFTER UPDATE ON preferences BEGIN SELECT 1; END", sqliteapi.ErrTrigger},
+		{"CREATE TABLE unexpected(link REFERENCES PREFERENCES(id))", sqliteapi.ErrForeignKey},
 	} {
 		func() {
-			tx, err := s.DB.BeginTx(t.Context(), nil)
+			tx, err := s.app.Host.DB.SQL().BeginTx(t.Context(), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -190,7 +191,7 @@ func TestRestoreTableGuards(t *testing.T) {
 			if _, err := tx.ExecContext(t.Context(), test.ddl); err != nil {
 				t.Fatal(err)
 			}
-			if err := CheckRestore(t.Context(), tx); err != test.want {
+			if err := s.CheckRestore(t.Context(), tx); err != test.want {
 				t.Fatalf("expected %v, got %v", test.want, err)
 			}
 		}()

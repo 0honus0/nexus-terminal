@@ -1,16 +1,17 @@
+import { register as registerMarketplace } from '../../../frontend/app/marketplace/module-api.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { nextTick, shallowRef } from 'vue';
 import { z } from 'zod';
-import { MarketplaceFrontendSource } from '../../../frontend/app/marketplace/marketplace-frontend-api.js';
-import { MarketplaceFrontendsTopic } from '../../../frontend/app/marketplace/marketplace-types.js';
-import { AppLifecycle } from '../../../frontend/platform/lifecycle/page-lifecycle-api.js';
-import { LogApi } from '../../../frontend/platform/log/log-api.js';
+import { PluginFrontendSource } from '../../../frontend/plugin/registry/plugin-source-api.js';
+import { PluginFrontendsTopic } from '../../../frontend/plugin/registry/registry-types.js';
+import { AppLifecycle } from '../../../frontend/infra/lifecycle/page-lifecycle-api.js';
+import { LogApi } from '../../../frontend/system/log/log-api.js';
 import { WindowLauncher } from '../../../frontend/desktop/window/window-launcher-api.js';
 import { PluginRuntime, type BrowserPluginTarget } from '../../../frontend/plugin/runtime/plugin-browser-api.js';
-import { PluginRuntimeStateTopic } from '../../../frontend/plugin/runtime/plugin-state-types.js';
-import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
-import { StateClient } from '../../../frontend/platform/state/state-api.js';
-import { PluginStateClient } from '../../../frontend/plugin/runtime/plugin-state-client-api.js';
+import { PluginRuntimeStateTopic } from '../../../frontend/plugin/services/plugin-state-types.js';
+import { PluginScope } from '../../../frontend/plugin/services/plugin-api.js';
+import { StateClient } from '../../../frontend/system/state/state-api.js';
+import { PluginStateClient } from '../../../frontend/plugin/services/plugin-state-client-api.js';
 
 class TestSocket {
 	readonly send = vi.fn<(data: string) => void>();
@@ -358,7 +359,7 @@ it('重新确认清单只重试加载超时的入口，迟到模块和激活超�
 		retryStarted = true;
 		return lateLoad.promise;
 	});
-	const source = new MarketplaceFrontendSource({
+	const source = new PluginFrontendSource({
 		log,
 		loadEntry,
 
@@ -368,12 +369,12 @@ it('重新确认清单只重试加载超时的入口，迟到模块和激活超�
 		pluginId: name,
 		version: '1.0.0',
 		dependsOn: {},
-		entryURL: '/api/marketplace/frontends/' + name + '/' + name + '.js',
+		entryURL: '/api/registry/frontends/' + name + '/' + name + '.js',
 		hasBackend: false,
 	}));
 
 	const publish = (revision: number) =>
-		frame({ topic: MarketplaceFrontendsTopic, type: 'snapshot', state: installed, revision });
+		frame({ topic: PluginFrontendsTopic, type: 'snapshot', state: installed, revision });
 
 	try {
 		source.connect(client, vi.fn());
@@ -407,7 +408,7 @@ it('keeps plugin dependencies ready during state recovery and applies a confirme
 	const client = new StateClient({ log: { report: vi.fn() }, onSessionExpired: vi.fn() });
 	const replacement = new StateClient({ log: { report: vi.fn() }, onSessionExpired: vi.fn() });
 	const sync = vi.fn<(targets: readonly BrowserPluginTarget[]) => Promise<void>>().mockResolvedValue(undefined);
-	const source = new MarketplaceFrontendSource({ log: { report: vi.fn() }, sync, loadEntry: vi.fn() });
+	const source = new PluginFrontendSource({ log: { report: vi.fn() }, sync, loadEntry: vi.fn() });
 	const pluginId = '@test/provider';
 	const version = '1.0.0';
 	const installed = [{ pluginId, version, dependsOn: {}, entryURL: null, hasBackend: true }];
@@ -415,7 +416,7 @@ it('keeps plugin dependencies ready during state recovery and applies a confirme
 	const stopped = { ...ready, runtime: 'stopped', readiness: { state: 'pending' } };
 
 	function publishFrontends(revision = 0): void {
-		frame({ topic: MarketplaceFrontendsTopic, type: 'snapshot', state: installed, revision });
+		frame({ topic: PluginFrontendsTopic, type: 'snapshot', state: installed, revision });
 	}
 
 	try {
@@ -425,10 +426,8 @@ it('keeps plugin dependencies ready during state recovery and applies a confirme
 		frame({ topic: PluginRuntimeStateTopic, type: 'snapshot', state: [ready], revision: 0 });
 		expect(sync.mock.lastCall?.[0][0]?.backend).toEqual(ready);
 
-		frame({ topic: MarketplaceFrontendsTopic, type: 'patch', baseRevision: 1, revision: 2, changes: [] });
-		expect(first.send).toHaveBeenLastCalledWith(
-			JSON.stringify({ type: 'resync', topic: MarketplaceFrontendsTopic }),
-		);
+		frame({ topic: PluginFrontendsTopic, type: 'patch', baseRevision: 1, revision: 2, changes: [] });
+		expect(first.send).toHaveBeenLastCalledWith(JSON.stringify({ type: 'resync', topic: PluginFrontendsTopic }));
 		expect(sync.mock.lastCall?.[0][0]?.backend).toEqual(ready);
 		publishFrontends(2);
 		expect(sync.mock.lastCall?.[0][0]?.backend).toEqual(ready);
@@ -547,25 +546,48 @@ it('discards an update when the plugin releases the subscription during schema v
 });
 
 it('状态连接要求复核会话时同步撤销旧客户端，成功后才暴露新客户端', async () => {
-	const { App } = await import('../../../frontend/bootstrap/app.js');
-	const app = new App();
+	const { Application } = await import('../../../frontend/bootstrap/application.js');
+	const app = new Application();
+	const phases: AbortSignal[] = [];
+	registerMarketplace(app);
+	app.use({
+		id: 'fixture',
+
+		onSession(_, signal) {
+			phases.push(signal);
+		},
+	});
 	const signedIn = { initialized: true, account: { id: 'owner', username: 'fixture' }, methods: [] };
 	vi.stubGlobal(
 		'fetch',
-		vi.fn(async (path: string) => Response.json(path.includes('/auth/') ? signedIn : { items: [] })),
+		vi.fn(async (path: string) => {
+			if (path.endsWith('/manager/plugins')) return Response.json({ revision: 'empty', items: [] });
+			return Response.json(path.includes('/auth/') ? signedIn : { items: [] });
+		}),
 	);
 	const gate = Promise.withResolvers<void>();
 	try {
 		await app.start();
-		const original = app.state;
+		const original = app.context.session.state;
 		expect(original).toBeDefined();
-		vi.spyOn(app.auth, 'reconcileSession').mockReturnValueOnce(gate.promise);
+		vi.spyOn(app.context.auth, 'reconcileSession').mockReturnValueOnce(gate.promise);
 		sockets.at(-1)!.onclose(new CloseEvent('close', { code: 4001 }));
-		expect(app.state).toBeUndefined();
+		expect(app.context.session.state).toBeUndefined();
 		gate.resolve();
-		await vi.waitFor(() => expect(app.state).toBeDefined());
-		expect(app.state).not.toBe(original);
+		await vi.waitFor(() => expect(app.context.session.state).toBeDefined());
+		expect(app.context.session.state).not.toBe(original);
 		expect(sockets).toHaveLength(2);
+		expect(phases).toHaveLength(1);
+		expect(phases[0].aborted).toBe(false);
+		const previous = app.context.plugins.inventory;
+		vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...signedIn, account: null }));
+		await app.context.auth.refresh();
+		expect(phases[0].aborted).toBe(true);
+		expect(app.context.plugins.inventory).toBeUndefined();
+		await app.context.auth.refresh();
+		expect(phases).toHaveLength(2);
+		expect(app.context.plugins.inventory).not.toBe(previous);
+		expect(phases[1].aborted).toBe(false);
 	} finally {
 		gate.resolve();
 		await app.close();
@@ -573,9 +595,10 @@ it('状态连接要求复核会话时同步撤销旧客户端，成功后才暴�
 });
 
 it('登录回跳清单持续不可用时仍允许本地登录', async () => {
-	const { App } = await import('../../../frontend/bootstrap/app.js');
+	const { Application } = await import('../../../frontend/bootstrap/application.js');
 	history.replaceState(history.state, '', '/login/test/callback?code=fixture');
-	const app = new App();
+	const app = new Application();
+	registerMarketplace(app);
 	const timeout = new AbortController();
 	const expired = AbortSignal.timeout.bind(AbortSignal);
 	vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => (ms === 15000 ? timeout.signal : expired(ms)));
@@ -593,9 +616,9 @@ it('登录回跳清单持续不可用时仍允许本地登录', async () => {
 	try {
 		await app.start();
 		await started.promise;
-		expect(app.resumingLogin).toBe(true);
+		expect(app.context.session.resumingLogin).toBe(true);
 		timeout.abort();
-		await vi.waitFor(() => expect(app.resumingLogin).toBe(false));
+		await vi.waitFor(() => expect(app.context.session.resumingLogin).toBe(false));
 		expect(location.pathname).toBe('/login');
 		expect(location.search).toBe('');
 	} finally {

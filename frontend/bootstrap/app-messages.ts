@@ -1,9 +1,4 @@
-import { backupMessages } from '../app/backup/backup-messages-api.js';
-import { logViewerMessages } from '../app/log/log-messages-api.js';
-import { marketplaceMessages } from '../app/marketplace/marketplace-messages-api.js';
-import { settingsMessages } from '../app/settings/settings-messages-api.js';
-
-const shellMessages = {
+export const shellMessages = {
 	en: {
 		applications: 'Applications',
 		widgets: 'Widgets',
@@ -55,6 +50,10 @@ const shellMessages = {
 			},
 		},
 		notices: {
+			APP_MODULE_SESSION_FAILED: 'The application could not start its session.',
+			APP_MODULE_LOAD_FAILED: 'The application view could not load.',
+			APP_MODULE_BIND_FAILED: 'The application could not bind its desktop view.',
+			APP_MODULE_RELEASE_FAILED: 'The application could not release its resources.',
 			APP_DESKTOP_LOAD_FAILED: 'The workspace could not load. Reload to try again.',
 			PLUGIN_BACKGROUND_TASK_FAILED: 'The background operation failed.',
 			DESKTOP_LAYOUT_CONFLICT: 'The desktop layout changed elsewhere. Try again.',
@@ -125,6 +124,10 @@ const shellMessages = {
 			},
 		},
 		notices: {
+			APP_MODULE_SESSION_FAILED: '应用会话启动失败。',
+			APP_MODULE_LOAD_FAILED: '应用视图加载失败。',
+			APP_MODULE_BIND_FAILED: '应用桌面入口绑定失败。',
+			APP_MODULE_RELEASE_FAILED: '应用资源释放失败。',
 			APP_DESKTOP_LOAD_FAILED: '未能加载工作空间，请重新加载页面。',
 			PLUGIN_BACKGROUND_TASK_FAILED: '后台操作失败。',
 			DESKTOP_LAYOUT_CONFLICT: '桌面布局已在其他地方修改，请重试。',
@@ -145,21 +148,3 @@ const shellMessages = {
 		},
 	},
 } as const;
-
-function messages(locale: keyof typeof shellMessages) {
-	return {
-		...shellMessages[locale],
-		backup: backupMessages[locale].backup,
-		logViewer: logViewerMessages[locale],
-		marketplace: marketplaceMessages[locale].marketplace,
-		settings: settingsMessages[locale].settings,
-		notices: {
-			...shellMessages[locale].notices,
-			...backupMessages[locale].notices,
-			...marketplaceMessages[locale].notices,
-			...settingsMessages[locale].notices,
-		},
-	};
-}
-
-export const appMessages = { en: messages('en'), zh: messages('zh') };

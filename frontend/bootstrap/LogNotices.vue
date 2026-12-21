@@ -3,7 +3,7 @@
 	import { useI18n } from 'vue-i18n';
 	import { UiToastStack } from '../ui/components/ui-base-api.js';
 	import type { UiToastItem } from '../ui/components/ui-component-types.js';
-	import type { LogApi } from '../platform/log/log-api.js';
+	import type { LogApi } from '../system/log/log-api.js';
 
 	const { log } = defineProps<{ log: Pick<LogApi, 'notices' | 'dismissNotice' | 'noticeMessage' | 'retryNotice'> }>();
 	const { locale, rt, t, te } = useI18n({ useScope: 'global' });

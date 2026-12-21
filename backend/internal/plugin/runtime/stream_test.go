@@ -110,7 +110,7 @@ func TestTransferInterruptsBlockedUpload(t *testing.T) {
 		t.Run(reason, func(t *testing.T) {
 			inst := &Instance{id: "fixture", slot: make(chan struct{}, 1), done: make(chan struct{}), pauseSignal: make(chan struct{})}
 			session := make(chan struct{})
-			s := Service{active: map[string]*Instance{inst.id: inst}, SessionDone: func(*http.Request) <-chan struct{} { return session }}
+			s := Service{active: map[string]*Instance{inst.id: inst}, Auth: testSessions{done: session}}
 			entered := make(chan struct{})
 			result := make(chan error, 1)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -191,7 +191,7 @@ func TestTransferWriteDeadline(t *testing.T) {
 	for _, cancelled := range []bool{false, true} {
 		inst := &Instance{id: "fixture", done: make(chan struct{})}
 		session := make(chan struct{})
-		s := Service{active: map[string]*Instance{inst.id: inst}, SessionDone: func(*http.Request) <-chan struct{} { return session }}
+		s := Service{active: map[string]*Instance{inst.id: inst}, Auth: testSessions{done: session}}
 		w := transferRecorder{httptest.NewRecorder(), make(chan time.Time, 4)}
 		ctx, finish := s.transferContext(w, httptest.NewRequest("GET", "/", nil), inst)
 		if err := refreshDeadline(ctx, false); err != nil {

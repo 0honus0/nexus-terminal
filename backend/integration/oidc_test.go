@@ -175,9 +175,9 @@ func TestNativeOIDC(t *testing.T) {
 		var list struct {
 			Items []struct{ PluginID, EntryURL string }
 		}
-		guest.call(t, "GET", "/api/marketplace/frontends/prelogin", "", 200, &list)
+		guest.call(t, "GET", "/api/registry/frontends/prelogin", "", 200, &list)
 		if available {
-			if len(list.Items) != 1 || list.Items[0].PluginID != oidcID || !strings.HasPrefix(list.Items[0].EntryURL, "/api/marketplace/frontends/") {
+			if len(list.Items) != 1 || list.Items[0].PluginID != oidcID || !strings.HasPrefix(list.Items[0].EntryURL, "/api/registry/frontends/") {
 				t.Fatal("missing OIDC prelogin frontend")
 			}
 			guest.call(t, "GET", list.Items[0].EntryURL, "", 200, nil)

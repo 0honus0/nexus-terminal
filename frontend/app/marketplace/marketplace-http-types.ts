@@ -1,34 +1,25 @@
 import { z } from 'zod';
-import { PluginRuntimeInfoSchema } from '../../plugin/runtime/plugin-state-types.js';
 import {
 	MarketplaceCatalogPluginSchema,
 	MarketplaceRepositorySchema,
 	MarketplaceRepositoryUrlSchema,
 } from './marketplace-catalog-types.js';
-import { MarketplaceInstallPlanSchema, MarketplaceRepositorySourceSchema } from './marketplace-install-types.js';
+import { MarketplaceInstallPlanSchema } from './marketplace-install-types.js';
+import { RepositorySourceSchema, InstalledPluginSchema } from '../../plugin/registry/registry-types.js';
 import {
 	MarketplaceInstallAttemptSchema,
 	MarketplaceOperationsSchema,
 	MarketplaceRetainedDataSchema,
 	MarketplaceUninstallChangeSchema,
-	MarketplaceFrontendSchema,
-	MarketplacePluginSchema,
 	MarketplaceSetEnabledInputSchema,
 } from './marketplace-types.js';
 
-export const marketplaceFrontendPath = '/marketplace/frontends';
+export const InventoryRevisionSchema = z.string().min(1);
 
-export const marketplaceFrontendBase = `/api${marketplaceFrontendPath}`;
-
-export const marketplacePreloginPath = `${marketplaceFrontendPath}/prelogin`;
-
-const MarketplacePreloginEntrySchema = MarketplaceFrontendSchema.extend({
-	backend: PluginRuntimeInfoSchema.unwrap().pick({ runtime: true, readiness: true }).nullable(),
+export const InstalledPluginListSchema = z.strictObject({
+	revision: InventoryRevisionSchema,
+	items: z.array(InstalledPluginSchema),
 });
-
-export const MarketplacePreloginSchema = z.strictObject({ items: z.array(MarketplacePreloginEntrySchema) });
-
-export const MarketplacePluginListSchema = z.strictObject({ items: z.array(MarketplacePluginSchema) });
 
 export const MarketplaceOperationListSchema = z.strictObject({ items: MarketplaceOperationsSchema });
 
@@ -45,7 +36,7 @@ export const MarketplaceUpdateRepositorySchema = MarketplaceRepositoryParamsSche
 
 export const MarketplaceCatalogListSchema = z.strictObject({ items: z.array(MarketplaceCatalogPluginSchema) });
 
-export const MarketplacePlanInstallSchema = MarketplaceRepositorySourceSchema.extend({
+export const MarketplacePlanInstallSchema = RepositorySourceSchema.extend({
 	retry: z.boolean().optional(),
 	recommendOptional: z.boolean().optional(),
 	optionalServices: MarketplaceInstallPlanSchema.shape.optionalServices,

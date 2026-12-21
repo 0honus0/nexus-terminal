@@ -15,8 +15,8 @@
 	import { usePreferredReducedMotion } from '@vueuse/core';
 	import { computed, onScopeDispose, ref, useId, useTemplateRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import type { AuthApi } from '../../platform/auth/auth-api.js';
-	import type { LogApi } from '../../platform/log/log-api.js';
+	import type { AuthApi } from '../../system/auth/auth-api.js';
+	import type { PluginBrowserLogApi } from '../../plugin/services/plugin-log-api.js';
 	import {
 		UiButton,
 		UiFormRow,
@@ -34,8 +34,8 @@
 		type SettingsPreferences,
 		DesktopWallpaperSchema,
 		TitlebarSizeSchema,
-	} from './settings-types.js';
-	import type { SettingsPreferencesApi } from './settings-preferences-api.js';
+	} from '../../system/preferences/settings-types.js';
+	import type { SettingsPreferencesApi } from '../../system/preferences/settings-preferences-api.js';
 	import SettingsAccount from './SettingsAccount.vue';
 
 	const { auth, preferences, log, minimized } = defineProps<{
@@ -43,7 +43,7 @@
 		minimized: boolean;
 		auth: AuthApi;
 		preferences: SettingsPreferencesApi;
-		log: Pick<LogApi, 'report'>;
+		log: Pick<PluginBrowserLogApi, 'report'>;
 	}>();
 	const emit = defineEmits<{ logout: [] }>();
 	const previewSpeed = defineModel<number>('previewSpeed');
@@ -176,7 +176,7 @@
 		try {
 			await themeApi.selectTheme(value === 'builtin' ? '' : value);
 		} catch {
-			log.report({ source: 'settings', level: 'error', code: 'UI_THEME_SELECT_FAILED', userVisible: true });
+			log.report({ level: 'error', code: 'UI_THEME_SELECT_FAILED', userVisible: true });
 		}
 	}
 </script>

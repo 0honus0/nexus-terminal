@@ -1,10 +1,12 @@
+import { installedPluginsPath } from '../fixtures/builtin-api.js';
 import { expect, test } from './plugin-host-fixture.js';
 import manifest from '../fixtures/plugins/test/package.json' with { type: 'json' };
 
 test('已安装页支持实时搜索应用与内置项，且无冗余数量角标', async ({ page, host: _host }) => {
-	await page.route('**/api/plugins/*/manager/plugins', (route) =>
+	await page.route('**' + installedPluginsPath, (route) =>
 		route.fulfill({
 			json: {
+				revision: 'initial',
 				items: [
 					{
 						pluginId: manifest.name,

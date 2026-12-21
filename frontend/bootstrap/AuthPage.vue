@@ -3,10 +3,10 @@
 	import { computed, nextTick, onScopeDispose, ref, shallowRef, toValue, useTemplateRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { RefreshCw, LockKeyhole, UserRound, Eye, EyeOff, PanelsTopLeft, Puzzle, Terminal } from '@lucide/vue';
-	import type { AuthLoginEntries } from '../platform/auth/auth-plugin-api.js';
+	import type { AuthLoginEntries } from '../system/auth/auth-plugin-api.js';
 	import { UiButton, UiInput, UiField } from '../ui/components/ui-base-api.js';
 
-	import { pluginLoginMethods, type PluginLoginMethod, type AuthApi } from '../platform/auth/auth-api.js';
+	import { pluginLoginMethods, type PluginLoginMethod, type AuthApi } from '../system/auth/auth-api.js';
 
 	const { auth, loginEntries, preloginPending } = defineProps<{
 		auth: AuthApi;

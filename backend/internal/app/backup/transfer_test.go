@@ -2,6 +2,7 @@ package backup
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -13,10 +14,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0honus0/nexus-terminal/backend/internal/app/marketplace"
-	"github.com/0honus0/nexus-terminal/backend/internal/platform/storage"
-	"github.com/0honus0/nexus-terminal/backend/internal/platform/version"
-	"github.com/0honus0/nexus-terminal/backend/internal/plugin/runtime"
+	"github.com/0honus0/nexus-terminal/backend/internal/infra/httpserver"
+	"github.com/0honus0/nexus-terminal/backend/internal/infra/httpserver/api"
+	"github.com/0honus0/nexus-terminal/backend/internal/plugin/registry/api"
+	"github.com/0honus0/nexus-terminal/backend/internal/plugin/store"
+	"github.com/0honus0/nexus-terminal/backend/internal/plugin/store/api"
+	"github.com/0honus0/nexus-terminal/backend/internal/system/version"
 )
 
 const (
@@ -45,7 +48,7 @@ func TestPluginArchiveChecks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := parseArchive(raw); err != want {
+		if _, err := s.parseArchive(raw); err != want {
 			t.Fatalf("expected %v, got %v", want, err)
 		}
 	}
@@ -61,7 +64,7 @@ func TestPluginArchiveChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw = bytes.Replace(raw, []byte("protected"), []byte{0xff}, 1)
-	if _, err := parseArchive(raw); err != errInvalid {
+	if _, err := s.parseArchive(raw); err != errInvalid {
 		t.Fatal("invalid UTF-8 was silently changed")
 	}
 	for _, bad := range []row{
@@ -87,14 +90,16 @@ func TestPluginArchiveChecks(t *testing.T) {
 	check(create(workspaceID, row{ID: "layouts.compact", Value: `{"newSchema": 3}`}), nil)
 	check(create(desktopID, row{ID: "newKey", Value: `true`}), nil)
 	check(create("@other/new", favorites), nil)
-	for _, id := range []string{"@nexus-terminal/settings", "invalid/name", ""} {
+	// A document and private records can have the same owner.
+	check(create("@nexus-terminal/settings", favorites), nil)
+	for _, id := range []string{"invalid/name", ""} {
 		check(create(id, favorites), errMismatch)
 	}
 	incomplete := create(connectionsID, favorites)
 	incomplete.Packages[0].DependsOn = map[string]string{credentialsID: version.Host}
 	check(incomplete, nil)
-	if _, err := incomplete.checkTarget(marketplace.Inventory{Installed: map[string]marketplace.PackageInfo{
-		connectionsID: {Version: version.Host, Native: true, DependsOn: incomplete.Packages[0].DependsOn}, credentialsID: {Version: version.Host, Native: true},
+	if _, err := incomplete.checkTarget(registryapi.Inventory{Owners: map[string]registryapi.DataOwner{
+		connectionsID: {Version: version.Host, HasStorage: true, DependsOn: incomplete.Packages[0].DependsOn}, credentialsID: {Version: version.Host, HasStorage: true},
 	}}); err != errDependency {
 		t.Fatal("missing native dependency accepted", err)
 	}
@@ -102,10 +107,10 @@ func TestPluginArchiveChecks(t *testing.T) {
 	missing.References = nil
 	check(missing, errMismatch)
 	a := create(filesID, favorites)
-	if missing, err := a.checkTarget(marketplace.Inventory{}); err != errDependency || len(missing) != 1 || missing[0] != (targetRequirement{filesID, version.Host, ""}) {
+	if missing, err := a.checkTarget(registryapi.Inventory{}); err != errDependency || len(missing) != 1 || missing[0] != (targetRequirement{filesID, version.Host, ""}) {
 		t.Fatal(err)
 	}
-	receiver := marketplace.Inventory{Installed: map[string]marketplace.PackageInfo{filesID: {Version: version.Host, Native: true}}}
+	receiver := registryapi.Inventory{Owners: map[string]registryapi.DataOwner{filesID: {Version: version.Host, HasStorage: true}}}
 	if missing, err := a.checkTarget(receiver); err != nil || len(missing) != 0 {
 		t.Fatal(err)
 	}
@@ -123,7 +128,7 @@ func TestPluginArchiveChecks(t *testing.T) {
 // the tests nor the backup service should depend on the SQLite layout.
 func inTransaction(t *testing.T, s *Service, action func(*sql.Tx)) {
 	t.Helper()
-	tx, err := s.DB.BeginTx(t.Context(), nil)
+	tx, err := s.app.Host.DB.SQL().BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +142,7 @@ func inTransaction(t *testing.T, s *Service, action func(*sql.Tx)) {
 func setRows(t *testing.T, s *Service, id string, rows []row) {
 	t.Helper()
 	inTransaction(t, s, func(tx *sql.Tx) {
-		if err := s.Storage.ReplaceStorage(t.Context(), tx, id, rows); err != nil {
+		if err := s.app.Host.Snapshot.ReplaceStorage(t.Context(), tx, id, rows); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -147,7 +152,7 @@ func storageRows(t *testing.T, s *Service, id string) []row {
 	t.Helper()
 	rows := []row{}
 	inTransaction(t, s, func(tx *sql.Tx) {
-		err := s.Storage.WalkStorage(t.Context(), tx, id, func(r row) error {
+		err := s.app.Host.Snapshot.WalkStorage(t.Context(), tx, id, func(r row) error {
 			rows = append(rows, r)
 			return nil
 		})
@@ -158,9 +163,9 @@ func storageRows(t *testing.T, s *Service, id string) []row {
 	return rows
 }
 
-func setReference(t *testing.T, tx *sql.Tx, consumer, provider, value string) {
+func setReference(t *testing.T, s *Service, tx *sql.Tx, consumer, provider, value string) {
 	t.Helper()
-	if err := runtime.RestoreReference(t.Context(), tx, consumer, provider, json.RawMessage(value)); err != nil {
+	if err := s.app.Host.Snapshot.RestoreReference(t.Context(), tx, consumer, provider, json.RawMessage(value)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -169,7 +174,7 @@ func references(t *testing.T, s *Service) []reference {
 	t.Helper()
 	var result []reference
 	inTransaction(t, s, func(tx *sql.Tx) {
-		err := runtime.WalkReferences(t.Context(), tx, func(consumer, provider string, value json.RawMessage) error {
+		err := s.app.Host.Snapshot.WalkReferences(t.Context(), tx, func(consumer, provider string, value json.RawMessage) error {
 			result = append(result, reference{consumer, provider, string(value)})
 			return nil
 		})
@@ -196,11 +201,11 @@ func TestPluginCommitRollsBack(t *testing.T) {
 	before := events
 	a.Packages = []backupPackage{{PluginID: credentialsID}}
 	inTransaction(t, s, func(tx *sql.Tx) {
-		if err := a.checkDatabase(ctx, tx); err != nil {
+		if err := s.checkDatabase(ctx, tx, a); err != nil {
 			t.Fatal(err)
 		}
 	})
-	inTransaction(t, s, func(tx *sql.Tx) { setReference(t, tx, connectionsID, credentialsID, "{}") })
+	inTransaction(t, s, func(tx *sql.Tx) { setReference(t, s, tx, connectionsID, credentialsID, "{}") })
 	if err := s.commitArchive(ctx, a); err != errRelationship {
 		t.Fatalf("missed a new out-of-scope reference: %v", err)
 	}
@@ -214,7 +219,7 @@ func TestPluginCommitRollsBack(t *testing.T) {
 	a.Entries[1].Rows = []row{duplicate}
 	a.Packages = append(a.Packages, backupPackage{PluginID: credentialsID}, backupPackage{PluginID: connectionsID})
 	a.References = []reference{{Consumer: connectionsID, Provider: credentialsID, Value: "null"}}
-	if err := s.commitArchive(ctx, a); !errors.Is(err, runtime.ErrInvalidReferences) {
+	if err := s.commitArchive(ctx, a); !errors.Is(err, store.ErrInvalidReferences) {
 		t.Fatalf("reference failure: %v", err)
 	}
 	var saved snapshot
@@ -251,7 +256,7 @@ func TestOpaqueStorageAcrossInstallations(t *testing.T) {
 		id    string
 		value *string
 	}{{"retired", &retired}, {"opaque", &retired}, {"retired", nil}, {"opaque", &material}} {
-		if err := source.Storage.Commit(ctx, credentialsID, "opaque", json.RawMessage(private), op.id, op.value); err != nil {
+		if err := source.app.Host.Snapshot.(*store.Service).Namespace(credentialsID).Commit(ctx, "opaque", json.RawMessage(private), op.id, op.value); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -272,7 +277,7 @@ func TestOpaqueStorageAcrossInstallations(t *testing.T) {
 		var size int
 		for _, id := range []string{credentialsID, connectionsID} {
 			e := entry{id, version.Host, storageTable, []row{}}
-			if err := e.captureRows(ctx, tx, source.Storage, &size); err != nil {
+			if err := e.captureRows(ctx, tx, source.app.Host.Snapshot, &size); err != nil {
 				t.Fatal(err)
 			}
 			a.Packages = append(a.Packages, backupPackage{PluginID: id, PluginVersion: version.Host})
@@ -294,20 +299,20 @@ func TestOpaqueStorageAcrossInstallations(t *testing.T) {
 	if bytes.Contains([]byte(file.Payload), []byte(material)) {
 		t.Fatal("unencrypted export")
 	}
-	imported, err := decodeArchive(file, "fixture")
+	imported, err := target.decodeArchive(file, "fixture")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(target.Storage.KeyPath); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(target.app.Host.Snapshot.(*store.Service).KeyPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("preview created an installation key: %v", err)
 	}
 	// Sealing fails after replacement has begun. Earlier writes must roll back.
-	keyPath := target.Storage.KeyPath
-	target.Storage.KeyPath = t.TempDir()
+	keyPath := target.app.Host.Snapshot.(*store.Service).KeyPath
+	target.app.Host.Snapshot.(*store.Service).KeyPath = t.TempDir()
 	if err := target.commitArchive(ctx, imported); err == nil {
 		t.Fatal("restored without a usable target key")
 	}
-	target.Storage.KeyPath = keyPath
+	target.app.Host.Snapshot.(*store.Service).KeyPath = keyPath
 	if !slices.Equal(storageRows(t, target, credentialsID), []row{{ID: "remove-me", Value: "true"}}) {
 		t.Fatal("failed sealing changed target data")
 	}
@@ -320,23 +325,23 @@ func TestOpaqueStorageAcrossInstallations(t *testing.T) {
 			t.Fatalf("changed storage rows for %s", id)
 		}
 	}
-	got, err := target.Storage.Secret(ctx, credentialsID, "opaque")
+	got, err := target.app.Host.Snapshot.(*store.Service).Namespace(credentialsID).Secret(ctx, "opaque")
 	if err != nil || got == nil || *got != material {
 		t.Fatal("restored secret was unusable")
 	}
-	saved, err := target.Storage.Get(ctx, credentialsID, "opaque")
+	saved, err := target.app.Host.Snapshot.(*store.Service).Namespace(credentialsID).Get(ctx, "opaque")
 	if err != nil || string(saved) != private {
 		t.Fatal("restored JSON changed")
 	}
-	sourceKey, err := os.ReadFile(source.Storage.KeyPath)
+	sourceKey, err := os.ReadFile(source.app.Host.Snapshot.(*store.Service).KeyPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	targetKey, err := os.ReadFile(target.Storage.KeyPath)
+	targetKey, err := os.ReadFile(target.app.Host.Snapshot.(*store.Service).KeyPath)
 	if err != nil || bytes.Equal(sourceKey, targetKey) {
 		t.Fatal("installation keys not independent")
 	}
-	wrong := storage.Service{DB: target.DB, KeyPath: source.Storage.KeyPath}
+	wrong := store.Service{KeyPath: source.app.Host.Snapshot.(*store.Service).KeyPath}
 	inTransaction(t, target, func(tx *sql.Tx) {
 		if err := wrong.WalkStorage(ctx, tx, credentialsID, func(row) error { return nil }); err == nil {
 			t.Fatal("source key accepted on the target")
@@ -350,7 +355,7 @@ func TestStorageBudgets(t *testing.T) {
 	inTransaction(t, s, func(tx *sql.Tx) {
 		e := entry{PluginID: filesID}
 		total := captureLimit
-		if err := e.captureRows(t.Context(), tx, s.Storage, &total); err != errTooLarge || len(e.Rows) != 0 {
+		if err := e.captureRows(t.Context(), tx, s.app.Host.Snapshot, &total); err != errTooLarge || len(e.Rows) != 0 {
 			t.Fatal("oversized snapshot buffered")
 		}
 	})
@@ -359,7 +364,7 @@ func TestStorageBudgets(t *testing.T) {
 	for i := range 16385 {
 		e.Rows = append(e.Rows, row{ID: fmt.Sprintf("rdp.%064x", i), Value: `"` + strings.Repeat("AB:", 31) + `AB"`})
 	}
-	if err := validateStorage(e.Rows); err != nil {
+	if err := validateStorage(s.app.Host.Snapshot, e.Rows); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -368,8 +373,8 @@ func TestRestoreEmptyConnections(t *testing.T) {
 	s, _ := host(t, func(string, string, any) {})
 	ctx := t.Context()
 	inTransaction(t, s, func(tx *sql.Tx) {
-		setReference(t, tx, connectionsID, credentialsID, "{}")
-		setReference(t, tx, "@test/consumer", "@test/provider", "{}")
+		setReference(t, s, tx, connectionsID, credentialsID, "{}")
+		setReference(t, s, tx, "@test/consumer", "@test/provider", "{}")
 	})
 	setRows(t, s, credentialsID, []row{{ID: "record", Value: "true"}, {ID: "record", Secret: true, Value: "\"fixture\""}})
 	a, err := s.capture(ctx)
@@ -380,7 +385,7 @@ func TestRestoreEmptyConnections(t *testing.T) {
 		a.Packages = append(a.Packages, backupPackage{PluginID: id, PluginVersion: version.Host})
 		a.Entries = append(a.Entries, entry{id, version.Host, storageTable, []row{}})
 	}
-	if err := a.validate(); err != nil {
+	if err := s.validate(a); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.commitArchive(ctx, a); err != nil {
@@ -401,8 +406,8 @@ func TestOpaqueReferenceSnapshot(t *testing.T) {
 	// and expand the angle brackets past the 1 MiB reference limit.
 	original := `{ "future": [ "` + strings.Repeat("<", 180000) + `" ] }`
 	inTransaction(t, s, func(tx *sql.Tx) {
-		setReference(t, tx, connectionsID, credentialsID, original)
-		setReference(t, tx, "@other/consumer", "@other/provider", "{}")
+		setReference(t, s, tx, connectionsID, credentialsID, original)
+		setReference(t, s, tx, "@other/consumer", "@other/provider", "{}")
 	})
 	a, err := s.capture(ctx)
 	if err != nil {
@@ -413,13 +418,13 @@ func TestOpaqueReferenceSnapshot(t *testing.T) {
 		a.Entries = append(a.Entries, entry{id, version.Host, storageTable, []row{}})
 	}
 	a.Packages[0].DependsOn = map[string]string{credentialsID: version.Host}
-	tx, err := s.DB.BeginTx(ctx, nil)
+	tx, err := s.app.Host.DB.SQL().BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
 	var size int
-	if err := a.captureReferences(ctx, tx, &size); err != nil {
+	if err := a.captureReferences(ctx, tx, s.app.Host.Snapshot, &size); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -432,12 +437,12 @@ func TestOpaqueReferenceSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err = decodeArchive(file, "fixture")
+	a, err = s.decodeArchive(file, "fixture")
 	if err != nil {
 		t.Fatal(err)
 	}
 	inTransaction(t, s, func(tx *sql.Tx) {
-		if err := runtime.ClearReferences(ctx, tx, connectionsID); err != nil {
+		if err := s.app.Host.Snapshot.ClearReferences(ctx, tx, connectionsID); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -448,26 +453,111 @@ func TestOpaqueReferenceSnapshot(t *testing.T) {
 		t.Fatal("opaque reference changed during transfer")
 	}
 	a.References = append(a.References, a.References[0])
-	if a.validate() != errRelationship {
+	if s.validate(a) != errRelationship {
 		t.Fatal("duplicate pair accepted")
 	}
 	a.References = a.References[:1]
 	a.References[0].Provider = filesID
-	if a.validate() != errRelationship {
+	if s.validate(a) != errRelationship {
 		t.Fatal("out of scope provider accepted")
 	}
 	a.References[0].Provider = credentialsID
 	a.Packages[0].DependsOn = nil
-	if a.validate() != errRelationship {
+	if s.validate(a) != errRelationship {
 		t.Fatal("undeclared reference accepted")
 	}
 }
 
 func TestInventoryChangedProblem(t *testing.T) {
 	w := httptest.NewRecorder()
-	archiveFailure(w, marketplace.ErrInventoryChanged, "BACKUP_RESTORE_FAILED")
+	httpserver.Handle(func(c httpapi.Request) { archiveFailure(c, registryapi.ErrInventoryChanged, "BACKUP_RESTORE_FAILED") })(w, httptest.NewRequest("POST", "/", nil))
 	var problem struct{ Code string }
 	if w.Code != 409 || json.Unmarshal(w.Body.Bytes(), &problem) != nil || problem.Code != "BACKUP_RESTORE_PLAN_CHANGED" {
 		t.Fatalf("unexpected problem: %d %s", w.Code, w.Body)
+	}
+}
+
+type rejectingStorage struct {
+	storeapi.Snapshot
+	failure error
+}
+
+func (s rejectingStorage) CheckRestore(context.Context, *sql.Tx) error { return s.failure }
+
+func TestRestoreUsesRegisteredStorageChecks(t *testing.T) {
+	s, _ := host(t, func(string, string, any) {})
+	ctx := t.Context()
+	a, err := s.capture(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failure := errors.New("storage unavailable")
+	s.app.Host.Snapshot = rejectingStorage{Snapshot: s.app.Host.Snapshot, failure: failure}
+	if err := s.commitArchive(ctx, a); !errors.Is(err, failure) {
+		t.Fatalf("missing registered restore check: %v", err)
+	}
+}
+
+func TestRestoreMatchesPortableDocumentsByIdentity(t *testing.T) {
+	s, mux := host(t, func(string, string, any) {})
+	ctx := t.Context()
+	a, err := s.capture(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Entries[0].PluginVersion != "" || a.Entries[0].Table.Version != s.sources[0].DocumentVersion() {
+		t.Fatal("document version follows release")
+	}
+	// A second target document shares the same schema, but has a different
+	// owner. It must never receive the first owner's rows.
+	extra := s.sources[0]
+	extra.Owner = "additional"
+	s.sources = append([]storeapi.Source{extra}, s.sources...)
+	if err := s.validate(a); err != nil || len(a.documents) != 1 || a.documents[0].source.Owner == extra.Owner {
+		t.Fatal("target-only source matched", err)
+	}
+	other := a.Entries[0]
+	other.PluginID = extra.Owner
+	a.Entries = append(a.Entries, other)
+	if err := s.validate(a); err != nil || len(a.documents) != 2 || a.documents[0].source.Owner != extra.Owner {
+		t.Fatal("archive order controlled locks", err)
+	}
+	a.Entries[1] = a.Entries[0]
+	if err := s.validate(a); err != errMismatch {
+		t.Fatal("duplicate document accepted", err)
+	}
+	a.Entries = []entry{}
+	if err := s.validate(a); err != nil {
+		t.Fatal(err)
+	}
+	var before, after snapshot
+	call(t, mux, "PATCH", settingsPath, map[string]any{"theme": "dark"}, 200, &before)
+	if err := s.commitArchive(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	call(t, mux, "GET", settingsPath, nil, 200, &after)
+	if before.Revision != after.Revision || !maps.Equal(before.Preferences, after.Preferences) {
+		t.Fatal("target-only settings changed")
+	}
+}
+
+func TestLinkedStorageIsNotAnInstallablePackage(t *testing.T) {
+	s, _ := host(t, func(string, string, any) {})
+	a, err := s.capture(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := s.sources[0].Owner
+	a.Packages = []backupPackage{{PluginID: id, PluginVersion: registryapi.LinkedStorageVersion}}
+	a.Entries = append(a.Entries, entry{id, registryapi.LinkedStorageVersion, storageTable, []row{}})
+	if err := s.validate(a); err != nil {
+		t.Fatal(err)
+	}
+	if req, err := a.checkTarget(registryapi.Inventory{}); err != errMismatch || len(req) != 0 {
+		t.Fatal("offered installation of a linked owner", req, err)
+	}
+	owner := registryapi.DataOwner{Version: registryapi.LinkedStorageVersion, HasStorage: true}
+	if _, err := a.checkTarget(registryapi.Inventory{Owners: map[string]registryapi.DataOwner{id: owner}}); err != nil {
+		t.Fatal(err)
 	}
 }

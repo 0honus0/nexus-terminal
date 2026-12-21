@@ -147,9 +147,9 @@ func TestInterruptedUpgrade(t *testing.T) {
 		if item.PluginID != pluginID || item.Version != v || !item.Enabled || item.Issue != nil {
 			t.Fatalf("unexpected installation: %+v", item)
 		}
-		ws := client.subscribe(t, ctx, marketID, "marketplace.frontends")
+		ws := client.subscribe(t, ctx, "", "plugin.frontends")
 		defer ws.CloseNow()
-		frontends := snapshot[[]struct{ Version, EntryURL string }](t, ctx, ws, "marketplace.frontends")
+		frontends := snapshot[[]struct{ Version, EntryURL string }](t, ctx, ws, "plugin.frontends")
 		if len(frontends) != 1 || frontends[0].Version != v || frontends[0].EntryURL == "" {
 			t.Fatalf("wrong frontend: %+v", frontends)
 		}

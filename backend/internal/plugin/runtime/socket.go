@@ -10,7 +10,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/0honus0/nexus-terminal/backend/internal/platform/web"
+	"github.com/0honus0/nexus-terminal/backend/internal/infra/httpserver"
+	"github.com/0honus0/nexus-terminal/backend/internal/infra/ws"
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
 )
@@ -73,36 +74,31 @@ type pluginSocket struct {
 
 func (s *Service) serveSocket(w http.ResponseWriter, r *http.Request) {
 	origin, session := s.metadata(r)
-	origins := r.Header.Values("Origin")
-	if r.Header.Get("Sec-Fetch-Site") == "cross-site" || len(origins) > 1 || len(origins) == 1 && !strings.EqualFold(origins[0], origin) {
-		web.Fail(w, 403, "HTTP_ORIGIN_DENIED")
-		return
-	}
 	path := "/" + r.PathValue("path")
 	query, err := parseQuery(r.URL.RawQuery)
 	if err != nil || !utf8.ValidString(path) || strings.ContainsRune(path, 0) {
-		web.Fail(w, 400, "HTTP_INVALID_REQUEST")
+		httpserver.Fail(w, 400, "HTTP_INVALID_REQUEST")
 		return
 	}
 	inst := s.instance(r.PathValue("pluginID"))
 	if inst == nil || !inst.methods["ws.handle"] {
-		web.Fail(w, 404, "HTTP_NOT_FOUND")
+		httpserver.Fail(w, 404, "HTTP_NOT_FOUND")
 		return
 	}
 	var done <-chan struct{}
-	if s.SessionDone != nil {
-		done = s.SessionDone(r)
+	if s.Auth != nil {
+		done = s.Auth.SessionDone(r)
 	}
 	if done == nil {
-		web.Fail(w, 401, "AUTH_REQUIRED")
+		httpserver.Fail(w, 401, "AUTH_REQUIRED")
 		return
 	}
 	select {
 	case <-done:
-		web.Fail(w, 401, "AUTH_REQUIRED")
+		httpserver.Fail(w, 401, "AUTH_REQUIRED")
 		return
 	case <-inst.done:
-		web.Fail(w, 404, "HTTP_NOT_FOUND")
+		httpserver.Fail(w, 404, "HTTP_NOT_FOUND")
 		return
 	default:
 	}
@@ -111,7 +107,7 @@ func (s *Service) serveSocket(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	if s.active[inst.id] != inst || inst.paused {
 		s.mu.Unlock()
-		web.Fail(w, 404, "HTTP_NOT_FOUND")
+		httpserver.Fail(w, 404, "HTTP_NOT_FOUND")
 		return
 	}
 	paused := inst.pauseSignal
@@ -124,11 +120,10 @@ func (s *Service) serveSocket(w http.ResponseWriter, r *http.Request) {
 	if first, _, _ := strings.Cut(r.Header.Get("Sec-WebSocket-Protocol"), ","); first != "" {
 		opts.Subprotocols = []string{strings.TrimSpace(first)}
 	}
-	conn, err := websocket.Accept(w, r, &opts)
+	conn, err := ws.Accept(w, r, socketReadLimit, &opts)
 	if err != nil {
 		return
 	}
-	conn.SetReadLimit(socketReadLimit)
 	socket := pluginSocket{
 		inst: inst, conn: conn, sessionDone: done, paused: paused,
 		meta: socketRequest{ID: uuid.NewString(), Path: path, Session: session, Origin: origin, Query: query},
@@ -182,10 +177,7 @@ func (p *pluginSocket) run() {
 		code = stopped
 	}
 	cancel(nil)
-	if code != websocket.StatusAbnormalClosure {
-		p.conn.Close(code, "")
-	}
-	p.conn.CloseNow()
+	ws.Close(p.conn, code, "")
 	workers.Wait()
 
 	// A detached client can no longer deliver frames but the plugin still
@@ -221,7 +213,7 @@ func (p *pluginSocket) read(ctx context.Context) error {
 }
 
 func (p *pluginSocket) heartbeat(ctx context.Context) error {
-	tick := time.NewTicker(15 * time.Second)
+	tick := time.NewTicker(ws.PingInterval)
 	defer tick.Stop()
 	for {
 		select {
@@ -233,10 +225,7 @@ func (p *pluginSocket) heartbeat(ctx context.Context) error {
 			}
 			// As with application writes, lifetime cancellation must not
 			// close the socket in the middle of writing a ping.
-			deadline, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			err := p.conn.Ping(deadline)
-			cancel()
-			if err != nil {
+			if err := ws.Ping(context.Background(), p.conn); err != nil {
 				return err
 			}
 		}
@@ -323,7 +312,7 @@ func (p *pluginSocket) send(ctx context.Context, frames []socketFrame) error {
 	// expires before Write returns, even if the peer already saw the frame.
 	// Let an admitted write finish under its own deadline so revocation can
 	// still deliver a close frame. Do not admit another frame after cancel.
-	deadline, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	deadline, cancel := context.WithTimeout(context.Background(), ws.WriteTimeout)
 	defer cancel()
 	for _, f := range frames {
 		if p.stopped() != 0 || ctx.Err() != nil {

@@ -1,16 +1,16 @@
 import type { PluginInstallation } from '../../../frontend/plugin/runtime/plugin-status-api.js';
-import { PluginStatus } from '../../../frontend/plugin/runtime/plugin-state-types.js';
+import { PluginStatus } from '../../../frontend/plugin/services/plugin-state-types.js';
 import { WindowLauncher } from '../../../frontend/desktop/window/window-launcher-api.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { effectScope, nextTick, ref, shallowRef, watch } from 'vue';
 import { z } from 'zod';
-import { AppLifecycle, type PluginLifecycleApi } from '../../../frontend/platform/lifecycle/page-lifecycle-api.js';
-import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
+import { AppLifecycle, type PluginLifecycleApi } from '../../../frontend/infra/lifecycle/page-lifecycle-api.js';
+import { PluginScope } from '../../../frontend/plugin/services/plugin-api.js';
 import { PluginDependencies } from '../../../frontend/plugin/runtime/plugin-dependencies.js';
-import type { StateClient } from '../../../frontend/platform/state/state-api.js';
-import { PluginStateClient } from '../../../frontend/plugin/runtime/plugin-state-client-api.js';
-import type { LogInput } from '../../../frontend/platform/log/log-api.js';
+import type { StateClient } from '../../../frontend/system/state/state-api.js';
+import { PluginStateClient } from '../../../frontend/plugin/services/plugin-state-client-api.js';
+import type { LogInput } from '../../../frontend/system/log/log-api.js';
 import {
 	PluginRuntime,
 	PluginViewScope,
@@ -1438,4 +1438,36 @@ test('安装清单、后端快照和浏览器实例交错到达时，宿主和�
 	assert.equal(current().version, next.version);
 	await runtime.close();
 	assert.equal(runtime.statuses.size, 0);
+});
+
+test('内置应用直接取得已就绪的服务，提供方撤销时收回绑定', { timeout: 5000 }, async (t) => {
+	const { runtime } = setup();
+	t.after(() => runtime.close());
+	const linked = runtime.link({ id: '@test/linked', version: '1.0.0' });
+	const ready = gate<AbortSignal>();
+	linked.use({ service: ['@test/provider', 'service'] }, ({ plugin, signal }) => {
+		assert.equal(plugin.service.read(), 'ready');
+		ready.resolve(signal);
+	});
+	runtime.activateLinked(linked.self.id);
+	await runtime.sync([
+		fixture('@test/linked', {
+			activate() {
+				assert.fail('linked identity was replaced');
+			},
+		}),
+		fixture('@test/provider', {
+			activate(ctx) {
+				ctx.provide('service', { read: () => 'ready' });
+				ctx.self.readiness.set({ state: 'ready' });
+			},
+		}),
+	]);
+	const signal = await ready.promise;
+	assert.equal(signal.aborted, false);
+	await runtime.sync([]);
+	assert.equal(signal.aborted, true);
+	assert.equal(linked.signal.aborted, false);
+	await runtime.close();
+	assert.equal(linked.signal.aborted, true);
 });
