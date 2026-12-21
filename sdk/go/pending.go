@@ -3,6 +3,7 @@ package nexus
 import (
 	"crypto/rand"
 	"encoding/json"
+	"reflect"
 )
 
 // PendingRequest lets an HTTP or RPC handler yield its native call slot until
@@ -19,9 +20,14 @@ type pendingCall struct {
 	method string
 }
 
+func (resp Response) hasResult() bool {
+	return resp.Status != 0 || resp.Body != nil || resp.Stream != nil || resp.Forward != nil ||
+		resp.Headers != nil || resp.Authenticated || resp.ChallengeID != ""
+}
+
 func (b *backend) reply(method string, resp Response) []byte {
 	if resp.Pending != nil {
-		if method != "http.handle" && method != "rpc.handle" || resp.Status != 0 || resp.Body != nil || resp.Stream != nil || resp.Forward != nil || resp.Headers != nil || resp.Authenticated || resp.ChallengeID != "" {
+		if method != "http.handle" && method != "rpc.handle" || resp.hasResult() {
 			resp.Pending.Close()
 			resp.closeSources()
 			return nil
@@ -62,16 +68,20 @@ func (b *backend) resume(host Storage, id string, cancel bool) []byte {
 		return nil
 	}
 	resp, ready := call.work.Poll(host)
-	if !ready {
+	if !ready && resp.Pending == nil && !resp.hasResult() {
 		return waitReply(id)
 	}
 	delete(b.pending, id)
 	defer call.work.Close()
-	if resp.Pending != nil {
-		// The host only accepts the original ticket. A second yield must
-		// return false from Poll instead of returning a new pending request.
-		resp.closeSources()
-		return nil
+	if ready && resp.Pending == nil {
+		return b.reply(call.method, resp)
 	}
-	return b.reply(call.method, resp)
+	// An unfinished poll must be empty. Neither outcome may transfer a
+	// second ticket. Release discarded resources without closing the
+	// original worker twice when the caller returns it again.
+	if next := resp.Pending; next != nil && (!reflect.ValueOf(next).Comparable() || next != call.work) {
+		next.Close()
+	}
+	resp.closeSources()
+	return nil
 }

@@ -105,7 +105,7 @@ Go 可通过 `StreamOptions{Block: data}` 发送有界块。直接转发时，�
 
 Linux 原生插件在调用期间可以移交未消费的输入。Rust SDK 启用可选 `tokio` 特性，在 Tokio 运行时中调用 `http::AsyncInput::open(host, "")?` 接收 RPC 输入，直接接收 HTTP 时传 `&req.upload`。循环调用 `input.next(&mut buffer).await?`，只在正常结束时返回 false。Go 使用 `nexus.TakeInput(store, nil)` 接收 RPC 或传 `&req` 接收 HTTP，消费完毕关闭返回的 io.ReadCloser。
 
-Go 的 HTTP 和 RPC 处理函数可返回 `nexus.Response{Pending: job}`。任务实现 `nexus.PendingRequest`。SDK 维护请求编号并在每次恢复时传入新的 Storage。任务的 `Poll(store)` 不能阻塞，等待期间返回 `nexus.Response{}, false`，完成后返回正常响应和 true。SDK 在完成、取消和插件停用时调用一次 `Close()`，任务负责中止未完成的工作、关闭输入并等待协程退出。不要把首次调用的 Storage、普通请求读取器或任何宿主回调保存到任务中。
+Go 的 HTTP 和 RPC 处理函数可返回 `nexus.Response{Pending: job}`。任务实现 `nexus.PendingRequest`。SDK 维护请求编号并在每次恢复时传入新的 Storage。任务的 `Poll(store)` 不能阻塞，等待期间返回 `nexus.Response{}, false`，完成后返回正常响应和 true。等待期间返回非空响应或再次返回 `Pending` 时，SDK 拒绝该响应并释放相关任务和响应流。SDK 在完成、取消和插件停用时调用一次 `Close()`，任务负责中止未完成的工作、关闭输入并等待协程退出。不要把首次调用的 Storage、普通请求读取器或任何宿主回调保存到任务中。
 
 工作线程只持有独占的读端，不持有宿主回调。任务等待时用 `request.resume` 交还调用槽位，在原 HTTP 请求中等待结果。工作线程停止并释放资源后才能返回最终结果。取消时中止任务并等待退出。读端遇到截断必须返回错误。
 

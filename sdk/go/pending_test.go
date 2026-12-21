@@ -90,3 +90,54 @@ func TestPendingResponseIsExclusive(t *testing.T) {
 		t.Fatal("pending login accepted")
 	}
 }
+
+type yieldingWork struct {
+	response Response
+	busy     bool
+	closes   int
+}
+
+func (w *yieldingWork) Poll(Storage) (Response, bool) {
+	return w.response, !w.busy
+}
+
+func (w *yieldingWork) Close() { w.closes++ }
+
+func TestRejectSecondPendingReleasesWorkersOnce(t *testing.T) {
+	for _, method := range []string{"http.handle", "rpc.handle"} {
+		for _, self := range []bool{false, true} {
+			work := &yieldingWork{}
+			child := &yieldingWork{}
+			if self {
+				child = work
+			}
+			work.response.Pending = child
+			b := backend{pending: map[string]pendingCall{"original": {work: work, method: method}}}
+			if b.resume(nil, "original", false) != nil || len(b.pending) != 0 {
+				t.Fatalf("%s accepted nested work", method)
+			}
+			b.resume(nil, "original", true)
+			b.dispatch("plugin.stop", nil)
+			if work.closes != 1 || child.closes != 1 {
+				t.Fatalf("%s self=%v: parent closed %d times, child %d", method, self, work.closes, child.closes)
+			}
+		}
+	}
+}
+
+func TestBusyPollRejectsResources(t *testing.T) {
+	for _, method := range []string{"http.handle", "rpc.handle"} {
+		child := &yieldingWork{}
+		source := &bodyFixture{}
+		for _, resp := range []Response{{Pending: child}, {Stream: source}, {Status: 200}} {
+			work := &yieldingWork{busy: true, response: resp}
+			b := backend{pending: map[string]pendingCall{"original": {work: work, method: method}}}
+			if b.resume(nil, "original", false) != nil || len(b.pending) != 0 || work.closes != 1 {
+				t.Fatalf("%s retained an invalid poll response", method)
+			}
+		}
+		if child.closes != 1 || source.closes != 1 {
+			t.Fatalf("%s child closed %d times, stream %d", method, child.closes, source.closes)
+		}
+	}
+}
