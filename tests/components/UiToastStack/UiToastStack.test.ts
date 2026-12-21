@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
 import UiDialog from '../../../frontend/ui/components/UiDialog.vue';
 import UiToastStack from '../../../frontend/ui/components/UiToastStack.vue';
-import type { UiToastItem } from '../../../frontend/ui/ui-component-types.js';
+import type { UiToastItem } from '../../../frontend/ui/components/ui-component-types.js';
 
 const wrappers: VueWrapper[] = [];
 

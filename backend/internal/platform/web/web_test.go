@@ -52,14 +52,14 @@ func TestStreamingGzipLimit(t *testing.T) {
 	}
 }
 
-func TestFrontend(t *testing.T) {
+func TestStaticHandler(t *testing.T) {
 	var js bytes.Buffer
 	gz := gzip.NewWriter(&js)
 	_, _ = io.WriteString(gz, "export default 1")
 	if err := gz.Close(); err != nil {
 		t.Fatal(err)
 	}
-	f := Frontend{Files: fstest.MapFS{"index.html": {Data: []byte("<html>")}, "assets/app-hash.js.gz": {Data: js.Bytes()}}}
+	f := StaticHandler{Files: fstest.MapFS{"index.html": {Data: []byte("<html>")}, "assets/app-hash.js.gz": {Data: js.Bytes()}}}
 	for _, tt := range []struct {
 		path, accept string
 		status       int
@@ -146,8 +146,8 @@ func TestPublicOrigin(t *testing.T) {
 	}
 }
 
-func TestFrontendInvalidGzipHeader(t *testing.T) {
-	f := Frontend{Files: fstest.MapFS{"assets/app.js.gz": {Data: []byte("not a gzip member with a trailer\x02\x00\x00\x00")}}}
+func TestStaticHandlerInvalidGzipHeader(t *testing.T) {
+	f := StaticHandler{Files: fstest.MapFS{"assets/app.js.gz": {Data: []byte("not a gzip member with a trailer\x02\x00\x00\x00")}}}
 	w := httptest.NewRecorder()
 	f.ServeHTTP(w, httptest.NewRequest("GET", "/assets/app.js", nil))
 	if w.Code != http.StatusInternalServerError || w.Header().Get("Cache-Control") != "no-store" {
@@ -155,7 +155,7 @@ func TestFrontendInvalidGzipHeader(t *testing.T) {
 	}
 }
 
-func TestFrontendCompressedRanges(t *testing.T) {
+func TestStaticHandlerCompressedRanges(t *testing.T) {
 	const source = "0123456789abcdef"
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
@@ -163,7 +163,7 @@ func TestFrontendCompressedRanges(t *testing.T) {
 	if err := gz.Close(); err != nil {
 		t.Fatal(err)
 	}
-	f := Frontend{Files: fstest.MapFS{"assets/app.js.gz": {Data: buf.Bytes()}}}
+	f := StaticHandler{Files: fstest.MapFS{"assets/app.js.gz": {Data: buf.Bytes()}}}
 	for _, tc := range []struct {
 		method, interval string
 		status           int

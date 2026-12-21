@@ -2,7 +2,7 @@
 	import { LoaderCircle } from '@lucide/vue';
 	import { computed } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { UiBadge } from '../../ui/ui-components-api.js';
+	import { UiBadge } from '../../ui/components/ui-components-api.js';
 	import { PluginStatus } from '../../plugin/runtime/plugin-state-types.js';
 	import { marketplaceStatusTones } from './marketplace-presentation.js';
 

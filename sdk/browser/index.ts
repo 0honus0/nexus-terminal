@@ -22,7 +22,7 @@ export type {
 
 export type { PluginScopeApi } from '../../frontend/plugin/runtime/plugin-api.js';
 
-export type { PluginLifecycleApi, PluginLifecycleState } from '../../frontend/shell/startup/app-lifecycle-api.js';
+export type { PluginLifecycleApi, PluginLifecycleState } from '../../frontend/platform/lifecycle/page-lifecycle-api.js';
 
 export type { PluginViewApi, PluginViewCloseEvent } from '../../frontend/plugin/runtime/plugin-view-api.js';
 
@@ -36,17 +36,15 @@ export type {
 	PluginModuleApi,
 	PluginSelfApi,
 	PluginServicesApi,
-} from '../../frontend/plugin/runtime/plugin-browser-api.js';
-
-export type {
 	PageBackground,
 	PluginApplicationContribution,
 	PluginApplicationTileContribution,
 	PluginApplicationTileProps,
 	PluginComponentContribution,
 	PluginComponentProps,
+	PluginWindowProps,
 	PluginContributions,
-} from '../../frontend/plugin/runtime/plugin-contribution-api.js';
+} from '../../frontend/plugin/runtime/plugin-context-api.js';
 
 export type {
 	AuthLoginActionApi,
@@ -75,14 +73,13 @@ export {
 export type {
 	PluginWindowApi,
 	PluginWindowLauncherApi,
-	PluginWindowProps,
 	PluginWindowState,
 	WindowAction,
 	WindowActionsOptions,
 	WindowTab,
 	WindowTabStatus,
 	WindowTabsOptions,
-} from '../../frontend/shell/window/window-plugin-api.js';
+} from '../../frontend/plugin/runtime/plugin-window-api.js';
 
 export { PluginHttpError } from '../../frontend/platform/http/plugin-http-api.js';
 

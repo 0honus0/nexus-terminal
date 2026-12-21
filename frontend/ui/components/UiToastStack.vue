@@ -12,10 +12,10 @@
 		VisuallyHidden,
 	} from 'reka-ui';
 	import UiButton from './UiButton.vue';
-	import type { UiToastStackProps } from '../ui-component-types.js';
-	import { useUiMotion } from '../ui-motion-api.js';
-	import { useToastClearance } from '../ui-toast-boundary.js';
-	import { useOverlayTarget } from '../ui-overlay.js';
+	import type { UiToastStackProps } from './ui-component-types.js';
+	import { useUiMotion } from '../motion/ui-motion-api.js';
+	import { useToastClearance } from '../interaction/ui-toast-boundary-api.js';
+	import { useOverlayTarget } from '../interaction/ui-overlay-api.js';
 	import { compactViewportQuery, useVisibleViewport } from '../../platform/viewport/viewport-api.js';
 
 	defineOptions({ inheritAttrs: false });

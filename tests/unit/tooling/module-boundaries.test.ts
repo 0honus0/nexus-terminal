@@ -14,7 +14,7 @@ const entries = (await readdir(frontend, { recursive: true, withFileTypes: true 
 		path: relative(frontend, join(entry.parentPath, entry.name)).split(sep).join('/'),
 		directory: entry.isDirectory(),
 	}))
-	.filter(({ path }) => !path.startsWith('shell/startup/dist/'));
+	.filter(({ path }) => !path.startsWith('bootstrap/dist/'));
 
 const browserSdk = '../sdk/browser';
 const sdkEntries = [browserSdk + '/index.ts', browserSdk + '/ui-api.ts'];
@@ -23,13 +23,13 @@ for (const entry of await readdir(join(frontend, browserSdk), { recursive: true,
 	if (entry.isFile()) files.add(relative(frontend, join(entry.parentPath, entry.name)).split(sep).join('/'));
 }
 
-/** 业务、插件框架、桌面和基础服务按职责划分。UI 组件属于同一个公共模块。 */
-const groups = new Set(['app', 'platform', 'plugin', 'shell', 'ui']);
+/** 启动层是唯一装配入口。其余模块按职责分组。 */
+const groups = new Set(['bootstrap', 'app', 'platform', 'plugin', 'desktop', 'ui']);
 
 function moduleName(path: string): string {
 	if (path.startsWith(browserSdk + '/')) return browserSdk;
 	const [group, child] = path.split('/');
-	return group === 'ui' ? group : group + '/' + child;
+	return group === 'bootstrap' ? group : group + '/' + child;
 }
 
 test('前端根目录按模块分组，禁止恢复 browser 和 node 分层', async () => {
@@ -45,7 +45,7 @@ test('前端根目录按模块分组，禁止恢复 browser 和 node 分层', as
 		assert.doesNotMatch(path, /(?:^|\/)(?:browser|node)(?:\/|$)|\.(?:browser|node)\.[^/]+$/u);
 	}
 	for (const entry of [
-		'shell/startup/main.ts',
+		'bootstrap/main.ts',
 		...sdkEntries,
 		'plugin/runtime/plugin-browser-api.ts',
 		'app/marketplace/marketplace-frontend-api.ts',
@@ -53,7 +53,7 @@ test('前端根目录按模块分组，禁止恢复 browser 和 node 分层', as
 		assert.ok(files.has(entry), entry);
 });
 
-/** 纯类型依赖接受边界检查，运行时依赖图只保留执行时存在的边。 */
+/** 模块和文件都检查类型依赖。启动加载只跟踪静态运行时导入。 */
 function runtimeImport(node: ts.Statement): string | undefined {
 	if (!ts.isImportDeclaration(node) && !ts.isExportDeclaration(node)) return;
 	if (!node.moduleSpecifier || !ts.isStringLiteral(node.moduleSpecifier)) return;
@@ -116,7 +116,7 @@ test('前端只依赖公开契约，禁止循环、倒引 SDK、加载插件实�
 			}
 			const base = posix.relative('frontend', posix.join('frontend', posix.dirname(from), id));
 			// 桌面仅读取宿主版本。其他相对依赖必须由前端源码提供，不能来自测试或插件仓库。
-			if (from === 'shell/startup/AppDesktop.vue' && base === '../package.json') continue;
+			if (from === 'bootstrap/AppDesktop.vue' && base === '../package.json') continue;
 			const to = [base, base.replace(/\.js$/u, '.ts'), base + '.ts', posix.join(base, 'index.ts')].find((path) =>
 				files.has(path),
 			);
@@ -124,29 +124,25 @@ test('前端只依赖公开契约，禁止循环、倒引 SDK、加载插件实�
 				violations.push(`${from} → ${base}`);
 				continue;
 			}
-			if (runtime.has(id)) graph.setEdge(from, to);
+			graph.setEdge(from, to);
 			if (direct.has(id)) initial.setEdge(from, to);
 			const owner = moduleName(to);
 			const source = moduleName(from);
 			if (source === owner) continue;
-			// 平台只接收通用生命周期和调用参数，类型依赖也不能带回插件作用域或窗口。
+			modules.setEdge(source, owner);
+			const foundation = source.startsWith('platform/') || source.startsWith('ui/');
 			if (
-				/^platform\/(errors|http|log|state|task|ws)$/u.test(source) &&
-				(owner.startsWith('plugin/') || owner.startsWith('shell/'))
+				owner === 'bootstrap' ||
+				(source.startsWith('platform/') && owner.startsWith('ui/')) ||
+				(owner.startsWith('app/') && source !== 'bootstrap') ||
+				(owner.startsWith('desktop/') && (foundation || source.startsWith('plugin/'))) ||
+				(owner.startsWith('plugin/') && foundation)
 			)
 				violations.push(from + ' → ' + to);
-			if ((source === 'ui' || source === 'platform/viewport') && owner.startsWith('shell/'))
-				violations.push(from + ' → ' + to);
-
-			if (runtime.has(id)) {
-				modules.setEdge(source, owner);
-				// Only the startup module assembles applications. Shared infrastructure
-				// and the plugin runtime must not load a built-in application's implementation.
-				if (owner.startsWith('app/') && source !== 'shell/startup') violations.push(from + ' → ' + to);
-			}
+			if (owner === 'ui/styles' && source.startsWith('ui/') && to.endsWith('.css')) continue;
 			// 仅 import map 装配点可引用 SDK 对外发布的两个入口。
 			if (owner === browserSdk) {
-				if (from === 'shell/startup/plugin-imports.ts' && sdkEntries.includes(to)) continue;
+				if (from === 'bootstrap/plugin-imports.ts' && sdkEntries.includes(to)) continue;
 			} else if (posix.dirname(to) === owner && /-(?:api|types)\.ts$/u.test(to)) continue;
 			violations.push(`${from} → ${to}`);
 		}
@@ -155,7 +151,7 @@ test('前端只依赖公开契约，禁止循环、倒引 SDK、加载插件实�
 	assert.deepEqual(alg.findCycles(graph), []);
 	assert.deepEqual(alg.findCycles(modules), []);
 	// 启动可静态引用业务文案和服务，应用界面等桌面动态加载后才需要。
-	const startup = alg.preorder(initial, ['shell/startup/main.ts']);
+	const startup = alg.preorder(initial, ['bootstrap/main.ts']);
 	assert.deepEqual(
 		startup.filter((path) => path.startsWith('app/') && path.endsWith('.vue')),
 		[],

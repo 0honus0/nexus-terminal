@@ -1,8 +1,8 @@
 <script setup lang="ts">
 	import { ChevronDown } from '@lucide/vue';
 	import { computed, ref } from 'vue';
-	import { useDismissLayer } from '../../ui/ui-dismiss-layer-api.js';
-	import { UiBadge, vSelectableAction } from '../../ui/ui-components-api.js';
+	import { useDismissLayer } from '../../ui/interaction/ui-dismiss-layer-api.js';
+	import { UiBadge, vSelectableAction } from '../../ui/components/ui-components-api.js';
 	import type { LogRecord } from '../../platform/log/log-api.js';
 
 	const { entry } = defineProps<{

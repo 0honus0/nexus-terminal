@@ -1,6 +1,6 @@
 <script setup lang="ts">
 	import { useId } from 'vue';
-	import type { UiFormRowProps } from '../ui-component-types.js';
+	import type { UiFormRowProps } from './ui-component-types.js';
 	const props = defineProps<UiFormRowProps>();
 	const generatedId = useId();
 </script>

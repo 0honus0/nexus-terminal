@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import type { UiButtonProps } from '../ui-component-types.js';
+	import type { UiButtonProps } from './ui-component-types.js';
 
 	import { useTemplateRef, type VNodeChild } from 'vue';
 

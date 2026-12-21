@@ -1,9 +1,9 @@
 <script setup lang="ts">
 	import { computed, ref } from 'vue';
 	import { unrefElement, useElementSize } from '@vueuse/core';
-	import { useUiMotion } from '../ui-motion-api.js';
-	import { useTransientOverlay } from '../ui-overlay.js';
-	import type { UiSelectProps } from '../ui-component-types.js';
+	import { useUiMotion } from '../motion/ui-motion-api.js';
+	import { useTransientOverlay } from '../interaction/ui-overlay-api.js';
+	import type { UiSelectProps } from './ui-component-types.js';
 	import {
 		SelectContent,
 		SelectIcon,

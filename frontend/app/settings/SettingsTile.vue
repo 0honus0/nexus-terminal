@@ -2,8 +2,8 @@
 	import { computed } from 'vue';
 	import { Monitor, Moon, Settings, Sun } from '@lucide/vue';
 	import { useI18n } from 'vue-i18n';
-	import { useUiThemes } from '../../ui/ui-theme-api.js';
-	import { DesktopTileCover, type DesktopTileProps } from '../../shell/desktop/desktop-api.js';
+	import { useUiThemes } from '../../ui/theme/ui-theme-api.js';
+	import { DesktopTileCover, type DesktopTileProps } from '../../desktop/home/desktop-api.js';
 
 	const { size, theme } = defineProps<DesktopTileProps & { theme: 'system' | 'light' | 'dark' }>();
 	const { t, locale } = useI18n({ useScope: 'global' });

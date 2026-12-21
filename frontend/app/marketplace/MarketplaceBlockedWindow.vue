@@ -2,7 +2,7 @@
 	import { Puzzle } from '@lucide/vue';
 	import { computed } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { UiButton, UiEmptyState } from '../../ui/ui-components-api.js';
+	import { UiButton, UiEmptyState } from '../../ui/components/ui-components-api.js';
 	import type { MarketplaceInventoryApi } from './marketplace-inventory-api.js';
 	import { marketplaceInstalledName } from './marketplace-presentation.js';
 

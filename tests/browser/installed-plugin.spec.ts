@@ -29,11 +29,11 @@ import {
 	settingsBase,
 	SettingsSnapshotSchema,
 	settingsLayoutPath,
-	DesktopLayoutSnapshotSchema,
 } from '../../frontend/app/settings/settings-http-types.js';
+import { DesktopLayoutSnapshotSchema } from '../../frontend/desktop/home/desktop-layout-types.js';
 import { SettingsTopic } from '../../frontend/app/settings/settings-types.js';
 import { StateCommandSchema, StateMessageSchema, stateTopicKey } from '../../frontend/platform/state/state-ws-types.js';
-import type { DesktopProfile } from '../../frontend/shell/desktop/desktop-api.js';
+import type { DesktopProfile } from '../../frontend/desktop/home/desktop-api.js';
 import { backendProxy } from '../../vite.config.js';
 
 const pluginId = '@nexus-terminal/test';

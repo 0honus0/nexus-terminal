@@ -9,10 +9,10 @@ import {
 import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
 import type { PluginContextApi } from '../../../frontend/plugin/runtime/plugin-browser-api.js';
 import { createI18n } from 'vue-i18n';
-import { useDismissLayer } from '../../../frontend/ui/ui-dismiss-layer-api.js';
-import { appMessages } from '../../../frontend/shell/startup/app-messages.js';
-import { WindowApi, WindowLayer, type WindowApplication } from '../../../frontend/shell/window/window-api.js';
-import { WindowChrome } from '../../../frontend/shell/window/window-chrome.js';
+import { useDismissLayer } from '../../../frontend/ui/interaction/ui-dismiss-layer-api.js';
+import { appMessages } from '../../../frontend/bootstrap/app-messages.js';
+import { WindowApi, WindowLayer, type WindowApplication } from '../../../frontend/desktop/window/window-api.js';
+import { WindowChrome } from '../../../frontend/desktop/window/window-chrome.js';
 
 const settings: WindowApplication = {
 	key: 'settings',

@@ -66,8 +66,8 @@
 
 ### 模块边界与依赖
 
-- 见 [H09](docs/decisions/09-source-layout.md)。`backend/internal/` 和 `frontend/` 按职责分组。`app/<模块>` 放内置功能，`plugin/<模块>` 放通用插件框架，`platform/<模块>` 放基础能力。浏览器的 `shell/` 负责启动和桌面环境，`ui/` 负责公共控件。外部功能归独立插件仓库。详见[模块职责](docs/plugin-architecture.md)。
-- 后端由 `backend/host.go` 装配，`cmd/nexus` 负责进程入口。框架不反向引入内置应用，扩展实现只能通过公开契约注册。浏览器在 `shell/startup` 装配应用。`backend/architecture_test.go` 和前端边界测试约束依赖方向。
+- 见 [H09](docs/decisions/09-source-layout.md)。`backend/internal/` 和 `frontend/` 按职责分组。`app/<模块>` 放内置功能，`plugin/<模块>` 放通用插件框架，`platform/<模块>` 放基础能力。浏览器的 `bootstrap/` 负责启动装配，`desktop/home` 管理桌面与布局，`desktop/window` 管理窗口，`ui/` 负责通用界面能力。模块依赖保持单向，包括类型导入。外部功能归独立插件仓库。详见[模块职责](docs/plugin-architecture.md)。
+- 后端由 `backend/host.go` 装配，`cmd/nexus` 负责进程入口。框架不反向引入内置应用，扩展实现只能通过公开契约注册。浏览器在 `bootstrap` 装配应用。`backend/architecture_test.go` 和前端边界测试约束依赖方向。
 
 ## 实例与生命周期
 

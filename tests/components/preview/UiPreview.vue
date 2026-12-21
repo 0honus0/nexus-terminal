@@ -24,9 +24,9 @@
 		UiToastStack,
 		UiToolbar,
 		UiTransition,
-	} from '../../../frontend/ui/ui-components-api.js';
-	import { UiTooltipLayer } from '../../../frontend/ui/ui-base-api.js';
-	import type { UiButtonAppearance, UiToastItem } from '../../../frontend/ui/ui-component-types.js';
+	} from '../../../frontend/ui/components/ui-components-api.js';
+	import { UiTooltipLayer } from '../../../frontend/ui/components/ui-base-api.js';
+	import type { UiButtonAppearance, UiToastItem } from '../../../frontend/ui/components/ui-component-types.js';
 
 	const groups = [
 		{

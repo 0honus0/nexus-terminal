@@ -1,6 +1,6 @@
 <script setup lang="ts">
 	import { toRef } from 'vue';
-	import { UiButton } from '../../ui/ui-components-api.js';
+	import { UiButton } from '../../ui/components/ui-components-api.js';
 	import { useMarketplaceLoading } from './use-marketplace-loading.js';
 
 	const props = defineProps<{ pending?: boolean }>();

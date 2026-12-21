@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { markRaw } from 'vue';
 import { createI18n } from 'vue-i18n';
 import { expect, it, vi } from 'vitest';
-import { appMessages } from '../../../frontend/shell/startup/app-messages.js';
+import { appMessages } from '../../../frontend/bootstrap/app-messages.js';
 import { MarketplaceInventoryApi } from '../../../frontend/app/marketplace/marketplace-inventory-api.js';
 import {
 	MarketplaceApp,

@@ -1,8 +1,8 @@
 <script setup lang="ts">
-	import type { UiSwitchProps } from '../ui-component-types.js';
+	import type { UiSwitchProps } from './ui-component-types.js';
 	import { SwitchRoot, SwitchThumb } from 'reka-ui';
 	import { useTemplateRef, watch } from 'vue';
-	import { useUiMotion } from '../ui-motion-api.js';
+	import { useUiMotion } from '../motion/ui-motion-api.js';
 	defineProps<UiSwitchProps>();
 	const model = defineModel<boolean>({ default: false });
 	const thumb = useTemplateRef<InstanceType<typeof SwitchThumb>>('thumb');

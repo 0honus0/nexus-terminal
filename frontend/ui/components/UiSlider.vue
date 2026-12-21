@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import type { UiSliderProps } from '../ui-component-types.js';
+	import type { UiSliderProps } from './ui-component-types.js';
 	import { SliderRoot, SliderTrack, SliderRange, SliderThumb } from 'reka-ui';
 	defineOptions({ inheritAttrs: false });
 	withDefaults(defineProps<UiSliderProps>(), { min: 0, max: 100, step: 1 });

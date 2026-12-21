@@ -3,9 +3,9 @@ import { nextTick, shallowRef } from 'vue';
 import { z } from 'zod';
 import { MarketplaceFrontendSource } from '../../../frontend/app/marketplace/marketplace-frontend-api.js';
 import { MarketplaceFrontendsTopic } from '../../../frontend/app/marketplace/marketplace-types.js';
-import { AppLifecycle } from '../../../frontend/shell/startup/app-lifecycle-api.js';
+import { AppLifecycle } from '../../../frontend/platform/lifecycle/page-lifecycle-api.js';
 import { LogApi } from '../../../frontend/platform/log/log-api.js';
-import { WindowLauncher } from '../../../frontend/shell/window/window-plugin-api.js';
+import { WindowLauncher } from '../../../frontend/desktop/window/window-launcher-api.js';
 import { PluginRuntime, type BrowserPluginTarget } from '../../../frontend/plugin/runtime/plugin-browser-api.js';
 import { PluginRuntimeStateTopic } from '../../../frontend/plugin/runtime/plugin-state-types.js';
 import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
@@ -547,7 +547,7 @@ it('discards an update when the plugin releases the subscription during schema v
 });
 
 it('状态连接要求复核会话时同步撤销旧客户端，成功后才暴露新客户端', async () => {
-	const { App } = await import('../../../frontend/shell/startup/app.js');
+	const { App } = await import('../../../frontend/bootstrap/app.js');
 	const app = new App();
 	const signedIn = { initialized: true, account: { id: 'owner', username: 'fixture' }, methods: [] };
 	vi.stubGlobal(
@@ -573,7 +573,7 @@ it('状态连接要求复核会话时同步撤销旧客户端，成功后才暴�
 });
 
 it('登录回跳清单持续不可用时仍允许本地登录', async () => {
-	const { App } = await import('../../../frontend/shell/startup/app.js');
+	const { App } = await import('../../../frontend/bootstrap/app.js');
 	history.replaceState(history.state, '', '/login/test/callback?code=fixture');
 	const app = new App();
 	const timeout = new AbortController();

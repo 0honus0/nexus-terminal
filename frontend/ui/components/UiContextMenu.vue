@@ -1,12 +1,12 @@
 <script setup lang="ts">
 	import UiScrollArea from './UiScrollArea.vue';
 	import UiTransition from './UiTransition.vue';
-	import type { UiContextMenuProps } from '../ui-component-types.js';
+	import type { UiContextMenuProps } from './ui-component-types.js';
 
 	import { computed, ref, watch, type VNodeChild } from 'vue';
 	import { unrefElement } from '@vueuse/core';
-	import { useTransientOverlay } from '../ui-overlay.js';
-	import '../ui-menu.css';
+	import { useTransientOverlay } from '../interaction/ui-overlay-api.js';
+	import '../styles/ui-menu.css';
 	import {
 		ContextMenuRoot,
 		ContextMenuTrigger,

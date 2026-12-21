@@ -61,7 +61,7 @@ func TestDesktopSession(t *testing.T) {
 	jar, _ := cookiejar.New(nil)
 	client := http.Client{Jar: jar, Timeout: 12 * time.Second}
 	defer client.CloseIdleConnections()
-	host := backend.Host{Directory: filepath.Join(t.TempDir(), "new #1"), Frontend: fstest.MapFS{"index.html": {Data: []byte("desktop")}}}
+	host := backend.Host{Directory: filepath.Join(t.TempDir(), "new #1"), StaticFiles: fstest.MapFS{"index.html": {Data: []byte("desktop")}}}
 	const settings = "/api/plugins/%40nexus-terminal%2Fsettings/preferences"
 	for i := 0; i < 2; i++ {
 		run, stop := context.WithCancel(ctx)
@@ -168,7 +168,7 @@ func TestListenerFailureDrainsHandlers(t *testing.T) {
 			close(f.allow)
 		}
 	}()
-	h := backend.Host{Directory: t.TempDir(), Frontend: f}
+	h := backend.Host{Directory: t.TempDir(), StaticFiles: f}
 	exit := make(chan error, 1)
 	go func() { exit <- h.Serve(t.Context(), l) }()
 	// Shutdown closes idle connections as it waits for active handlers.

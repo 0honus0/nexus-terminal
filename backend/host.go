@@ -31,7 +31,7 @@ import (
 // Use a dedicated empty directory for each new installation.
 type Host struct {
 	Directory    string
-	Frontend     fs.FS
+	StaticFiles  fs.FS
 	PublicOrigin string
 }
 
@@ -136,7 +136,7 @@ func (h Host) Serve(ctx context.Context, listener net.Listener) (err error) {
 		}
 		protected.ServeHTTP(w, r)
 	})
-	public.Handle("/", web.Frontend{Files: h.Frontend})
+	public.Handle("/", web.StaticHandler{Files: h.StaticFiles})
 	requests, stop := context.WithCancel(ctx)
 	defer stop()
 	srv := &http.Server{

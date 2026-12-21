@@ -68,7 +68,7 @@ func run() error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	host := backend.Host{Directory: env("DATA_DIRECTORY", ".data"), PublicOrigin: os.Getenv("PUBLIC_ORIGIN"), Frontend: backend.Frontend()}
+	host := backend.Host{Directory: env("DATA_DIRECTORY", ".data"), PublicOrigin: os.Getenv("PUBLIC_ORIGIN"), StaticFiles: backend.StaticFiles()}
 	var cfg net.ListenConfig
 	listener, err := cfg.Listen(ctx, "tcp", net.JoinHostPort(address, service))
 	if err != nil {

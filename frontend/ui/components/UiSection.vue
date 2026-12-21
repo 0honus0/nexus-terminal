@@ -1,9 +1,9 @@
 <script setup lang="ts">
-	import type { UiSectionProps } from '../ui-component-types.js';
+	import type { UiSectionProps } from './ui-component-types.js';
 	import { useId, useTemplateRef, watch } from 'vue';
 	import { CollapsibleRoot, CollapsibleTrigger, CollapsibleContent } from 'reka-ui';
 	import { ChevronDown } from '@lucide/vue';
-	import { useUiMotion } from '../ui-motion-api.js';
+	import { useUiMotion } from '../motion/ui-motion-api.js';
 	withDefaults(defineProps<UiSectionProps>(), { appearance: 'plain', collapsible: false });
 	const open = defineModel<boolean>('open', { default: true });
 	// 标题先于正文渲染，预先分配 ID，保证首次展开时按钮已关联到正文。

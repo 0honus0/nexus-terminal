@@ -3,8 +3,8 @@ import { mount } from '@vue/test-utils';
 import { computed, h, nextTick, ref } from 'vue';
 import { createI18n } from 'vue-i18n';
 import { authMessages, type AuthApi } from '../../../frontend/platform/auth/auth-api.js';
-import { appMessages } from '../../../frontend/shell/startup/app-messages.js';
-import { UiThemes, provideUiThemes } from '../../../frontend/ui/ui-theme-api.js';
+import { appMessages } from '../../../frontend/bootstrap/app-messages.js';
+import { UiThemes, provideUiThemes } from '../../../frontend/ui/theme/ui-theme-api.js';
 import SettingsApp from '../../../frontend/app/settings/SettingsApp.vue';
 import { SettingsPreferencesApi } from '../../../frontend/app/settings/settings-preferences-api.js';
 

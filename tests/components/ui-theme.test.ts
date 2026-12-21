@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { nextTick, ref } from 'vue';
-import { UiThemes } from '../../frontend/ui/ui-theme-api.js';
+import { UiThemes } from '../../frontend/ui/theme/ui-theme-api.js';
 
 const pluginId = '@test/theme';
 const themeId = JSON.stringify([pluginId, 'night']);

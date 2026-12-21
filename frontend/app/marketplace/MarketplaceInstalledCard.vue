@@ -2,7 +2,7 @@
 	import { AppWindow, Package, Puzzle } from '@lucide/vue';
 	import { computed, useTemplateRef, type Component } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { UiButton } from '../../ui/ui-components-api.js';
+	import { UiButton } from '../../ui/components/ui-components-api.js';
 	import type { MarketplaceDependencyBlock, MarketplacePlugin } from './marketplace-types.js';
 	import MarketplaceStatusBadge from './MarketplaceStatusBadge.vue';
 	import { PluginStatus } from '../../plugin/runtime/plugin-state-types.js';

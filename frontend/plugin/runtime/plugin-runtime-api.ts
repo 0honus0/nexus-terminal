@@ -7,9 +7,9 @@ import type { LogApi } from '../../platform/log/log-api.js';
 import { PluginStateClient, type StateClientSource } from './plugin-state-client-api.js';
 import { Tasks } from '../../platform/task/task-api.js';
 import { CodedError } from '../../platform/errors/error-api.js';
-import type { WindowLauncher } from '../../shell/window/window-plugin-api.js';
+import type { PluginWindowLauncherApi } from './plugin-window-api.js';
 import { PluginWsClient } from './plugin-ws-client-api.js';
-import type { PluginAppApi, PluginBackendState, PluginContextApi, PluginModuleApi } from './plugin-browser-api.js';
+import type { PluginAppApi, PluginBackendState, PluginContextApi, PluginModuleApi } from './plugin-context-api.js';
 import {
 	buildPluginDependencyGraph,
 	checkPluginDependencies,
@@ -51,7 +51,9 @@ interface PluginRuntimeOptions {
 		readonly lifecycle: PluginAppApi['lifecycle'];
 		readonly log: Pick<LogApi, 'report'> & PluginLogSink;
 		readonly state: StateClientSource;
-		readonly windows: Pick<WindowLauncher, 'bind'>;
+		readonly windows: {
+			bind(pluginId: string, signal: AbortSignal): PluginWindowLauncherApi;
+		};
 	};
 }
 
@@ -340,7 +342,7 @@ export class PluginRuntime {
 					});
 				}),
 				ws: new PluginWsClient(id, scope.signal, log),
-				windows: windows.bind(id, scope),
+				windows: windows.bind(id, scope.signal),
 			};
 			scope.signal.throwIfAborted();
 			this.#assertOpen();

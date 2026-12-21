@@ -1,6 +1,6 @@
 <script setup lang="ts">
-	import type { UiTransitionProps } from '../ui-component-types.js';
-	import { useUiMotion } from '../ui-motion-api.js';
+	import type { UiTransitionProps } from './ui-component-types.js';
+	import { useUiMotion } from '../motion/ui-motion-api.js';
 	const props = withDefaults(defineProps<UiTransitionProps>(), { preset: 'panel', appear: true });
 	const { play } = useUiMotion();
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import type { UiResizeHandleProps } from '../ui-component-types.js';
+	import type { UiResizeHandleProps } from './ui-component-types.js';
 	defineOptions({ inheritAttrs: false });
 	const props = defineProps<UiResizeHandleProps>();
 	const emit = defineEmits<{ resize: [widthDelta: number, heightDelta: number] }>();

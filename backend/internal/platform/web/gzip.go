@@ -30,7 +30,7 @@ func ServeGzip(w http.ResponseWriter, r *http.Request, name string, file fs.File
 		}
 		return
 	}
-	// Host.Frontend accepts arbitrary fs.FS implementations. Embedded files
+	// Host.StaticFiles accepts arbitrary fs.FS implementations. Embedded files
 	// and installed packages are seekable, but custom files may only stream.
 	if !seekable {
 		reader, err := gzip.NewReader(file)

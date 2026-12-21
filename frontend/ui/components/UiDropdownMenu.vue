@@ -11,9 +11,9 @@
 		DropdownMenuItem,
 		DropdownMenuSeparator,
 	} from 'reka-ui';
-	import type { UiDropdownMenuProps } from '../ui-component-types.js';
-	import { useTransientOverlay } from '../ui-overlay.js';
-	import '../ui-menu.css';
+	import type { UiDropdownMenuProps } from './ui-component-types.js';
+	import { useTransientOverlay } from '../interaction/ui-overlay-api.js';
+	import '../styles/ui-menu.css';
 	const props = withDefaults(defineProps<UiDropdownMenuProps>(), { align: 'end', transition: 'none' });
 	const emit = defineEmits<{ select: [id: string] }>();
 	defineSlots<{ default: () => VNodeChild }>();

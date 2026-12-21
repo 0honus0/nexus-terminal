@@ -1,6 +1,6 @@
 <script setup lang="ts">
 	import { onMounted, useTemplateRef } from 'vue';
-	import { useUiMotion } from '../../ui/ui-motion-api.js';
+	import { useUiMotion } from '../../ui/motion/ui-motion-api.js';
 
 	const view = useTemplateRef<HTMLElement>('view');
 	const { play } = useUiMotion();

@@ -36,7 +36,7 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
-	host := backend.Host{Directory: ".", Frontend: backend.Frontend()}
+	host := backend.Host{Directory: ".", StaticFiles: backend.StaticFiles()}
 	if err := host.Serve(ctx, listener); err != nil {
 		panic(err)
 	}

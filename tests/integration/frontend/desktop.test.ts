@@ -1,4 +1,4 @@
-import { pruneDesktopPlugins } from '../../../frontend/shell/startup/desktop-plugins.js';
+import { pruneDesktopPlugins } from '../../../frontend/bootstrap/desktop-plugins.js';
 import { PluginStatus } from '../../../frontend/plugin/runtime/plugin-state-types.js';
 import { resolvePluginStatus, type PluginStatusInfo } from '../../../frontend/plugin/runtime/plugin-status-api.js';
 import { flushPromises, mount } from '@vue/test-utils';
@@ -6,7 +6,7 @@ import {
 	provideDismissLayers,
 	useOverlayVisibility,
 	useDismissLayer,
-} from '../../../frontend/ui/ui-dismiss-layer-api.js';
+} from '../../../frontend/ui/interaction/ui-dismiss-layer-api.js';
 import { defineComponent, h, effectScope, nextTick, shallowRef, type EffectScope } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
@@ -14,17 +14,17 @@ import {
 	DesktopApi,
 	type DesktopPreferencesApi,
 	paginateDesktopPages,
-} from '../../../frontend/shell/desktop/desktop-api.js';
-import { useDesktopNavigation } from '../../../frontend/shell/desktop/desktop-navigation.js';
-import { useDesktopPreload } from '../../../frontend/shell/desktop/desktop-preload.js';
+} from '../../../frontend/desktop/home/desktop-api.js';
+import { useDesktopNavigation } from '../../../frontend/desktop/home/desktop-navigation.js';
+import { useDesktopPreload } from '../../../frontend/desktop/home/desktop-preload.js';
 import type { PluginComponentEntry, PluginContextApi } from '../../../frontend/plugin/runtime/plugin-browser-api.js';
 import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
-import type { WindowApplication } from '../../../frontend/shell/window/window-api.js';
+import type { WindowApplication } from '../../../frontend/desktop/window/window-api.js';
 
 import {
 	DesktopLayoutSnapshotSchema,
 	type DesktopLayoutSnapshot,
-} from '../../../frontend/shell/layout/desktop-layout-types.js';
+} from '../../../frontend/desktop/home/desktop-layout-types.js';
 
 const scopes: EffectScope[] = [];
 let saved: DesktopLayoutSnapshot;

@@ -1,9 +1,9 @@
 import { isRef, shallowReadonly, shallowRef, type ShallowRef } from 'vue';
 import { z } from 'zod';
 import type { AuthLoginContribution } from '../../platform/auth/auth-plugin-api.js';
-import type { UiTheme } from '../../ui/ui-theme-types.js';
+import type { UiTheme } from '../../ui/theme/ui-theme-types.js';
 import { CodedError } from '../../platform/errors/error-api.js';
-import type { PluginContextApi } from './plugin-browser-api.js';
+
 import type { PluginScopeApi } from './plugin-api.js';
 import {
 	PageBackgroundSchema,
@@ -11,7 +11,8 @@ import {
 	type PluginApplicationTileContribution,
 	type PluginComponentContribution,
 	type PluginContributions,
-} from './plugin-contribution-api.js';
+	type PluginContextApi,
+} from './plugin-context-api.js';
 
 type ContributionKind = keyof PluginContributions;
 

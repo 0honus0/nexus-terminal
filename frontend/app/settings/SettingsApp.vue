@@ -17,9 +17,16 @@
 	import { useI18n } from 'vue-i18n';
 	import type { AuthApi } from '../../platform/auth/auth-api.js';
 	import type { LogApi } from '../../platform/log/log-api.js';
-	import { UiButton, UiFormRow, UiScrollArea, UiSelect, UiSlider, UiSwitch } from '../../ui/ui-components-api.js';
-	import { finishUiMotion, useUiMotion } from '../../ui/ui-motion-api.js';
-	import { useUiThemes } from '../../ui/ui-theme-api.js';
+	import {
+		UiButton,
+		UiFormRow,
+		UiScrollArea,
+		UiSelect,
+		UiSlider,
+		UiSwitch,
+	} from '../../ui/components/ui-components-api.js';
+	import { finishUiMotion, useUiMotion } from '../../ui/motion/ui-motion-api.js';
+	import { useUiThemes } from '../../ui/theme/ui-theme-api.js';
 	import {
 		AnimationSpeedSchema,
 		DefaultDesktopStyle,

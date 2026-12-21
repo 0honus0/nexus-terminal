@@ -40,7 +40,7 @@ const proxy = {
 };
 
 export default defineConfig({
-	root: fileURLToPath(new URL('./frontend/shell/startup', import.meta.url)),
+	root: fileURLToPath(new URL('./frontend/bootstrap', import.meta.url)),
 	plugins: [
 		vue(),
 		{

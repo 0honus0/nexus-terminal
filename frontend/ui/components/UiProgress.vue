@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import type { UiProgressProps } from '../ui-component-types.js';
+	import type { UiProgressProps } from './ui-component-types.js';
 	defineProps<UiProgressProps>();
 </script>
 

@@ -4,7 +4,7 @@
 	import { useI18n } from 'vue-i18n';
 	import type { AuthApi } from '../../platform/auth/auth-api.js';
 	import type { LogApi } from '../../platform/log/log-api.js';
-	import { UiButton, UiDialog, UiField, UiInput } from '../../ui/ui-components-api.js';
+	import { UiButton, UiDialog, UiField, UiInput } from '../../ui/components/ui-components-api.js';
 
 	const { auth, log, signingOut, minimized } = defineProps<{
 		auth: AuthApi;

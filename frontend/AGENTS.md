@@ -1,17 +1,17 @@
 # 浏览器本体与浏览器 SDK
 
-与[仓库规则](../AGENTS.md)共同使用。[浏览器 SDK](../sdk/browser/) 只显式导出插件可用的契约。实现归前端模块，只有 `shell/startup/plugin-imports.ts` 装配公开入口。目录和测试归属见 [H09](../docs/decisions/09-source-layout.md)。
+与[仓库规则](../AGENTS.md)共同使用。[浏览器 SDK](../sdk/browser/) 只显式导出插件可用的契约。实现归前端模块，只有 `bootstrap/plugin-imports.ts` 装配公开入口。目录和测试归属见 [H09](../docs/decisions/09-source-layout.md)。
 
 本端复审依据见 [H02](../docs/decisions/02-state.md)、[H03](../docs/decisions/03-settings.md)、[H04](../docs/decisions/04-ui.md)、[H05](../docs/decisions/05-logs.md)。按仓库规则同步记录后续决策。 HTTP 正文收发、取消和插件并发边界见 [H08](../docs/decisions/08-http-streams.md)。
 
 ## 模块依赖
 
-- `shell/startup` 装配应用，按接收方的接口只传递所需字段。保留可信来源、稳定身份与取消信号。认证只接受服务端登记的有效实例和唯一方法。插件只读取 SDK 公开的主题模式和样式变量。见 [H07](../docs/decisions/07-extensions.md)。
-- `platform` 不引入 `plugin` 或 `shell`，包括类型依赖。平台按操作接收参数，禁止传入完整的插件上下文、贡献注册表或窗口实例。
+- `bootstrap` 装配应用，按接收方的接口只传递所需字段。保留可信来源、稳定身份与取消信号。认证只接受服务端登记的有效实例和唯一方法。插件只读取 SDK 公开的主题模式和样式变量。见 [H07](../docs/decisions/07-extensions.md)。
+- 依赖从 `bootstrap` 经 `app`、`desktop/home`、`desktop/window`、`plugin/runtime`、`ui` 指向 `platform`。各层可直接访问下层公开契约，禁止反向引用，包括类型依赖。平台服务不引入 UI，登录页与全局通知由启动层组合。平台按操作接收参数，禁止传入完整的插件上下文、贡献注册表或窗口实例。
 - `plugin/runtime` 统一管理激活、就绪、依赖和撤销。由 `PluginRuntime.statuses` 按插件和版本提供综合状态、失败原因和入口，浏览器 SDK 导出同一份 `PluginStatus` 枚举。市场、安装向导和桌面直接使用该结果，禁止各自缓存或重新推断状态。
 - 安装任务进度、启用意图和服务准入各由所属模块维护。无应用入口的扩展也有独立状态，加载中或失败时保留用户布局。
 - `ui` 提供通用主题变量、壁纸、控件和公开部件。插件私有变量及预设映射归插件。共用按钮变体集中在按钮模块，业务页面通过公开属性选用。
-- 模块内部直接引用所属实现，不通过自身 API 入口反向引用。跨模块运行时调用使用公开 API。`tests/unit/tooling/module-boundaries.test.ts` 检查包含 Vue 脚本的静态运行时循环依赖及 App 模块之间的实现绕行，新增入口遵循相同规则。
+- 模块内部直接引用所属实现，不通过自身 API 入口反向引用。跨模块运行时调用使用公开 API。`tests/unit/tooling/module-boundaries.test.ts` 检查文件与模块间的循环依赖，覆盖 Vue 脚本、类型、静态和可解析的动态导入，并约束跨模块入口，新增入口遵循相同规则。
 - 已有 App 或模块 API 封装的能力，业务代码通过对应 API 获取或注入，不绕过封装直接创建第三方实例。运行时依赖按宿主注入或插件交付约定获取，类型导入不代表具备运行能力。
 - 第三方类型允许通过 `import type` 直接从对应库导入。接口签名直接引用上游类型，使用方负责选择兼容版本。SDK 不重复转出第三方类型。Vue、Pinia、Zod 等框架及契约库无需为转出而增加空壳封装。
 

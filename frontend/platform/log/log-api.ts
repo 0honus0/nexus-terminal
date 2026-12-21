@@ -5,8 +5,6 @@ import { reportLog, type LogFields, type LogWriterApi } from './log-record.js';
 
 export { LogWriter } from './log-writer.js';
 
-export { default as LogNotices } from './LogNotices.vue';
-
 export type LogMessages = Readonly<Record<string, Readonly<Record<string, string>>>>;
 
 interface LogRetry {

@@ -3,7 +3,12 @@
 	import { AppWindow, Boxes, ChevronDown, PackageOpen, Puzzle } from '@lucide/vue';
 	import { useI18n } from 'vue-i18n';
 	import { resolvePluginIconAppearance } from '../../plugin/runtime/plugin-browser-api.js';
-	import { UiButton, UiEmptyState, UiLoadingTiles, vSelectableAction } from '../../ui/ui-components-api.js';
+	import {
+		UiButton,
+		UiEmptyState,
+		UiLoadingTiles,
+		vSelectableAction,
+	} from '../../ui/components/ui-components-api.js';
 	import type { MarketplaceCatalogPlugin, MarketplaceRepository } from './marketplace-catalog-types.js';
 	import type { MarketplacePlugin } from './marketplace-types.js';
 	import {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { appMessages } from '../../../frontend/shell/startup/app-messages.js';
+import { appMessages } from '../../../frontend/bootstrap/app-messages.js';
 import { backupMessages } from '../../../frontend/app/backup/backup-messages-api.js';
 import { marketplaceMessages } from '../../../frontend/app/marketplace/marketplace-messages-api.js';
 import { settingsMessages } from '../../../frontend/app/settings/settings-messages-api.js';

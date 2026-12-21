@@ -38,7 +38,7 @@
 		MarketplaceUninstallPlanSchema,
 		MarketplaceRuntimeImpactSchema,
 	} from './marketplace-http-types.js';
-	import type { MarketplaceDesktopApi } from './marketplace-desktop-api.js';
+	import type { MarketplaceDesktopApi } from './marketplace-desktop-service.js';
 	import { CodedError } from '../../platform/errors/error-api.js';
 	import type {
 		MarketplaceDependencyBlock,
@@ -60,8 +60,8 @@
 		UiSection,
 		UiSwitch,
 		UiToolbar,
-	} from '../../ui/ui-components-api.js';
-	import { useUiMotion } from '../../ui/ui-motion-api.js';
+	} from '../../ui/components/ui-components-api.js';
+	import { useUiMotion } from '../../ui/motion/ui-motion-api.js';
 
 	import MarketplaceNotice from './MarketplaceNotice.vue';
 	import MarketplaceActionDialog from './MarketplaceActionDialog.vue';

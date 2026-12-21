@@ -3,9 +3,9 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { h, nextTick } from 'vue';
 import { createI18n } from 'vue-i18n';
 import { LogApi } from '../../../frontend/platform/log/log-api.js';
-import { appMessages } from '../../../frontend/shell/startup/app-messages.js';
-import { UiSelect } from '../../../frontend/ui/ui-components-api.js';
-import { provideDismissLayers } from '../../../frontend/ui/ui-dismiss-layer-api.js';
+import { appMessages } from '../../../frontend/bootstrap/app-messages.js';
+import { UiSelect } from '../../../frontend/ui/components/ui-components-api.js';
+import { provideDismissLayers } from '../../../frontend/ui/interaction/ui-dismiss-layer-api.js';
 
 import LogApp from '../../../frontend/app/log/LogApp.vue';
 

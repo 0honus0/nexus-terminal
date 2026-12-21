@@ -2,7 +2,7 @@
 	import { autoUpdate, flip, hide, offset, shift, useFloating } from '@floating-ui/vue';
 	import { useEventListener, useMutationObserver, useTimeoutFn } from '@vueuse/core';
 	import { computed, onScopeDispose, shallowRef, useId, useTemplateRef, watch } from 'vue';
-	import { useUiMotion } from '../ui-motion-api.js';
+	import { useUiMotion } from '../motion/ui-motion-api.js';
 
 	const id = 'nexus-ui-tooltip-' + useId();
 	const active = shallowRef<{ anchor: HTMLElement; text: string }>();

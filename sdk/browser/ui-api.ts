@@ -20,7 +20,7 @@ export {
 	UiSection,
 	UiFormRow,
 	UiProgress,
-} from '../../frontend/ui/ui-components-api.js';
+} from '../../frontend/ui/components/ui-components-api.js';
 
 export type {
 	UiButtonAppearance,
@@ -51,12 +51,12 @@ export type {
 	UiFormRowProps,
 	UiProgressProps,
 	UiTransitionProps,
-} from '../../frontend/ui/ui-component-types.js';
+} from '../../frontend/ui/components/ui-component-types.js';
 
-export { useUiThemeMode } from '../../frontend/ui/ui-theme-api.js';
+export { useUiThemeMode } from '../../frontend/ui/theme/ui-theme-api.js';
 
-export type { UiTheme, UiThemeMode, UiThemeTokens } from '../../frontend/ui/ui-theme-types.js';
+export type { UiTheme, UiThemeMode, UiThemeTokens } from '../../frontend/ui/theme/ui-theme-types.js';
 
-export { UiErrorCode, UiErrorCodeSchema } from '../../frontend/ui/ui-error-types.js';
+export { UiErrorCode, UiErrorCodeSchema } from '../../frontend/ui/theme/ui-error-types.js';
 
-export { useUiMotion, useUiMotionSettings, type UiMotionSettings } from '../../frontend/ui/ui-motion-api.js';
+export { useUiMotion, useUiMotionSettings, type UiMotionSettings } from '../../frontend/ui/motion/ui-motion-api.js';

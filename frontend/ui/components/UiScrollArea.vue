@@ -2,7 +2,7 @@
 	import { unrefElement } from '@vueuse/core';
 	import { Primitive, ScrollAreaRoot, ScrollAreaScrollbar, ScrollAreaThumb, ScrollAreaViewport } from 'reka-ui';
 	import { useAttrs, useTemplateRef } from 'vue';
-	import type { UiScrollAreaProps } from '../ui-component-types.js';
+	import type { UiScrollAreaProps } from './ui-component-types.js';
 
 	// 保持单一模板根，让调用方的 scoped 尺寸规则作用到浮动外框或原有 as-child 节点。
 	defineOptions({ inheritAttrs: false });

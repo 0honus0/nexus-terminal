@@ -1,19 +1,19 @@
 import type { PluginInstallation } from '../../../frontend/plugin/runtime/plugin-status-api.js';
 import { PluginStatus } from '../../../frontend/plugin/runtime/plugin-state-types.js';
-import { WindowLauncher } from '../../../frontend/shell/window/window-plugin-api.js';
+import { WindowLauncher } from '../../../frontend/desktop/window/window-launcher-api.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { effectScope, nextTick, ref, shallowRef, watch } from 'vue';
 import { z } from 'zod';
-import { AppLifecycle, type PluginLifecycleApi } from '../../../frontend/shell/startup/app-lifecycle-api.js';
+import { AppLifecycle, type PluginLifecycleApi } from '../../../frontend/platform/lifecycle/page-lifecycle-api.js';
 import { PluginScope } from '../../../frontend/plugin/runtime/plugin-api.js';
 import { PluginDependencies } from '../../../frontend/plugin/runtime/plugin-dependencies.js';
 import type { StateClient } from '../../../frontend/platform/state/state-api.js';
 import { PluginStateClient } from '../../../frontend/plugin/runtime/plugin-state-client-api.js';
 import type { LogInput } from '../../../frontend/platform/log/log-api.js';
-import { PluginViewScope } from '../../../frontend/plugin/runtime/plugin-view-api.js';
 import {
 	PluginRuntime,
+	PluginViewScope,
 	type BrowserPluginTarget,
 	type PluginModuleApi,
 	type PluginSelfApi,

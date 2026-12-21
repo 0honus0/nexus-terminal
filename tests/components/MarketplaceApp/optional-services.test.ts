@@ -8,8 +8,8 @@ import {
 } from '../../../frontend/app/marketplace/marketplace-types.js';
 import { LogApi } from '../../../frontend/platform/log/log-api.js';
 import { PluginRuntime, type PluginModuleApi } from '../../../frontend/plugin/runtime/plugin-browser-api.js';
-import { AppLifecycle } from '../../../frontend/shell/startup/app-lifecycle-api.js';
-import { WindowLauncher } from '../../../frontend/shell/window/window-plugin-api.js';
+import { AppLifecycle } from '../../../frontend/platform/lifecycle/page-lifecycle-api.js';
+import { WindowLauncher } from '../../../frontend/desktop/window/window-launcher-api.js';
 
 declare module 'nexus-terminal/browser' {
 	interface PluginServicesApi {

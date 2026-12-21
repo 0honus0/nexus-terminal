@@ -18,7 +18,7 @@
 	import { pluginStatusForVersion } from '../../plugin/runtime/plugin-status-api.js';
 	import type { PluginManifest } from '../../plugin/runtime/plugin-manifest-types.js';
 	import { resolvePluginIconAppearance } from '../../plugin/runtime/plugin-browser-api.js';
-	import { UiBadge, UiButton, UiProgress, UiTransition } from '../../ui/ui-components-api.js';
+	import { UiBadge, UiButton, UiProgress, UiTransition } from '../../ui/components/ui-components-api.js';
 	import MarketplaceNotice from './MarketplaceNotice.vue';
 	import MarketplaceDependencyResult from './MarketplaceDependencyResult.vue';
 	import MarketplaceOperationButton from './MarketplaceOperationButton.vue';

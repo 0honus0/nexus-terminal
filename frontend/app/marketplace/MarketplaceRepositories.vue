@@ -5,8 +5,15 @@
 	import type { LogApi } from '../../platform/log/log-api.js';
 	import type { MarketplaceRepository } from './marketplace-catalog-types.js';
 	import { MarketplaceAddRepositorySchema, MarketplaceUpdateRepositorySchema } from './marketplace-http-types.js';
-	import { UiButton, UiDialog, UiDropdownMenu, UiEmptyState, UiField, UiInput } from '../../ui/ui-components-api.js';
-	import type { MarketplaceDesktopApi } from './marketplace-desktop-api.js';
+	import {
+		UiButton,
+		UiDialog,
+		UiDropdownMenu,
+		UiEmptyState,
+		UiField,
+		UiInput,
+	} from '../../ui/components/ui-components-api.js';
+	import type { MarketplaceDesktopApi } from './marketplace-desktop-service.js';
 
 	const {
 		api,

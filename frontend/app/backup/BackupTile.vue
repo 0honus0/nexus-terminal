@@ -1,7 +1,7 @@
 <script setup lang="ts">
 	import { Archive, ArrowDownToLine, RotateCcw } from '@lucide/vue';
 	import { useI18n } from 'vue-i18n';
-	import { DesktopTileCover, type DesktopTileProps } from '../../shell/desktop/desktop-api.js';
+	import { DesktopTileCover, type DesktopTileProps } from '../../desktop/home/desktop-api.js';
 
 	defineProps<DesktopTileProps>();
 	const { t } = useI18n({ useScope: 'global' });

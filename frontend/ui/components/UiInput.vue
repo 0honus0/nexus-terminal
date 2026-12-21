@@ -1,6 +1,6 @@
 <script setup lang="ts">
 	import { useId, useTemplateRef } from 'vue';
-	import type { UiInputProps } from '../ui-component-types.js';
+	import type { UiInputProps } from './ui-component-types.js';
 	defineOptions({ inheritAttrs: false });
 	withDefaults(defineProps<UiInputProps>(), { type: 'text', density: 'default' });
 	const model = defineModel<string>({ default: '' });

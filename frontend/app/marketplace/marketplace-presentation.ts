@@ -2,7 +2,7 @@ import rcompare from 'semver/functions/rcompare.js';
 import gt from 'semver/functions/gt.js';
 import prerelease from 'semver/functions/prerelease.js';
 import valid from 'semver/functions/valid.js';
-import type { UiBadgeProps } from '../../ui/ui-component-types.js';
+import type { UiBadgeProps } from '../../ui/components/ui-component-types.js';
 import type { PluginManifest } from '../../plugin/runtime/plugin-manifest-types.js';
 import { PluginStatus } from '../../plugin/runtime/plugin-state-types.js';
 import type { MarketplacePlugin } from './marketplace-types.js';

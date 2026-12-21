@@ -1,7 +1,7 @@
 <script setup lang="ts">
 	import { useTemplateRef } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { UiBadge, UiButton, UiScrollArea } from '../../ui/ui-components-api.js';
+	import { UiBadge, UiButton, UiScrollArea } from '../../ui/components/ui-components-api.js';
 	import type { MarketplaceDependencyBlock } from './marketplace-types.js';
 
 	defineProps<{ rows: readonly MarketplaceDependencyBlock[] }>();

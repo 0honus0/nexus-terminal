@@ -8,7 +8,7 @@
 
 紧凑窗口使用全屏布局，标题栏提供最小化和关闭按钮，标签和插件动作沿用 dev 布局。宽屏窗口另有最大化或还原按钮。桌面通过停靠栏启动应用和切换窗口。
 
-- **定位** `frontend/shell/window/WindowFrame.vue`、`WindowTitleControls.vue`、`frontend/shell/desktop/DesktopDock.vue` 和 `desktop-history.ts`。
+- **定位** `frontend/desktop/window/WindowFrame.vue`、`WindowTitleControls.vue`、`frontend/desktop/home/DesktopDock.vue` 和 `desktop-history.ts`。
 - **验收** 打开文件列表和两个预览，编辑其中一个，分别返回桌面后能逐个恢复，草稿和滚动位置保留。系统返回先收起抽屉，再退出详情，最后回桌面。背景窗口不接收输入。关闭一个窗口不影响同一应用的其他窗口，未保存内容仍触发关闭检查。
 
 ### 终端输入与会话切换 · workspace
@@ -45,7 +45,7 @@
 
 窗口按宿主分档，弹窗与菜单跟随原生全屏挂载点。终端辅助键分两行显示，每行九个。
 
-- **定位** `frontend/platform/viewport/viewport-api.ts` 的 `useVisibleViewport`、`frontend/shell/window/WindowLayer.vue`、`frontend/ui/ui-dialog-geometry.ts` 和公共弹窗、选择器、菜单。
+- **定位** `frontend/platform/viewport/viewport-api.ts` 的 `useVisibleViewport`、`frontend/desktop/window/WindowLayer.vue`、`frontend/ui/components/ui-dialog-geometry.ts` 和公共弹窗、选择器、菜单。
 - **验收** 在 639、640、699、700 px 间调整宽度，安全区无缺失或重复。全屏中可打开下拉菜单，返回只关闭最上层并恢复焦点。320 px 下打开 RDP 证书确认，指纹可读，三项操作不截断，永久信任与单次信任可清楚区分。
 
 ### 终端手势与软键盘 · workspace
@@ -76,7 +76,7 @@
 - **连接编辑**　`connections` 的 `TagPicker.vue` 和 `ConnectionRouteFields.vue`。扩大移除标签热区，区分解除关联与全局删除。按连接顺序编号跳板，提供上移、下移。验收时移除一个标签不影响其他连接，调整两级跳板后重新打开，顺序与保存前一致。
 - **远程桌面缩放**　`desktop-tools` 的 `adapters/desktop-touch.ts` 中 `handle` 和 `movePointer`。双指间距变化控制本地缩放，平移控制远端滚动，越过阈值后锁定手势，提供「适应屏幕」。验收时缩放不产生滚轮或右键事件，放大后点击命中正确位置，取消手势无残留拖动。
 - **市场**　`frontend/app/marketplace/MarketplaceInstalledCard.vue` 和 `MarketplaceApp.vue`。检查发现、已安装和仓库列表，确认版本、插件状态、更新和管理入口显示正常。切页或取消安装后仍能返回原条目。
-- **设置**　`frontend/app/settings/SettingsApp.vue` 的 `themeOptions` 和 `frontend/ui/ui-theme-api.ts`。将当前生效的主题样本与用户的明暗偏好分开标识。验收时外部主题指定深色、偏好为浅色，页面准确展示生效效果，切回内置主题后恢复偏好。
+- **设置**　`frontend/app/settings/SettingsApp.vue` 的 `themeOptions` 和 `frontend/ui/theme/ui-theme-api.ts`。将当前生效的主题样本与用户的明暗偏好分开标识。验收时外部主题指定深色、偏好为浅色，页面准确展示生效效果，切回内置主题后恢复偏好。
 - **日志**　`frontend/app/log/LogApp.vue` 与 `LogRow.vue` 的详情区。列表突出级别、来源、时间和事件，详情接入统一返回逻辑。验收时筛选后打开长日志，返回一次回到原条目，搜索词、过滤条件与滚动位置保留。
 
 ## 自动化与设备验证

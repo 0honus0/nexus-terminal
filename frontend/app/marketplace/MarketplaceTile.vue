@@ -2,7 +2,7 @@
 	import { computed } from 'vue';
 	import { Store } from '@lucide/vue';
 	import { useI18n } from 'vue-i18n';
-	import { DesktopTileCover, type DesktopTileProps } from '../../shell/desktop/desktop-api.js';
+	import { DesktopTileCover, type DesktopTileProps } from '../../desktop/home/desktop-api.js';
 
 	const { size, count } = defineProps<DesktopTileProps & { count?: number; loading: boolean }>();
 	const { t, n } = useI18n({ useScope: 'global' });

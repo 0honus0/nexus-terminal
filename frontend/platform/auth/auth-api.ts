@@ -20,7 +20,7 @@ import { AuthLoginHttp } from './auth-login-http.js';
 import { pluginLoginMethods } from './auth-methods.js';
 import type { AuthLoginEntries, AuthLoginContribution } from './auth-plugin-api.js';
 
-export { default as AuthPage } from './AuthPage.vue';
+export { pluginLoginMethods, type PluginLoginMethod } from './auth-methods.js';
 
 export { authMessages } from './auth-messages.js';
 

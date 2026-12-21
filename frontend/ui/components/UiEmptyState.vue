@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import type { UiEmptyStateProps } from '../ui-component-types.js';
+	import type { UiEmptyStateProps } from './ui-component-types.js';
 	defineProps<UiEmptyStateProps>();
 </script>
 <template>

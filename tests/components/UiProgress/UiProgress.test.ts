@@ -1,6 +1,6 @@
 import { mount } from '@vue/test-utils';
 import { expect, it } from 'vitest';
-import { UiProgress } from '../../../frontend/ui/ui-components-api.js';
+import { UiProgress } from '../../../frontend/ui/components/ui-components-api.js';
 
 it('distinguishes zero progress from indeterminate work and exposes an accessible name', async () => {
 	const wrapper = mount(UiProgress, { props: { label: 'Install' } });

@@ -1,10 +1,10 @@
 <script setup lang="ts">
-	import type { UiDialogProps } from '../ui-component-types.js';
+	import type { UiDialogProps } from './ui-component-types.js';
 	import { computed, getCurrentInstance, nextTick, shallowRef, watch, type VNodeChild } from 'vue';
-	import { dismissTransientOverlay, useOverlayTarget } from '../ui-overlay.js';
-	import { vToastBoundary } from '../ui-toast-boundary.js';
-	import { useDismissLayer } from '../ui-dismiss-layer-api.js';
-	import { useDialogGeometry } from '../ui-dialog-geometry.js';
+	import { dismissTransientOverlay, useOverlayTarget } from '../interaction/ui-overlay-api.js';
+	import { vToastBoundary } from '../interaction/ui-toast-boundary-api.js';
+	import { useDismissLayer } from '../interaction/ui-dismiss-layer-api.js';
+	import { useDialogGeometry } from './ui-dialog-geometry.js';
 	import {
 		DialogClose,
 		DialogContent,

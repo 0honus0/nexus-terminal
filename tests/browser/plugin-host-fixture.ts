@@ -9,9 +9,12 @@ import {
 	type MarketplaceOperation,
 } from '../../frontend/app/marketplace/marketplace-types.js';
 import { PluginRuntimeStateTopic, type PluginRuntimeInfo } from '../../frontend/plugin/runtime/plugin-state-types.js';
-import type { DesktopLayoutSnapshot, DesktopLayout } from '../../frontend/shell/layout/desktop-layout-types.js';
 import {
 	DesktopLayoutSnapshotSchema,
+	type DesktopLayoutSnapshot,
+	type DesktopLayout,
+} from '../../frontend/desktop/home/desktop-layout-types.js';
+import {
 	DockPinsChangeSchema,
 	settingsBase,
 	settingsLayoutPath,

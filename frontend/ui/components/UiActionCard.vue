@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import type { UiActionCardProps } from '../ui-component-types.js';
+	import type { UiActionCardProps } from './ui-component-types.js';
 
 	import { useId } from 'vue';
 	/** 只提供原生按钮语义及内容容器；点击由调用方处理，不包含窗口或业务逻辑。 */

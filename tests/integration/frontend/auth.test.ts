@@ -5,7 +5,8 @@ import { createI18n } from 'vue-i18n';
 import { z } from 'zod';
 import { PluginHttpError } from '../../../sdk/browser/index.js';
 import type { AuthLoginActionApi, AuthLoginEntry } from '../../../frontend/platform/auth/auth-plugin-api.js';
-import { AuthApi, AuthPage, authMessages } from '../../../frontend/platform/auth/auth-api.js';
+import AuthPage from '../../../frontend/bootstrap/AuthPage.vue';
+import { AuthApi, authMessages } from '../../../frontend/platform/auth/auth-api.js';
 import type { AuthState } from '../../../frontend/platform/auth/auth-http-types.js';
 
 const account = { id: 'owner', username: 'fixture' } as const;
@@ -717,7 +718,7 @@ describe('插件登录入口和回跳', () => {
 	});
 
 	it('已登录回跳保留参数至首次插件同步完成，同一会话复用清单，注销取消读取', async () => {
-		const { App } = await import('../../../frontend/shell/startup/app.js');
+		const { App } = await import('../../../frontend/bootstrap/app.js');
 		const { StateClient } = await import('../../../frontend/platform/state/state-api.js');
 		vi.spyOn(StateClient.prototype, 'open').mockImplementation(() => {});
 		const { MarketplaceFrontendSource } =

@@ -2,7 +2,14 @@
 	import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { ScrollText, Search, Trash2 } from '@lucide/vue';
-	import { UiButton, UiEmptyState, UiInput, UiSelect, UiScrollArea, UiToolbar } from '../../ui/ui-components-api.js';
+	import {
+		UiButton,
+		UiEmptyState,
+		UiInput,
+		UiSelect,
+		UiScrollArea,
+		UiToolbar,
+	} from '../../ui/components/ui-components-api.js';
 	import { LogLevelSchema } from '../../platform/log/log-types.js';
 	import type { LogHistoryApi } from '../../platform/log/log-api.js';
 	import LogRow from './LogRow.vue';

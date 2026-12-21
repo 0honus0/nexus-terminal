@@ -1,8 +1,8 @@
 <script setup lang="ts">
 	import { Folder, PanelsTopLeft, Puzzle, Terminal } from '@lucide/vue';
 	import { useTemplateRef, watch, type VNodeChild } from 'vue';
-	import type { UiLoadingTilesProps } from '../ui-component-types.js';
-	import { useUiMotion } from '../ui-motion-api.js';
+	import type { UiLoadingTilesProps } from './ui-component-types.js';
+	import { useUiMotion } from '../motion/ui-motion-api.js';
 
 	const {
 		icons = [PanelsTopLeft, Terminal, Folder, Puzzle],

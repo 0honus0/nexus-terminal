@@ -1,7 +1,7 @@
 import { mount } from '@vue/test-utils';
 import { describe, it, expect } from 'vitest';
 import { defineComponent } from 'vue';
-import { UiInput, UiField } from '../../../frontend/ui/ui-components-api.js';
+import { UiInput, UiField } from '../../../frontend/ui/components/ui-components-api.js';
 describe('form primitives', () => {
 	it('focuses and selects the field through its public component methods', () => {
 		const wrapper = mount(UiInput, { attachTo: document.body, props: { modelValue: 'query' } });

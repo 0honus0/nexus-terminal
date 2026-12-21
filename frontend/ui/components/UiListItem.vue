@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import type { UiListItemProps } from '../ui-component-types.js';
+	import type { UiListItemProps } from './ui-component-types.js';
 	defineProps<UiListItemProps>();
 </script>
 <template>

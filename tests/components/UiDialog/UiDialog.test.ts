@@ -3,7 +3,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { h, ref, nextTick, type Plugin } from 'vue';
 import { createI18n } from 'vue-i18n';
 import UiDropdownMenu from '../../../frontend/ui/components/UiDropdownMenu.vue';
-import { provideDismissLayers, useOverlayVisibility } from '../../../frontend/ui/ui-dismiss-layer-api.js';
+import { provideDismissLayers, useOverlayVisibility } from '../../../frontend/ui/interaction/ui-dismiss-layer-api.js';
 import UiDialog from '../../../frontend/ui/components/UiDialog.vue';
 
 const wrappers: VueWrapper[] = [];

@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { createI18n } from 'vue-i18n';
 import { authMessages } from '../../../frontend/platform/auth/auth-api.js';
-import { appMessages } from '../../../frontend/shell/startup/app-messages.js';
+import { appMessages } from '../../../frontend/bootstrap/app-messages.js';
 import BackupApp from '../../../frontend/app/backup/BackupApp.vue';
 import type { BackupApi } from '../../../frontend/app/backup/backup-api.js';
 import type { StateClient } from '../../../frontend/platform/state/state-api.js';

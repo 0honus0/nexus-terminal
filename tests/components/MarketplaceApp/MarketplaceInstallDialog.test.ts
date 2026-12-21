@@ -2,7 +2,7 @@ import { PluginStatus } from '../../../frontend/plugin/runtime/plugin-state-type
 import { mount } from '@vue/test-utils';
 import { createI18n } from 'vue-i18n';
 import { expect, it, vi } from 'vitest';
-import { appMessages } from '../../../frontend/shell/startup/app-messages.js';
+import { appMessages } from '../../../frontend/bootstrap/app-messages.js';
 import MarketplaceDependencyResult from '../../../frontend/app/marketplace/MarketplaceDependencyResult.vue';
 import MarketplaceInstallDialog from '../../../frontend/app/marketplace/MarketplaceInstallDialog.vue';
 import type { MarketplaceInstallDialogState } from '../../../frontend/app/marketplace/marketplace-install-dialog-types.js';

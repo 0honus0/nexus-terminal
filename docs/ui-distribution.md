@@ -1,6 +1,6 @@
 # 浏览器插件如何共享界面组件
 
-今天从 `nexus-terminal/browser/ui` 静态导入的新名字，必须先由运行中的本体导出。页面的 [import map](../frontend/shell/startup/plugin-imports.ts) 只在首次加载时登记模块。直接增加一行 SDK 类型导出无法给旧宿主补上运行时代码。
+今天从 `nexus-terminal/browser/ui` 静态导入的新名字，必须先由运行中的本体导出。页面的 [import map](../frontend/bootstrap/plugin-imports.ts) 只在首次加载时登记模块。直接增加一行 SDK 类型导出无法给旧宿主补上运行时代码。
 
 官方[公共界面插件](../../plugin/plugins/ui/README.md) 通过 `catalog` 服务提供卡片、页签、列表焦点和触控缩放。下文的版本徽标使用独立的示例包名。
 

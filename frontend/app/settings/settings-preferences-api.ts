@@ -2,14 +2,13 @@ import { computed, shallowRef } from 'vue';
 import type { z } from 'zod';
 import type { StateClient } from '../../platform/state/state-api.js';
 import type { LogApi } from '../../platform/log/log-api.js';
-import type { DesktopLayoutSnapshot } from '../../shell/layout/desktop-layout-types.js';
+import { DesktopLayoutSnapshotSchema, type DesktopLayoutSnapshot } from '../../desktop/home/desktop-layout-types.js';
 import {
 	settingsBase,
 	SettingsSnapshotSchema,
 	settingsLayoutPath,
 	settingsPinsPath,
 	type DockPinsChangeSchema,
-	DesktopLayoutSnapshotSchema,
 } from './settings-http-types.js';
 import {
 	SettingsTopic,

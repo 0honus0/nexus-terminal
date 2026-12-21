@@ -6,10 +6,10 @@
 	import type { z } from 'zod';
 	import type { LogApi } from '../../platform/log/log-api.js';
 	import type { StateClient } from '../../platform/state/state-api.js';
-	import { UiButton, UiDialog, UiField, UiInput, UiSection } from '../../ui/ui-components-api.js';
+	import { UiButton, UiDialog, UiField, UiInput, UiSection } from '../../ui/components/ui-components-api.js';
 	import { CodedError } from '../../platform/errors/error-api.js';
-	import { BackupTargetError } from './backup-types.js';
-	import type { BackupApi } from './backup-api.js';
+
+	import { BackupTargetError, type BackupApi } from './backup-service.js';
 	import {
 		backupFileLimit,
 		BackupFileSchema,

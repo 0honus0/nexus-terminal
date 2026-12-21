@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import type { UiFieldProps } from '../ui-component-types.js';
+	import type { UiFieldProps } from './ui-component-types.js';
 	import { useId } from 'vue';
 	const props = defineProps<UiFieldProps>();
 	const generatedId = useId();

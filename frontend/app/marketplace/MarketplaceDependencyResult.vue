@@ -2,7 +2,7 @@
 	import { CircleAlert } from '@lucide/vue';
 	import { computed } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { UiBadge, UiScrollArea, UiTransition } from '../../ui/ui-components-api.js';
+	import { UiBadge, UiScrollArea, UiTransition } from '../../ui/components/ui-components-api.js';
 	import { useMarketplaceLoading } from './use-marketplace-loading.js';
 
 	const {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import type { UiBadgeProps } from '../ui-component-types.js';
+	import type { UiBadgeProps } from './ui-component-types.js';
 	withDefaults(defineProps<UiBadgeProps>(), { tone: 'neutral', dot: false });
 </script>
 <template>

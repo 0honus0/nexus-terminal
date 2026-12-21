@@ -2,7 +2,7 @@
 	import MarketplaceNotice from './MarketplaceNotice.vue';
 	import { useId, type Component } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { UiDialog } from '../../ui/ui-components-api.js';
+	import { UiDialog } from '../../ui/components/ui-components-api.js';
 	import MarketplaceOperationDetails from './MarketplaceOperationDetails.vue';
 
 	defineProps<{

@@ -4,7 +4,7 @@
 	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { resolvePluginIconAppearance } from '../../plugin/runtime/plugin-browser-api.js';
-	import { UiButton, UiDialog, UiSelect } from '../../ui/ui-components-api.js';
+	import { UiButton, UiDialog, UiSelect } from '../../ui/components/ui-components-api.js';
 	import type { MarketplaceCatalogPlugin, MarketplaceRepository } from './marketplace-catalog-types.js';
 	import type { MarketplaceRepositorySource } from './marketplace-install-types.js';
 	import type { MarketplacePlugin } from './marketplace-types.js';
