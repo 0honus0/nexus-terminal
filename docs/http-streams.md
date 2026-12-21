@@ -28,6 +28,26 @@ if (response.body) await response.body.pipeTo(destination, { signal });
 
 `stream` 与 `json` 一样绑定插件作用域、同源登录和取消，HTTP 失败抛出 PluginHttpError。成功时保留状态、响应头和未消费的正文。需要处理原始非成功响应时使用 `request`。请求流要求浏览器和网络协议支持 Fetch 的 half duplex，上传本地文件优先传 File 或 Blob。WebSocket 适合双向事件。
 
+### 浏览器上传进度
+
+对于仅返回状态的同源上传接口，可用队列中的 `upload`。它与 `stream` 共用并发额度，收到服务器响应后才释放名额。成功返回 HTTP 状态码，失败沿用 `PluginHttpError` 或网络、取消异常。
+
+```ts
+const queue = ctx.app.http.queue({ concurrency: 3 });
+const status = await queue.upload('content', {
+	method: 'PUT',
+	body: file,
+	signal,
+	onProgress(loaded, total) {
+		showSentBytes(loaded, total);
+	},
+});
+```
+
+支持 POST、PUT、PATCH，正文可省略或传 Blob、File、FormData。请求拿到名额开始发送时回调零值，后续为该请求累计的本机发送字节数。总长度未知时 `total` 为空。表单包含编码开销。浏览器和代理可能缓存数据，不能据此判断服务端已写入或任务完成。
+
+浏览器通过 XMLHttpRequest 提供进度，上传路径和反向代理应直接返回结果。XHR 会自动跟随重定向，SDK 只能拒绝最终地址发生变化的响应。需要禁止跟随跳转或读取成功响应正文时使用 `stream`。
+
 ### 多请求共用额度
 
 ```ts

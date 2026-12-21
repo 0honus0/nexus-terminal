@@ -78,6 +78,8 @@ export type {
 
 export { PluginHttpError } from '../../frontend/infra/http/plugin-http-api.js';
 
+export type { PluginUploadOptions } from '../../frontend/infra/http/upload-http-types.js';
+
 export type { PluginHttpClientApi, PluginHttpQueueApi } from '../../frontend/plugin/services/plugin-http-client-api.js';
 
 export type {

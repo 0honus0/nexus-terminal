@@ -11,7 +11,7 @@
 | H05  | [日志权限、留存和本地化](05-logs.md)                           | 生效                                                                        |
 | H06  | [内部插件互信与存储隔离](06-plugin-api.md)                     | 生效，登录、账号和备份由 [H07](07-extensions.md) 替代                       |
 | H07  | [扩展注册和自动备份](07-extensions.md)                         | 生效                                                                        |
-| H08  | [HTTP 正文与插件并发](08-http-streams.md)                      | 生效                                                                        |
+| H08  | [HTTP 正文、上传进度与插件并发](08-http-streams.md)            | 生效                                                                        |
 | H09  | [本体目录、依赖方向与测试归属](09-source-layout.md)            | 部分由 [H11](11-backend-layers.md) 和 [H12](12-plugin-registration.md) 替代 |
 | H10  | [后端 HTTP、SQLite 与内置插件注册](10-backend-registration.md) | 逐项登记由 [H12](12-plugin-registration.md) 替代                            |
 | H11  | [Go 宿主的基础设施、系统服务与插件存储](11-backend-layers.md)  | 登记职责由 [H12](12-plugin-registration.md) 更新                            |

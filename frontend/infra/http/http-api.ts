@@ -24,6 +24,12 @@ export async function problemCode(response: Response, fallback: string): Promise
 	return HttpProblemSchema.safeParse(await response.json().catch(() => undefined)).data?.code ?? fallback;
 }
 
+// Browsers may expose an empty ReadableStream even when HTTP forbids a body.
+// Such a stream cannot be passed to the Response constructor.
+export function isBodylessResponse(response: Response, method?: string): boolean {
+	return response.status === 204 || response.status === 205 || method?.toUpperCase() === 'HEAD';
+}
+
 export async function readJson<Schema extends z.ZodType>(
 	response: Response,
 	signal: AbortSignal,
@@ -31,8 +37,8 @@ export async function readJson<Schema extends z.ZodType>(
 	method?: string,
 ): Promise<z.output<Schema>> {
 	try {
-		const empty = response.status === 204 || response.status === 205 || method?.toUpperCase() === 'HEAD';
-		const body: unknown = empty || response.body === null ? undefined : await response.json();
+		const body: unknown =
+			isBodylessResponse(response, method) || response.body === null ? undefined : await response.json();
 		signal.throwIfAborted();
 		const parsed = schema.parse(body);
 		signal.throwIfAborted();

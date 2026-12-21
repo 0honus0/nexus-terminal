@@ -1,3 +1,4 @@
+import type { PluginUploadOptions } from '../../infra/http/upload-http-types.js';
 import type { z } from 'zod';
 import { CodedError } from '../../infra/errors/error-api.js';
 import {
@@ -18,6 +19,8 @@ export function pluginEndpoint(ownerId: string, path: string): URL {
 }
 
 export interface PluginHttpQueueApi {
+	/** Upload and return the successful HTTP status. Shares concurrency with stream(). */
+	upload(path: string, options: PluginUploadOptions): Promise<number>;
 	stream(path: string, options?: RequestInit): Promise<Response>;
 }
 

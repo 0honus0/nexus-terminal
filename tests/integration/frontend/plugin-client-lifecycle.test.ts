@@ -463,6 +463,97 @@ it('HTTP 流和 JSON 返回相同的插件错误', async () => {
 	await expect(http.stream('file')).rejects.toMatchObject({ status: 409, code: 'CONFLICT' });
 });
 
+function mockUploads() {
+	const requests: Upload[] = [];
+	class Upload {
+		upload: { onprogress?: (event: ProgressEvent) => void } = {};
+		responseURL = '';
+		status = 0;
+		response?: unknown;
+		onloadstart?: () => void;
+		onload?: () => void;
+		onloadend?: () => void;
+		onabort?: () => void;
+		setRequestHeader = vi.fn();
+		abort = vi.fn(() => {
+			this.onabort?.();
+			this.onloadend?.();
+		});
+
+		open(_method: string, path: string) {
+			this.responseURL = path;
+		}
+
+		send() {
+			requests.push(this);
+			this.onloadstart?.();
+		}
+
+		finish(status: number, response?: unknown) {
+			this.status = status;
+			this.response = response;
+			this.onload?.();
+			this.onloadend?.();
+		}
+	}
+	vi.stubGlobal('XMLHttpRequest', Upload);
+	return requests;
+}
+
+it('上传只在队列调度后报告浏览器进度，收到响应前不释放名额', async () => {
+	const requests = mockUploads();
+	const queue = new PluginHttpClient('@test/fixture', new AbortController().signal).queue({ concurrency: 1 });
+	const onProgress = vi.fn();
+	const first = queue.upload('one', { method: 'PUT', body: new Blob(['abc']), onProgress });
+	const second = queue.upload('two', { method: 'POST' });
+	expect(onProgress).toHaveBeenCalledWith(0, 3);
+	const xhr = requests[0];
+	expect(xhr.responseURL).toBe(location.origin + '/api/plugins/%40test%2Ffixture/one');
+	xhr.upload.onprogress?.(new ProgressEvent('progress', { loaded: 3, total: 3, lengthComputable: true }));
+	expect(onProgress).toHaveBeenLastCalledWith(3, 3);
+	expect(requests).toHaveLength(1);
+	xhr.finish(204);
+	expect(await first).toBe(204);
+	requests[1].finish(409, { type: 'about:blank', status: 409, code: 'CONFLICT' });
+	await expect(second).rejects.toMatchObject({ status: 409, code: 'CONFLICT' });
+});
+
+it('上传队列保留代理状态码，取消排队请求和运行中请求', async () => {
+	const requests = mockUploads();
+	const owner = new AbortController();
+	const queue = new PluginHttpClient('@test/fixture', owner.signal).queue({ concurrency: 1 });
+	const first = queue.upload('one', { method: 'POST' });
+	const canceled = new AbortController();
+	const pending = queue.upload('two', { method: 'PUT', signal: canceled.signal });
+	canceled.abort();
+	requests[0].finish(413);
+	await expect(first).rejects.toMatchObject({ status: 413, code: 'PLUGIN_HTTP_REQUEST_FAILED' });
+	await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+	const last = queue.upload('three', { method: 'PUT' });
+	owner.abort();
+	await expect(last).rejects.toMatchObject({ name: 'AbortError' });
+	expect(requests).toHaveLength(2);
+	expect(requests[0].abort).not.toHaveBeenCalled();
+	expect(requests[1].abort).toHaveBeenCalledOnce();
+});
+
+it.each([
+	['POST', 204],
+	['PUT', 205],
+	['HEAD', 200],
+] as const)('HTTP 队列直接交付无正文响应并释放名额 %s %i', async (method, status) => {
+	const http = new PluginHttpClient('@test/fixture', new AbortController().signal);
+	const queue = http.queue({ concurrency: 1 });
+	const empty = new Response(null, { status });
+	// Chromium exposes a stream for an empty network response, unlike new Response(null).
+	Object.defineProperty(empty, 'body', { value: new ReadableStream() });
+	vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(empty).mockResolvedValueOnce(new Response('next')));
+	const first = queue.stream('upload', { method });
+	const next = queue.stream('next');
+	expect(await first).toBe(empty);
+	expect(await (await next).text()).toBe('next');
+});
+
 it('HTTP 队列在响应消费或取消后释放名额，等待中的请求可单独取消', async () => {
 	const owner = new AbortController();
 	const http = new PluginHttpClient('@test/fixture', owner.signal);
