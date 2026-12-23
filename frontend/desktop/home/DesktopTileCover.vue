@@ -76,6 +76,10 @@
 		background: var(--ui-tile-bloom, none);
 		pointer-events: none;
 	}
+	:where([data-ui-desktop-style='glass']) .desktop-cover:not([data-single]) {
+		backdrop-filter: blur(14px) saturate(155%);
+		-webkit-backdrop-filter: blur(14px) saturate(155%);
+	}
 	.desktop-cover__layout {
 		position: relative;
 		isolation: isolate;

@@ -86,27 +86,27 @@
 	}[] = [
 		{
 			id: 'pastel',
-			canvas: 'linear-gradient(150deg, #f4f0fa, #e8edf9)',
-			cardA: 'linear-gradient(150deg, #faedf3, #edd4e2)',
-			cardB: 'linear-gradient(150deg, #eff7ff, #d4e6fc)',
+			canvas: 'linear-gradient(145deg, #efe9fb, #e2ebfa)',
+			cardA: 'linear-gradient(150deg, #fae8f1, #ecd0e0)',
+			cardB: 'linear-gradient(150deg, #e7f6f1, #cde8df)',
 		},
 		{
 			id: 'glass',
-			canvas: 'linear-gradient(135deg, #b89ef9, #7fd3f7)',
-			cardA: 'rgba(255, 255, 255, 0.78)',
-			cardB: 'rgba(255, 255, 255, 0.56)',
+			canvas: 'linear-gradient(135deg, #9f8df6, #69c5f5)',
+			cardA: 'rgba(255, 255, 255, 0.72)',
+			cardB: 'rgba(255, 255, 255, 0.48)',
 		},
 		{
 			id: 'ceramic',
-			canvas: 'linear-gradient(150deg, #f2f4fa, #dfe5f2)',
+			canvas: 'linear-gradient(150deg, #e9eef7, #d8e0ef)',
 			cardA: '#ffffff',
-			cardB: '#e8eefc',
+			cardB: '#f4f7fd',
 		},
 		{
 			id: 'cream',
-			canvas: 'linear-gradient(150deg, #faf4ea, #ece0ce)',
-			cardA: 'linear-gradient(150deg, #fbede8, #efd4ca)',
-			cardB: 'linear-gradient(150deg, #eff6f0, #d8e8dc)',
+			canvas: 'linear-gradient(150deg, #f9f1e4, #eadcc7)',
+			cardA: 'linear-gradient(150deg, #fbede6, #f0d7cc)',
+			cardB: 'linear-gradient(150deg, #edf5ee, #d6e6da)',
 		},
 	];
 	const wallpaperOptions = computed(() =>
@@ -692,8 +692,6 @@
 		background: var(--ui-wallpaper-grid);
 		background-size:
 			10px 10px,
-			cover,
-			cover,
 			cover,
 			cover;
 	}

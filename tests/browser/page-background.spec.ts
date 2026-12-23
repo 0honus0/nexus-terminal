@@ -89,7 +89,7 @@ test('市场、设置和插件窗口实时跟随壁纸和主题，单独覆盖�
 		await expect(page.locator(selector)).toHaveCSS('background-image', 'none');
 	const initial = await image();
 	await page.getByRole('combobox', { name: 'Wallpaper' }).click();
-	await page.getByRole('option', { name: 'Dot Matrix' }).click();
+	await page.getByRole('option', { name: 'Studio Grid' }).click();
 	await expect.poll(image).not.toBe(initial);
 	await checkShared();
 	const grid = await image();
